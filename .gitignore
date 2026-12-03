@@ -1,0 +1,17 @@
+.venv/
+config.json
+*.session
+*.session-journal
+seen.txt
+position.txt
+position.tmp
+results.jsonl
+previews.jsonl
+__pycache__/
+web/node_modules/
+web/dist/
+fa-browser/node_modules/
+.impeccable/review/
+telegram-pointer.txt
+web/tsconfig.tsbuildinfo
+.impeccable/

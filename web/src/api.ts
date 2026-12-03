@@ -1,0 +1,193 @@
+export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone";
+export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded";
+
+export interface Match {
+  post: string;
+  via: "fluffle" | "saucenao" | "link";
+  /** Fluffle: 0 to 1, higher is closer to a copy. SauceNAO: similarity in percent. Links: null. */
+  score: number | null;
+  /** False for a probable match that a person should check before favoriting. */
+  trusted: boolean;
+  /** Where the post is; e621 when missing. */
+  site?: "furaffinity";
+  /** Fur Affinity thumbnail found by Fluffle. */
+  thumb?: string | null;
+  state?: MatchState;
+  /** Favorited by the automatic rule, not by a click. */
+  auto?: boolean;
+  /** The e621 post's score, when the automatic rule asked for it. */
+  post_score?: number;
+  /** The Fur Affinity submission's views and favorites, when the automatic rule read them. */
+  views?: number;
+  faves?: number;
+}
+
+/** Where an image found nowhere but X is on X. */
+export interface Tweet {
+  url: string;
+  via: "fluffle" | "saucenao";
+  /** 0 to 1, higher is closer to a copy. */
+  score: number;
+  trusted: boolean;
+  thumb: string | null;
+}
+
+export interface Row {
+  seq: number;
+  message: number;
+  date: string | null;
+  apply: boolean;
+  outcome: Outcome;
+  source: string | null;
+  images: string[];
+  matches: Match[];
+  closest: Match | null;
+  missed: number;
+  notes: string[];
+  /** Only on rows whose image only X has; best first. */
+  tweets?: Tweet[];
+  error?: string;
+}
+
+export type Counts = Record<Outcome, number>;
+
+export interface State {
+  /** A check of messages or misses is going. */
+  running: boolean;
+  /** Auto-favoriting the waiting matches is going; it runs beside a check. */
+  auto_running: boolean;
+  workers: number;
+  total: number | null;
+  done: number | null;
+  position: number;
+  sauce: { remaining: number | null; off: string | null };
+  counts: Counts;
+  notices: string[];
+  seq: number;
+  rows: Row[];
+  history: number;
+  /** Page runs favorite a match on their own at this Fluffle closeness (0 to 1) and e621 score. */
+  auto_rule: { match: number; score: number; fa_ratio: number; fa_views: number };
+}
+
+const token = document.querySelector<HTMLMetaElement>('meta[name="token"]')?.content ?? "";
+
+async function send(path: string, body: unknown): Promise<State> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Token": token },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return response.json() as Promise<State>;
+}
+
+export async function fetchState(after: number): Promise<State> {
+  const response = await fetch(`/api/state?after=${after}`);
+  if (!response.ok) throw new Error(`The program answered ${response.status}`);
+  return response.json() as Promise<State>;
+}
+
+/** `done`: a Fur Affinity post you favorited yourself on the site. */
+/** The number someone typed, without a leading # or spaces; null when it isn't a number. */
+export function searchNumber(text: string): string | null {
+  const wanted = text.trim().replace(/^#/, "");
+  return /^\d+$/.test(wanted) ? wanted : null;
+}
+
+/** Whether a card is about this message number, or has a match with this post number. */
+export const hasNumber = (row: Row, wanted: string) =>
+  String(row.message) === wanted || row.matches.some((m) => m.post === wanted);
+
+/** Every card with the number, also ones too old to have come with the page. */
+export async function findRows(wanted: string): Promise<Row[]> {
+  const response = await fetch(`/api/find?q=${encodeURIComponent(wanted)}`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return ((await response.json()) as { rows: Row[] }).rows;
+}
+
+export type Choice = "favorite" | "skip" | "undo" | "done";
+
+/** `misses`: search the earlier misses again instead of continuing with new messages. */
+export const start = (workers: number, job: "messages" | "misses" | "auto" | "nuke" | "videos" = "messages") =>
+  send("/api/start", {
+    workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
+  });
+export const stop = (auto = false) => send("/api/stop", { auto });
+export const openOnFa = (count: number) => send("/api/open-fa", { count });
+export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
+export const choose = (message: number, post: string, action: Choice) =>
+  send("/api/choose", { message, post, action });
+
+/** New rows go at the bottom, oldest first. A changed row keeps its place, so nothing on screen jumps. */
+export function mergeRows(current: Row[], changed: Row[]): Row[] {
+  if (changed.length === 0) return current;
+  const updates = new Map(changed.map((row) => [row.message, row]));
+  const kept = current.map((row) => {
+    const update = updates.get(row.message);
+    updates.delete(row.message);
+    return update ?? row;
+  });
+  const fresh = [...updates.values()].sort((a, b) => a.seq - b.seq);
+  return [...kept, ...fresh];
+}
+
+
+/** A 0-to-1 closeness as a percentage with one decimal, rounded down: a card never shows a number a rule
+ * didn't see. The tiny addition keeps 0.29 at 29, which floating point stores as 28.999…. */
+export const percent = (fraction: number) => Math.floor(fraction * 1000 + 1e-6) / 10;
+
+/** The download of every Twitter-only row except the left-out messages. */
+/** The tabs whose pictures download as one zip. */
+export const zipped = { twitter: "/twitter.zip", no_match: "/no-match.zip" } as const;
+
+/** Which messages stay out of a download goes to the program first: thousands of numbers don't fit in an address. */
+export async function zipSelection(leftOut: number[]): Promise<string> {
+  const response = await fetch("/api/zip-selection", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Token": token },
+    body: JSON.stringify({ skip: leftOut }),
+  });
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return ((await response.json()) as { selection: string }).selection;
+}
+
+export const zipOf = (tab: keyof typeof zipped, selection: string) => `${zipped[tab]}?selection=${selection}`;
+
+/** What a row found. Rows that found the same post, or the same tweet, show as one card. */
+function findOf(row: Row): string {
+  const main = row.matches[0];
+  if (main) return `${main.site ?? "e621"}:${main.post}`;
+  return row.tweets?.[0]?.url ?? `message:${row.message}`;
+}
+
+/** Each message → the other messages that found the same thing, oldest first. */
+export function copies(rows: Row[]): Map<number, number[]> {
+  const byFind = new Map<string, number[]>();
+  for (const row of rows) byFind.set(findOf(row), [...(byFind.get(findOf(row)) ?? []), row.message]);
+  const others = new Map<number, number[]>();
+  for (const messages of byFind.values())
+    for (const message of messages) others.set(message, messages.filter((other) => other !== message).sort((a, b) => a - b));
+  return others;
+}
+
+/** The cards one tab shows, one per find. Favorited puts the latest favorite first: a row's seq goes up each
+ * time it changes. */
+export function rowsFor(rows: Row[], filter: "all" | Outcome): Row[] {
+  const picked = filter === "all" ? rows : rows.filter((row) => row.outcome === filter);
+  if (filter === "favorited") picked.sort((a, b) => b.seq - a.seq);
+  const shown = new Set<string>();
+  return picked.filter((row) => !shown.has(findOf(row)) && Boolean(shown.add(findOf(row))));
+}
+
+const outcomeOrder: MatchState[] = ["favorited", "would_favorite", "already", "skipped", "undone"];
+const stateAfter: Record<Choice, MatchState> = { favorite: "favorited", skip: "skipped", undo: "undone", done: "already" };
+
+/** The row as the server will return it after a successful choice; mirrors favs.outcome_of. */
+export function predict(row: Row, post: string, action: Choice): Row {
+  const matches = row.matches.map((m) => (m.post === post ? { ...m, state: stateAfter[action] } : m));
+  const inFavorites = matches.some((m) => !m.site && (m.state === "favorited" || m.state === "already"));
+  const counted = matches.filter((m) => !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites));
+  const outcome = outcomeOrder.find((state) => counted.some((m) => m.state === state)) ?? "no_match";
+  return { ...row, matches, outcome };
+}

@@ -1,0 +1,307 @@
+import { useEffect, useRef, useState } from "react";
+import { percent, showInTelegram, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
+
+export const outcomeLabel: Record<Outcome, string> = {
+  favorited: "Favorited",
+  would_favorite: "To review",
+  already: "Already in favorites",
+  no_match: "No match",
+  downloaded: "Downloaded",
+  failed: "Failed",
+  skipped: "Skipped",
+  undone: "Undone",
+  twitter: "Twitter & Bluesky only",
+};
+
+const sourceLabel: Record<string, string> = {
+  photo: "Photo",
+  "image file": "Image file",
+  tweet: "Tweet",
+  "e621 link": "e621 link",
+  "link preview": "Link preview",
+  "furaffinity link": "Fur Affinity link",
+  video: "Video or GIF",
+};
+
+const onFa = (m: Match) => m.site === "furaffinity";
+const siteName = (m: Match) => (onFa(m) ? "Fur Affinity" : "e621");
+const smallPicture = (m: Match) => (onFa(m) ? (m.thumb ?? `/fa/${m.post}`) : `/e621/${m.post}`);
+// The full Fur Affinity image needs its page, which Cloudflare blocks for this program; the search's own preview loads.
+const largePicture = (m: Match) => (onFa(m) ? (m.thumb ?? `/fa/${m.post}`) : `/e621/${m.post}?size=large`);
+const pageOf = (m: Match) =>
+  onFa(m) ? `https://www.furaffinity.net/view/${m.post}/` : `https://e621.net/posts/${m.post}`;
+
+function how(match: Match): string {
+  if (match.via === "link") return `Direct ${siteName(match)} link`;
+  const probable = match.trusted ? "" : "Probable, check it · ";
+  if (match.via === "fluffle") return `${probable}Fluffle, ${percent(match.score ?? 0)}% similar`;
+  return `${probable}SauceNAO, ${percent((match.score ?? 0) / 100)}% similar`;
+}
+
+function tweetHow(tweet: Tweet): string {
+  const probable = tweet.trusted ? "" : "Probable, check it · ";
+  return `${probable}${tweet.via === "fluffle" ? "Fluffle" : "SauceNAO"}, ${percent(tweet.score)}% similar`;
+}
+
+function onBluesky(tweet: Tweet): boolean {
+  return new URL(tweet.url).hostname.endsWith("bsky.app");
+}
+
+function place(tweet: Tweet): string {
+  return onBluesky(tweet) ? "Bluesky" : "Twitter";
+}
+
+/** The account name in a tweet or Bluesky post link, or null for links without one. */
+function author(tweet: Tweet): string | null {
+  const name = new URL(tweet.url).pathname.split("/")[onBluesky(tweet) ? 2 : 1];
+  return name && name !== "i" && !name.startsWith("did:") ? name : null;
+}
+
+function dateOf(row: Row): string {
+  if (!row.date) return "";
+  return new Date(row.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function Picture({ src, alt }: { src: string; alt: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return <span className="pic pic-missing">Image unavailable</span>;
+  return <img className="pic" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />;
+}
+
+// Stickers already pressed in this tab, so a filter switch or "Show more" does not replay them.
+const pressed = new Set<string>();
+
+function Sticker({ stamp, kind, fresh }: { stamp: string; kind: Outcome; fresh: boolean }) {
+  const [press] = useState(() => fresh && !pressed.has(stamp));
+  useEffect(() => {
+    pressed.add(stamp);
+  }, [stamp]);
+  return <span className={`sticker sticker-${kind}${press ? " sticker-press" : ""}`} aria-hidden="true" />;
+}
+
+/** The full-size version of an image the sheet shows small. */
+function large(src: string): string {
+  if (src.startsWith("/thumb/")) return src.replace("/thumb/", "/full/");
+  return src.replace("?name=small", "?name=large");
+}
+
+interface ViewerProps {
+  mine?: string;
+  match?: Match;
+  /** The message number when yours is a video, which then plays instead of its preview picture. */
+  video?: number;
+  /** The saved message this card is about. */
+  message: number;
+  onClose: () => void;
+}
+
+function Viewer({ mine, match, video, message, onClose }: ViewerProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const show = () => {
+    setShown("Sending…");
+    showInTelegram(message).then(
+      () => setShown("Open Saved Messages in Telegram and tap the quote in the newest message."),
+      (problem: unknown) => setShown(problem instanceof Error ? problem.message : String(problem)),
+    );
+  };
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="viewer"
+      aria-label="Both pictures, larger"
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && dialog.current.close()}
+    >
+      <button className="viewer-close" onClick={() => dialog.current?.close()} aria-label="Close">
+        ✕
+      </button>
+      <p className="viewer-telegram">
+        <button onClick={show}>Show in Telegram</button>
+        {shown && <span role="status">{shown}</span>}
+      </p>
+      <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
+        {mine && video !== undefined ? (
+          <figure>
+            <video src={`/video/${video}`} poster={large(mine)} controls autoPlay loop aria-label="Your video" />
+            <figcaption>Your video</figcaption>
+          </figure>
+        ) : mine && (
+          <figure>
+            <img src={large(mine)} alt="Your image, larger" />
+            <figcaption>Your image</figcaption>
+          </figure>
+        )}
+        {match && (
+          <figure>
+            <img src={largePicture(match)} alt={`${siteName(match)} post ${match.post}, larger`} />
+            <figcaption>
+              {siteName(match)} #{match.post}
+              {onFa(match) && match.thumb && " · preview only, open the post for the full size"}
+            </figcaption>
+          </figure>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+interface Props {
+  row: Row;
+  baseline: number;
+  onChoose: (message: number, post: string, action: Choice) => void;
+  faPending?: boolean;
+  /** Given in the tabs that download as a zip: clicking the sheet's paper, or its footer button, leaves it out of the download. */
+  onToggle?: (message: number) => void;
+  leftOut?: boolean;
+  /** Other messages that found the same post; this card stands for them, and a choice applies to all. */
+  alsoIn?: number[];
+}
+
+const choicesFor: Partial<Record<Outcome, Choice[]>> = {
+  would_favorite: ["favorite", "skip"],
+  skipped: ["favorite"],
+  undone: ["favorite"],
+  favorited: ["undo"],
+};
+
+const choiceLabel: Record<Choice, string> = { favorite: "Favorite", skip: "Skip", undo: "Undo", done: "Did it on FA" };
+
+export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [] }: Props) {
+  const [viewing, setViewing] = useState(false);
+  const main = row.matches[0];
+  const mine = row.images[0];
+  const tweet = main ? undefined : row.tweets?.[0];
+  const sticker = row.outcome;
+
+  return (
+    <article
+      className={`sheet${onToggle ? " sheet-pickable" : ""}${leftOut ? " sheet-left-out" : ""}`}
+      aria-label={`Message ${row.message}: ${outcomeLabel[sticker]}${leftOut ? ", left out of the download" : ""}`}
+      onClick={
+        onToggle &&
+        ((event) => {
+          if (!(event.target as Element).closest("button, a, dialog")) onToggle(row.message);
+        })
+      }
+    >
+      <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
+      <button
+        className="pics"
+        onClick={() => setViewing(true)}
+        disabled={!mine && !main}
+        aria-label={`Show the pictures of message ${row.message} larger`}
+      >
+        {mine ? (
+          <Picture src={mine} alt={`Your image from message ${row.message}`} />
+        ) : (
+          <span className="pic pic-empty">{row.source?.endsWith(" link") ? "Link only" : "No image"}</span>
+        )}
+        <svg className="arrow" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        {main ? (
+          <Picture src={smallPicture(main)} alt={`${siteName(main)} post ${main.post}`} />
+        ) : tweet?.thumb ? (
+          <Picture src={tweet.thumb} alt={`The copy on ${place(tweet)}`} />
+        ) : tweet ? (
+          <span className="pic pic-empty">On {place(tweet)}</span>
+        ) : (
+          <span className="pic pic-empty">No match</span>
+        )}
+      </button>
+      <span className="choices">
+        {row.matches.flatMap((m) =>
+          [...(choicesFor[m.state ?? "would_favorite"] ?? []), ...(onFa(m) && (m.state ?? "would_favorite") === "would_favorite" ? ["done" as const] : [])].map((action) => (
+            <button
+              key={`${m.post}-${action}`}
+              className={`pen pen-${action}`}
+              disabled={faPending && onFa(m)}
+              onClick={() => onChoose(row.message, m.post, action)}
+            >
+              {`${choiceLabel[action]}${action === "favorite" && onFa(m) ? " on FA" : ""}${row.matches.length > 1 ? ` #${m.post}` : ""}`}
+            </button>
+          )),
+        )}
+      </span>
+      {viewing && (
+        <Viewer
+          mine={mine}
+          match={main}
+          video={row.source === "video" ? row.message : undefined}
+          message={row.message}
+          onClose={() => setViewing(false)}
+        />
+      )}
+      {row.images.length > 1 && <p className="extra">+{row.images.length - 1} more image{row.images.length > 2 ? "s" : ""}</p>}
+      <div className="lines">
+        <p>
+          <strong>#{row.message}</strong> <span className="muted">· {dateOf(row)}</span>
+        </p>
+        <p>{row.source ? sourceLabel[row.source] ?? row.source : "Unknown source"}</p>
+        <p>
+          <strong>{outcomeLabel[sticker]}</strong>
+          {main && (
+            <>
+              {" "}
+              · {siteName(main)} #{main.post}
+            </>
+          )}
+          {tweet && author(tweet) && <> · @{author(tweet)}</>}
+        </p>
+        {main && <p className="muted">{how(main)}</p>}
+        {main?.auto && (
+          <p className="muted">
+            Favorited automatically
+            {main.post_score !== undefined && ` · score ${main.post_score}`}
+            {main.views !== undefined && main.faves !== undefined && ` · ${main.faves} favorites in ${main.views} views`}
+          </p>
+        )}
+        {tweet && <p className="muted">{tweetHow(tweet)}</p>}
+        {alsoIn.length > 0 && (
+          <p className="muted">
+            Also saved in {alsoIn.length === 1 ? "message" : "messages"} {alsoIn.map((m) => `#${m}`).join(", ")}
+          </p>
+        )}
+        {leftOut && <p>Left out of the download</p>}
+        {row.matches.slice(1).map((m) => (
+          <p key={m.post} className="muted">
+            Also {siteName(m)} #{m.post}: {outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}
+          </p>
+        ))}
+        {!main && row.closest && (
+          <p className="muted">
+            Closest e621 #{row.closest.post}, too far to trust ({how({ ...row.closest, trusted: true })})
+          </p>
+        )}
+        {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
+        {row.notes.map((note) => (
+          <p key={note} className="muted">
+            {note[0].toUpperCase() + note.slice(1)}
+          </p>
+        ))}
+      </div>
+      <footer className="foot">
+        {main ? (
+          <a href={pageOf(main)} target="_blank" rel="noreferrer">
+            Open on {siteName(main)}
+          </a>
+        ) : tweet ? (
+          <a href={tweet.url} target="_blank" rel="noreferrer">
+            Open on {place(tweet)}
+          </a>
+        ) : (
+          <span />
+        )}
+        {onToggle && (
+          <button className="pen" onClick={() => onToggle(row.message)}>
+            {leftOut ? "Put back" : "Leave out"}
+          </button>
+        )}
+      </footer>
+    </article>
+  );
+}

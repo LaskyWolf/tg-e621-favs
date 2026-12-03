@@ -1,0 +1,772 @@
+import asyncio
+import io
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import httpx
+from PIL import Image
+from telethon.tl.custom.message import Message
+from telethon.tl.types import (MessageEntityTextUrl, MessageEntityUrl, MessageMediaPhoto,
+                               MessageMediaWebPage, Photo, WebPage)
+
+import favs
+import furaffinity
+import test_furaffinity
+
+CONFIG = {"e621_username": "fake-user", "e621_api_key": "fake-key"}
+
+
+def jpeg():
+    out = io.BytesIO()
+    Image.new("RGB", (1000, 800), "red").save(out, "JPEG")
+    return out.getvalue()
+
+
+def message(id, mime="image/jpeg", data=None, urls=(), media=None):
+    async def download_media(_):
+        return data if data is not None else jpeg()
+
+    file = SimpleNamespace(mime_type=mime, size=10) if mime else None
+    entities = [(MessageEntityUrl(0, len(url)), url) for url in urls]
+    return SimpleNamespace(id=id, date=None, file=file, media=media, download_media=download_media,
+                           get_entities_text=lambda: entities)
+
+
+def tweet(*photos, code=200):
+    media = [{"url": url} for url in photos]
+    return {"code": code, "tweet": {"media": {"photos": media}}}
+
+
+async def stream(items):
+    for item in items:
+        yield item
+
+
+def sauce(similarity="96", **data):
+    return {"header": {"status": 0, "long_remaining": 42},
+            "results": [{"header": {"similarity": similarity}, "data": data}]}
+
+
+def fluffle(url="https://e621.net/posts/7", match="exact", distance=0.95, platform="e621"):
+    return {"results": [{"url": url, "match": match, "distance": distance, "platform": platform}]}
+
+
+class Parsing(unittest.TestCase):
+    def test_post_id_accepts_only_e621_post_pages(self):
+        self.assertEqual(favs.e621_post_id("https://e621.net/posts/7?q=1"), "7")
+        self.assertEqual(favs.e621_post_id("https://www.e621.net/posts/7/"), "7")
+        for url in ("https://e621.net.evil.example/posts/7", "https://e926.net/posts/7",
+                    "https://e621.net/pools/7", "ftp://e621.net/posts/7", None):
+            self.assertIsNone(favs.e621_post_id(url))
+
+    def test_fluffle_scores_count_up_toward_a_copy(self):
+        # Fluffle's answer for a real comic page: the copies score 0.93 and up, the others below 0.55.
+        body = {"results": [
+            {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.983, "platform": "twitter"},
+            {"url": "https://e621.net/posts/2758410", "match": "exact", "distance": 0.933, "platform": "e621"},
+            {"url": "https://e621.net/posts/4892774", "match": "unlikely", "distance": 0.489, "platform": "e621"},
+            {"url": "https://e621.net/posts/4592908", "match": "unlikely", "distance": 0.292, "platform": "e621"},
+        ]}
+        found = favs.fluffle_result(body)[0]
+        self.assertEqual((found["post"], found["trusted"]), ("2758410", True))
+
+    def test_a_miss_keeps_the_highest_scoring_e621_result(self):
+        body = {"results": [
+            {"url": "https://e621.net/posts/1", "match": "unlikely", "distance": 0.29, "platform": "e621"},
+            {"url": "https://e621.net/posts/2", "match": "unlikely", "distance": 0.49, "platform": "e621"},
+        ]}
+        self.assertEqual(favs.fluffle_result(body)[1]["post"], "2")
+
+    def test_fluffle_trusts_only_close_exact_e621_matches(self):
+        found = favs.fluffle_result(fluffle())[0]
+        self.assertEqual((found["post"], found["trusted"]), ("7", True))
+        self.assertNotIn("reviewable", found)
+
+    def test_fluffle_offers_probable_and_nearer_exact_matches_for_review(self):
+        for body in (fluffle(match="probable"), fluffle(distance=0.6)):
+            found = favs.fluffle_result(body)[0]
+            self.assertEqual((found["post"], found["trusted"]), ("7", False))
+
+    def test_fluffle_ignores_far_and_unlikely_results_but_keeps_the_closest(self):
+        for body in (fluffle(match="unlikely", distance=0.4), fluffle(match="unlikely", distance=0.97)):
+            found, closest, _ = favs.fluffle_result(body)
+            self.assertIsNone(found)
+            self.assertEqual(closest["post"], "7")
+
+    def test_fluffle_names_other_sites_that_have_the_image(self):
+        body = {"results": [*fluffle("https://www.furaffinity.net/view/1/", platform="Fur Affinity")["results"],
+                            *fluffle("https://x.com/a/status/1", "unlikely", platform="Twitter")["results"],
+                            *fluffle("https://bsky.app/1", "unlikely", platform="Bluesky")["results"]]}
+        found, closest, elsewhere = favs.fluffle_result(body)
+        self.assertEqual((found, closest), (None, None))
+        self.assertEqual([row["platform"] for row in elsewhere], ["Fur Affinity"])
+
+    def test_fluffle_picks_the_closest(self):
+        body = {"results": [fluffle("https://e621.net/posts/1", distance=0.93)["results"][0],
+                            fluffle("https://e621.net/posts/2", distance=0.98)["results"][0]]}
+        self.assertEqual(favs.fluffle_result(body)[0]["post"], "2")
+
+    def test_saucenao_needs_90_percent_and_an_e621_post(self):
+        self.assertEqual(favs.saucenao_result(sauce(e621_id=7))[0]["post"], "7")
+        self.assertEqual(favs.saucenao_result(sauce(ext_urls=["https://e621.net/posts/8"]))[0]["post"], "8")
+        found, closest, _ = favs.saucenao_result(sauce("89.9", e621_id=7))
+        self.assertIsNone(found)
+        self.assertEqual(closest["score"], 89.9)
+        self.assertEqual(favs.saucenao_result(sauce(danbooru_id=7)), (None, None, []))
+
+    def test_saucenao_reports_a_tweet_only_at_a_trusted_similarity(self):
+        urls = ["https://twitter.com/i/web/status/5"]
+        tweets = favs.saucenao_result(sauce("93", ext_urls=urls))[2]
+        self.assertEqual([(t["url"], t["via"], t["distance"]) for t in tweets], [(urls[0], "saucenao", 0.93)])
+        self.assertEqual(favs.saucenao_result(sauce("80", ext_urls=urls))[2], [])
+        with self.assertRaises(ValueError):
+            favs.saucenao_result({"header": {"status": -1}})
+
+    def test_tweet_id_covers_x_and_its_embed_sites(self):
+        for url in ("https://x.com/a/status/5", "https://twitter.com/a/status/5?s=20",
+                    "https://www.fxtwitter.com/a/status/5/photo/2", "https://d.fixupx.com/a/status/5",
+                    "https://mobile.twitter.com/a/statuses/5", "https://vxtwitter.com/i/status/5"):
+            self.assertEqual(favs.tweet_id(url), "5", url)
+        for url in ("https://notx.com/a/status/5", "https://x.com.evil.example/a/status/5",
+                    "https://x.com/a", "https://example.com/a/status/5"):
+            self.assertIsNone(favs.tweet_id(url), url)
+
+    def test_links_reads_real_telegram_entities(self):
+        text = "see x.com/a/status/5 and this"
+        real = Message(id=1, peer_id=None, message=text, entities=[
+            MessageEntityUrl(4, 16),
+            MessageEntityTextUrl(25, 4, "https://e621.net/posts/7"),
+        ])
+        self.assertEqual(favs.links(real), ["https://x.com/a/status/5", "https://e621.net/posts/7"])
+
+    def test_telegram_exposes_a_link_preview_photo_as_an_image(self):
+        photo = Photo(id=1, access_hash=1, file_reference=b"", date=None, sizes=[], dc_id=1)
+        page = WebPage(id=1, url="https://example.com", display_url="example.com", hash=0, photo=photo)
+        for media in (MessageMediaWebPage(webpage=page), MessageMediaPhoto(photo=photo)):
+            real = Message(id=1, peer_id=None, message="", media=media)
+            self.assertEqual(real.file.mime_type, "image/jpeg")
+
+    def test_preview_is_a_small_png(self):
+        with Image.open(io.BytesIO(favs.preview(jpeg()))) as picture:
+            self.assertEqual(picture.format, "PNG")
+            self.assertEqual(max(picture.size), favs.PREVIEW_SIDE)
+
+
+class Flow(unittest.TestCase):
+    def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
+           refused=None):
+        self.requests = []
+        self.rows = []
+
+        def record(request):
+            self.requests.append(request)
+            return handler(request)
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as http:
+                self.sauce = favs.SauceNAO(sauce_key, spacing=0, short_wait=0)
+                return await favs.run(stream(messages), http, CONFIG, apply, self.seen, self.position,
+                                      workers=workers, e621=favs.E621Account(http, CONFIG, pause=0),
+                                      sauce=self.sauce, report=self.rows.append,
+                                      results_path=self.results, notice=lambda _: None, remember=remember,
+                                      auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
+                                      refused=refused)
+
+        return asyncio.run(main())
+
+    def outcomes(self):
+        return [row["outcome"] for row in self.rows]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.seen = Path(folder.name) / "seen.txt"
+        self.position = Path(folder.name) / "position.txt"
+        self.results = Path(folder.name) / "results.jsonl"
+
+    def favorites(self):
+        return [r for r in self.requests if r.url.path == "/favorites.json"]
+
+    def searches(self):
+        return sum(r.url.host == "api.fluffle.xyz" for r in self.requests)
+
+    @staticmethod
+    def found(request):
+        if request.url.host == "api.fluffle.xyz":
+            return httpx.Response(200, json=fluffle())
+        if request.url.path == "/posts.json":
+            return httpx.Response(200, json=[])
+        return httpx.Response(201, json={})
+
+    def test_a_video_is_searched_by_its_preview_then_by_a_frame_from_its_middle(self):
+        searches = []
+
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                searches.append(request)
+                first = len(searches) == 1  # the preview misses, the frame matches
+                return httpx.Response(200, json=fluffle(match="unlikely", distance=0.3) if first else fluffle())
+            return self.found(request)
+
+        async def download_media(_, thumb=None):
+            return jpeg()
+
+        video = SimpleNamespace(id=1, date=None, media=None, download_media=download_media,
+                                get_entities_text=lambda: [],
+                                file=SimpleNamespace(mime_type="video/mp4", size=10, duration=4))
+        with mock.patch.object(favs, "video_frame", mock.AsyncMock(return_value=jpeg())) as frame:
+            self.go(handler, [video], apply=False)
+        frame.assert_awaited_once()
+        self.assertEqual(len(searches), 2)
+        self.assertEqual((self.rows[0]["source"], self.outcomes()), ("video", ["would_favorite"]))
+        self.assertEqual(self.rows[0]["images"], ["/thumb/1"])
+
+    def test_the_middle_frame_of_a_real_video(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder) / "clip.mp4"
+            async def main():
+                ffmpeg = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=64x64:rate=5", str(clip))
+                await ffmpeg.wait()
+
+                async def download_media(path):
+                    target = f"{path}.mp4"
+                    Path(target).write_bytes(clip.read_bytes())
+                    return target
+
+                video = SimpleNamespace(download_media=download_media,
+                                        file=SimpleNamespace(size=clip.stat().st_size, duration=2))
+                return await favs.video_frame(video)
+
+            frame = asyncio.run(main())
+        with Image.open(io.BytesIO(frame)) as picture:
+            self.assertEqual(picture.size, (64, 64))
+
+    def test_dry_run_never_writes_to_e621_or_records_progress(self):
+        self.assertEqual(self.go(self.found, [message(1)], apply=False), (1, 0, 0))
+        self.assertEqual(self.favorites(), [])
+        self.assertTrue(all(r.method == "GET" for r in self.requests if r.url.host == "e621.net"))
+        self.assertFalse(self.seen.exists())
+        self.assertEqual(self.outcomes(), ["would_favorite"])
+
+    def scored(self, score, favorited=False, distance=0.97):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle(distance=distance))
+            if request.url.path == "/posts.json" and request.url.params["tags"] == "id:7":
+                return httpx.Response(200, json=[
+                    {"id": 7, "stats": {"is_favorited": favorited, "score": {"total": score}},
+                     "files": {"preview": {"jpg": "p.jpg"}, "sample": {"jpg": "s.jpg"}, "original": {"url": "f.jpg"}}}])
+            return self.found(request)
+        return handler
+
+    def test_auto_favorites_a_near_copy_of_a_well_liked_post(self):
+        self.go(self.scored(150), [message(1)], apply=False, auto=True)
+        self.assertEqual(self.outcomes(), ["favorited"])
+        self.assertEqual((self.rows[0]["matches"][0]["auto"], self.rows[0]["matches"][0]["post_score"]), (True, 150))
+        self.assertEqual(self.favorites()[0].content, b"post_id=7")
+
+    def test_a_post_you_turned_down_in_another_message_is_never_favorited_again(self):
+        for state in ("skipped", "undone"):
+            self.go(self.scored(500), [message(1)], apply=True, auto=True, remember=False,
+                    refused={(None, "7"): state})
+            self.assertEqual(self.outcomes(), [state])
+            self.assertEqual(self.favorites(), [])
+
+    def test_auto_leaves_low_scores_close_matches_and_dry_runs_for_you(self):
+        for handler, auto in ((self.scored(favs.AUTO_MIN_SCORE - 1), True),
+                              (self.scored(500, distance=favs.AUTO_MIN_MATCH - 0.001), True),
+                              (self.scored(500), False)):
+            self.go(handler, [message(1)], apply=False, auto=auto)
+            self.assertEqual(self.outcomes(), ["would_favorite"])
+            self.assertEqual(self.favorites(), [])
+
+    def test_e621_requests_start_a_pause_apart_counting_the_answer_time(self):
+        starts = []
+
+        async def slow_answer(request):
+            starts.append(time.monotonic())
+            await asyncio.sleep(0.2)
+            return httpx.Response(200, json=[])
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(slow_answer)) as http:
+                e621 = favs.E621Account(http, CONFIG, pause=0.3)
+                for _ in range(3):
+                    await e621.posts(["1"])
+
+        asyncio.run(main())
+        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        self.assertTrue(all(0.29 < gap < 0.4 for gap in gaps), gaps)
+
+    def test_auto_takes_a_match_exactly_at_the_limit(self):
+        self.go(self.scored(favs.AUTO_MIN_SCORE, distance=favs.AUTO_MIN_MATCH), [message(1)], apply=False, auto=True)
+        self.assertEqual(self.outcomes(), ["favorited"])
+
+    def test_auto_reports_a_post_you_already_favorited(self):
+        self.go(self.scored(500, favorited=True), [message(1)], apply=False, auto=True)
+        self.assertEqual(self.outcomes(), ["already"])
+        self.assertEqual(self.favorites(), [])
+
+    def test_a_post_saved_in_several_messages_is_asked_about_once(self):
+        self.go(self.scored(150), [message(1), message(2), message(3)], apply=False, auto=True)
+        self.assertEqual(sum(r.url.path == "/posts.json" for r in self.requests), 1)
+        self.assertEqual(len(self.favorites()), 1)
+        self.assertEqual(sorted(row["matches"][0]["state"] for row in self.rows), ["already", "already", "favorited"])
+
+    def test_dry_run_reports_posts_already_in_favorites(self):
+        def handler(request):
+            if request.url.path == "/posts.json":
+                return httpx.Response(200, json=[{"id": 7}])
+            return self.found(request)
+
+        self.go(handler, [message(1)], apply=False)
+        self.assertEqual(self.outcomes(), ["already"])
+
+    def test_every_result_is_written_to_the_results_file(self):
+        self.go(self.found, [message(1)])
+        row = json.loads(self.results.read_text())
+        self.assertEqual((row["message"], row["outcome"], row["matches"][0]["post"]), (1, "favorited", "7"))
+        self.assertEqual(row["images"], ["/thumb/1"])
+
+    def test_apply_favorites_with_credentials_only_for_e621(self):
+        self.assertEqual(self.go(self.found, [message(1)]), (1, 0, 0))
+        write = self.favorites()[0]
+        self.assertEqual(write.content, b"post_id=7")
+        self.assertTrue(write.headers["authorization"].startswith("Basic "))
+        self.assertIn("fake-user", write.headers["user-agent"])
+        search = self.requests[0]
+        self.assertNotIn("authorization", search.headers)
+        self.assertNotIn("fake-user", search.headers["user-agent"])
+        self.assertEqual(self.seen.read_text(), "1\n")
+
+    def test_second_run_skips_finished_messages(self):
+        self.go(self.found, [message(1)])
+        self.assertEqual(self.go(self.found, [message(1)]), (0, 0, 0))
+        self.assertEqual(self.requests, [])
+
+    def test_only_images_and_videos_are_searched(self):
+        self.assertEqual(self.go(self.found, [message(1, "application/pdf"), message(2, None)]), (0, 0, 0))
+        self.assertEqual(self.requests, [])
+        self.assertFalse(self.seen.exists())
+
+    def test_searches_run_together_but_never_above_the_worker_count(self):
+        active = peak = 0
+
+        async def handler(request):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return httpx.Response(200, json={"results": []})
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                return await favs.run(stream([message(i) for i in range(12)]), http, CONFIG, False,
+                                      self.seen, self.position, workers=3,
+                                      e621=favs.E621Account(http, CONFIG, pause=0), results_path=self.results,
+                                      sauce=favs.SauceNAO(None), report=lambda _: None)
+
+        self.assertEqual(asyncio.run(main()), (0, 12, 0))
+        self.assertEqual(peak, 3)
+
+    def test_without_a_seen_file_finished_messages_are_searched_again(self):
+        self.seen.write_text("1\n")
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(self.found)) as http:
+                return await favs.run(stream([message(1)]), http, CONFIG, False, None, self.position,
+                                      e621=favs.E621Account(http, CONFIG, pause=0), sauce=favs.SauceNAO(None),
+                                      report=lambda _: None, results_path=self.results, remember=False)
+
+        self.assertEqual(asyncio.run(main()), (1, 0, 0))
+        self.assertEqual(self.seen.read_text(), "1\n")
+        self.assertFalse(self.position.exists())
+
+    def test_position_is_the_last_message_of_the_finished_run(self):
+        messages = [message(1), message(2, None), message(3)]
+        self.go(self.found, messages)
+        self.assertEqual(favs.read_position(self.position), 3)
+
+    def test_position_covers_messages_finished_on_an_earlier_run(self):
+        self.seen.write_text("1\n2\n")
+        self.go(self.found, [message(1), message(2)])
+        self.assertEqual(favs.read_position(self.position), 2)
+        self.assertEqual(self.requests, [])
+
+    def test_position_stops_before_a_failed_message(self):
+        messages = [message(1), message(2, data=b"not an image"), message(3)]
+        self.assertEqual(self.go(self.found, messages), (2, 0, 1))
+        self.assertEqual(favs.read_position(self.position), 1)
+        self.assertEqual(self.seen.read_text().split(), ["1", "3"])
+
+    def test_position_never_passes_a_slower_older_message(self):
+        release = asyncio.Event()
+        saved = []
+
+        async def slow_download(_):
+            await release.wait()
+            return jpeg()
+
+        fast_first = message(1)
+        fast_first.download_media = slow_download
+
+        async def fast_download(_):
+            saved.append(favs.read_position(self.position))
+            release.set()
+            return jpeg()
+
+        second = message(2)
+        second.download_media = fast_download
+        self.go(self.found, [fast_first, second])
+        self.assertEqual(saved, [0])
+        self.assertEqual(favs.read_position(self.position), 2)
+
+    def test_dry_run_leaves_the_position_alone(self):
+        self.go(self.found, [message(1)], apply=False)
+        self.assertFalse(self.position.exists())
+
+    def test_page_check_records_progress_but_leaves_favorites_to_you(self):
+        self.go(self.found, [message(1)], apply=False, remember=True)
+        self.assertEqual(self.favorites(), [])
+        self.assertEqual(self.outcomes(), ["would_favorite"])
+        self.assertEqual(favs.read_position(self.position), 1)
+        self.assertEqual(self.seen.read_text(), "1\n")
+
+    def test_lasting_limit_keeps_the_position_before_the_stopped_message(self):
+        answers = [httpx.Response(200, json=fluffle())]
+
+        def handler(request):
+            if request.url.host != "api.fluffle.xyz":
+                return httpx.Response(201, json={})
+            return answers.pop(0) if answers else httpx.Response(429)
+
+        with mock.patch.object(favs, "LIMIT_WAITS", (0,)):
+            self.go(handler, [message(1), message(2), message(3)], workers=1)
+        self.assertEqual(favs.read_position(self.position), 1)
+
+    def test_missing_position_starts_from_the_oldest_and_a_damaged_one_explains_itself(self):
+        self.assertEqual(favs.read_position(self.position), 0)
+        self.position.write_text("nonsense")
+        with self.assertRaises(SystemExit) as stopped:
+            favs.read_position(self.position)
+        self.assertIn("Delete it", str(stopped.exception))
+
+    def test_no_match_is_recorded_so_it_is_not_searched_again(self):
+        result = self.go(lambda _: httpx.Response(200, json={"results": []}), [message(1)])
+        self.assertEqual(result, (0, 1, 0))
+        self.assertEqual(self.seen.read_text(), "1\n")
+
+    def test_already_favorited_counts_as_done(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle())
+            if request.url.path == "/favorites.json":
+                return httpx.Response(422, json={})
+            return httpx.Response(200, json=[{"id": 7}])
+
+        self.assertEqual(self.go(handler, [message(1)]), (1, 0, 0))
+        self.assertEqual(self.outcomes(), ["already"])
+
+    def test_refused_favorite_is_retried_next_run(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle())
+            if request.url.path == "/favorites.json":
+                return httpx.Response(422, json={})
+            return httpx.Response(200, json=[])
+
+        self.assertEqual(self.go(handler, [message(1)]), (0, 0, 1))
+        self.assertFalse(self.seen.exists())
+
+    def test_fluffle_limit_waits_then_continues(self):
+        answers = [httpx.Response(429), httpx.Response(200, json=fluffle())]
+
+        def handler(request):
+            return answers.pop(0) if request.url.host == "api.fluffle.xyz" else httpx.Response(201, json={})
+
+        with mock.patch.object(favs, "LIMIT_WAITS", (0, 0)):
+            self.assertEqual(self.go(handler, [message(1)]), (1, 0, 0))
+        self.assertEqual(self.seen.read_text(), "1\n")
+
+    def test_lasting_limit_stops_the_run_and_records_nothing(self):
+        with mock.patch.object(favs, "LIMIT_WAITS", (0, 0)):
+            result = self.go(lambda _: httpx.Response(429), [message(1), message(2)], workers=1)
+        self.assertEqual(result, (0, 0, 0))
+        self.assertEqual(self.searches(), 2)
+        self.assertFalse(self.seen.exists())
+
+    def test_e621_limit_stops_the_run(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle())
+            return httpx.Response(429)
+
+        self.assertEqual(self.go(handler, [message(1)]), (0, 0, 0))
+        self.assertFalse(self.seen.exists())
+
+    def test_one_broken_image_does_not_stop_the_others(self):
+        result = self.go(self.found, [message(1, data=b"not an image"), message(2)])
+        self.assertEqual(result, (1, 0, 1))
+        self.assertEqual(self.seen.read_text(), "2\n")
+
+    def test_saucenao_searches_only_what_fluffle_missed(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle(match="unlikely", distance=0.4))
+            if request.url.host == "saucenao.com":
+                return httpx.Response(200, json=sauce(e621_id=9))
+            return self.found(request)
+
+        self.assertEqual(self.go(handler, [message(1)], sauce_key="fake-sauce"), (1, 0, 0))
+        search = [r for r in self.requests if r.url.host == "saucenao.com"][0]
+        self.assertNotIn("fake-sauce", str(search.url))
+        self.assertEqual(self.favorites()[0].content, b"post_id=9")
+        self.assertEqual(self.sauce.remaining, 42)
+
+    def test_saucenao_daily_limit_switches_it_off_and_says_so(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": []})
+            if request.url.host == "saucenao.com":
+                return httpx.Response(429, json={"header": {"message": "Daily Search Limit Exceeded."}})
+            return self.found(request)
+
+        self.assertEqual(self.go(handler, [message(1), message(2)], sauce_key="k", workers=1), (0, 2, 0))
+        self.assertEqual(sum(r.url.host == "saucenao.com" for r in self.requests), 1)
+        self.assertIn("daily limit", self.rows[-1]["notes"][-1])
+
+    def test_no_match_keeps_the_closest_candidate(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle("https://e621.net/posts/55", "unlikely", distance=0.45))
+            return self.found(request)
+
+        self.go(handler, [message(1)])
+        self.assertEqual(self.outcomes(), ["no_match"])
+        self.assertEqual((self.rows[0]["closest"]["post"], self.rows[0]["closest"]["score"]), ("55", 0.45))
+
+    def test_apply_leaves_a_probable_match_for_you_to_check(self):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle(match="probable"))
+            return self.found(request)
+
+        self.go(handler, [message(1)])
+        self.assertEqual(self.favorites(), [])
+        self.assertEqual(self.outcomes(), ["would_favorite"])
+        self.assertFalse(self.rows[0]["matches"][0]["trusted"])
+
+    def only_on(self, *rows):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": list(rows)})
+            return self.found(request)
+        return handler
+
+    def test_a_picture_only_on_fur_affinity_waits_for_you_even_with_apply(self):
+        fa = {"url": "https://www.furaffinity.net/view/42073079/", "match": "exact", "distance": 0.95,
+              "platform": "furAffinity", "thumbnail": {"url": "https://t.example/fa.jpg"}}
+        self.go(self.only_on(fa), [message(1)])
+        self.assertEqual(self.favorites(), [])
+        self.assertEqual(self.outcomes(), ["would_favorite"])
+        found = self.rows[0]["matches"][0]
+        self.assertEqual((found["site"], found["post"], found["thumb"]), ("furaffinity", "42073079", "https://t.example/fa.jpg"))
+        self.assertEqual(self.rows[0]["missed"], 0)
+
+    def on_fur_affinity(self, views, faves):
+        row = {"url": "https://www.furaffinity.net/view/5/", "match": "exact", "distance": favs.AUTO_MIN_MATCH,
+               "platform": "furAffinity"}
+
+        def handler(request):
+            if request.url.host == "www.furaffinity.net":
+                return httpx.Response(200, text=test_furaffinity.page("5", views=views, faves=faves))
+            return self.only_on(row)(request)
+        return handler
+
+    def fa_favorites(self):
+        return [r.url.path for r in self.requests if r.url.path.startswith("/fav/")]
+
+    def test_auto_favorites_a_fur_affinity_post_favorited_by_enough_of_its_views(self):
+        self.go(self.on_fur_affinity(views=200, faves=10), [message(1)], apply=False, auto=True, fa=True)
+        found = self.rows[0]["matches"][0]
+        self.assertEqual((found["state"], found["auto"], found["views"], found["faves"]), ("favorited", True, 200, 10))
+        self.assertEqual(self.fa_favorites(), ["/fav/5/"])
+
+    def test_auto_leaves_fur_affinity_posts_too_few_saw_or_liked(self):
+        for views, faves in ((favs.AUTO_FA_MIN_VIEWS - 1, 50), (1000, 19)):
+            self.go(self.on_fur_affinity(views, faves), [message(1)], apply=False, auto=True, fa=True)
+            self.assertEqual(self.rows[0]["matches"][0]["state"], "would_favorite")
+            self.assertEqual(self.fa_favorites(), [])
+
+    def test_a_miss_names_the_other_sites_in_plain_words(self):
+        tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter"}
+        self.go(self.only_on(tweet), [message(1)])
+        self.assertIn("Found on Twitter, not on e621", self.rows[0]["notes"])
+
+    def test_a_picture_only_on_twitter_goes_to_the_twitter_list(self):
+        tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter",
+                 "thumbnail": {"url": "https://example.com/t.jpg"}}
+        self.go(self.only_on(tweet), [message(1)])
+        self.assertEqual(self.outcomes(), ["twitter"])
+        self.assertEqual(self.rows[0]["tweets"], [{"url": tweet["url"], "via": "fluffle", "score": 0.97,
+                                                   "trusted": True, "thumb": "https://example.com/t.jpg"}])
+
+    def test_a_picture_only_on_bluesky_goes_to_the_same_list(self):
+        bluesky = {"url": "https://bsky.app/profile/artist.bsky.social/post/3abc", "match": "exact",
+                   "distance": 0.97, "platform": "bluesky"}
+        self.go(self.only_on(bluesky), [message(1)])
+        self.assertEqual(self.outcomes(), ["twitter"])
+        self.assertEqual(self.rows[0]["tweets"][0]["url"], bluesky["url"])
+
+    def test_a_picture_only_on_other_sites_stays_a_miss(self):
+        deviantart = {"url": "https://www.deviantart.com/a/art/1", "match": "exact", "distance": 0.97,
+                      "platform": "deviantArt"}
+        self.go(self.only_on(deviantart), [message(1)])
+        self.assertEqual(self.outcomes(), ["no_match"])
+
+    def test_bluesky_pictures_come_from_the_artists_own_server(self):
+        def bluesky(request):
+            url = request.url
+            if url.path.endswith("resolveHandle"):
+                return httpx.Response(200, json={"did": "did:plc:abc"})
+            if url.host == "plc.directory":
+                return httpx.Response(200, json={"service": [{"id": "#atproto_pds", "type": "AtprotoPersonalDataServer",
+                                                              "serviceEndpoint": "https://pds.example"}]})
+            if url.path.endswith("getRecord"):
+                if url.params["rkey"] == "gone":
+                    return httpx.Response(400, json={"error": "RecordNotFound"})
+                images = [{"image": {"ref": {"$link": cid}, "mimeType": "image/png"}} for cid in ("c1", "c2")]
+                return httpx.Response(200, json={"value": {"embed": {"$type": "app.bsky.embed.images", "images": images}}})
+            if url.host == "pds.example" and url.path.endswith("getBlob"):
+                return httpx.Response(200, content=url.params["cid"].encode())
+            return httpx.Response(404)
+
+        async def main(post):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(bluesky)) as http:
+                return await favs.bsky_photos(http, post)
+
+        self.assertEqual(favs.bsky_post("https://bsky.app/profile/artist.bsky.social/post/3abc"),
+                         ("artist.bsky.social", "3abc"))
+        self.assertEqual(asyncio.run(main(("artist.bsky.social", "3abc"))), [(".png", b"c1"), (".png", b"c2")])
+        self.assertEqual(asyncio.run(main(("artist.bsky.social", "gone"))), [])
+
+    def test_a_bluesky_account_cannot_send_downloads_to_this_computer(self):
+        def local_server(request):
+            if request.url.host == "plc.directory":
+                return httpx.Response(200, json={"service": [{"id": "#atproto_pds",
+                                                              "serviceEndpoint": "https://127.0.0.1:8621"}]})
+            raise AssertionError(f"asked {request.url}")
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(local_server)) as http:
+                return await favs.bsky_photos(http, ("did:plc:abc", "3abc"))
+
+        with self.assertRaises(ValueError):
+            asyncio.run(main())
+
+    def test_fur_affinity_link_becomes_a_match_without_any_search(self):
+        self.go(self.found, [message(1, None, urls=["https://www.furaffinity.net/view/5/"])], apply=False)
+        self.assertEqual(self.searches(), 0)
+        self.assertEqual((self.rows[0]["source"], self.rows[0]["matches"][0]["site"]), ("furaffinity link", "furaffinity"))
+
+    def test_the_preview_of_a_fur_affinity_link_never_adds_another_fur_affinity_post(self):
+        logo = {"url": "https://www.furaffinity.net/view/9/", "match": "exact", "distance": 1.0,
+                "platform": "furAffinity"}
+        preview = MessageMediaWebPage(webpage=None)
+        self.go(self.only_on(logo), [message(1, urls=["https://www.furaffinity.net/view/5/"], media=preview)],
+                apply=False)
+        self.assertEqual([found["post"] for found in self.rows[0]["matches"]], ["5"])
+
+    def test_e621_link_is_favorited_without_any_search(self):
+        result = self.go(self.found, [message(1, None, urls=["https://e621.net/posts/42"])])
+        self.assertEqual(result, (1, 0, 0))
+        self.assertEqual([r.url.host for r in self.requests], ["e621.net"])
+        self.assertEqual(self.favorites()[0].content, b"post_id=42")
+
+    def tweets(self, body, status=200):
+        def handler(request):
+            if request.url.host == "api.fxtwitter.com":
+                return httpx.Response(status, json=body)
+            if request.url.host == "pbs.twimg.com":
+                return httpx.Response(200, content=jpeg())
+            return self.found(request)
+
+        return handler
+
+    def test_every_photo_of_a_tweet_is_searched(self):
+        body = tweet("https://pbs.twimg.com/media/a.jpg", "https://pbs.twimg.com/media/b.jpg")
+        urls = ["https://fxtwitter.com/a/status/5"]
+        self.assertEqual(self.go(self.tweets(body), [message(1, None, urls=urls)]), (1, 0, 0))
+        self.assertIn("/status/5", str(self.requests[0].url))
+        self.assertEqual(self.searches(), 2)
+
+    def test_tweet_photos_can_ask_for_the_original_size(self):
+        body = tweet("https://pbs.twimg.com/media/a.jpg?name=small")
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(self.tweets(body))) as http:
+                return await favs.tweet_photos(http, "5", size="orig")
+
+        self.requests = []
+        self.assertEqual(asyncio.run(main())[0][0], "https://pbs.twimg.com/media/a.jpg?name=orig")
+
+    def test_tweet_replaces_its_own_link_preview_but_not_an_attached_image(self):
+        body = tweet("https://pbs.twimg.com/media/a.jpg")
+        urls = ["https://x.com/a/status/5"]
+        for media, searches in ((MessageMediaWebPage(webpage=None), 1), (None, 2)):
+            self.go(self.tweets(body), [message(1, urls=urls, media=media)], apply=False)
+            self.assertEqual(self.searches(), searches)
+
+    def test_any_other_link_is_searched_through_its_telegram_preview(self):
+        media = MessageMediaWebPage(webpage=None)
+        result = self.go(self.found, [message(1, urls=["https://example.com/art"], media=media)])
+        self.assertEqual(result, (1, 0, 0))
+        self.assertEqual(self.requests[0].url.host, "api.fluffle.xyz")
+
+    def test_link_without_a_preview_is_ignored(self):
+        self.assertEqual(self.go(self.found, [message(1, None, urls=["https://example.com"])]), (0, 0, 0))
+        self.assertEqual(self.requests, [])
+
+    def test_deleted_tweet_or_one_without_photos_is_finished(self):
+        urls = ["https://x.com/a/status/5"]
+        for body, status in ((tweet(), 200), ({"code": 404}, 200), ({}, 404)):
+            self.seen.unlink(missing_ok=True)
+            self.assertEqual(self.go(self.tweets(body, status), [message(1, None, urls=urls)]), (0, 1, 0))
+            self.assertEqual(self.seen.read_text(), "1\n")
+
+    def test_refused_tweet_falls_back_to_the_telegram_preview(self):
+        urls = ["https://x.com/a/status/5"]
+        media = MessageMediaWebPage(webpage=None)
+        for refusal in ((401, {}), (200, {"code": 401})):
+            self.seen.unlink(missing_ok=True)
+            result = self.go(self.tweets(refusal[1], refusal[0]), [message(1, urls=urls, media=media)])
+            self.assertEqual(result, (1, 0, 0))
+            self.assertEqual(self.searches(), 1)
+            self.assertIn("used Telegram's preview instead", self.rows[0]["notes"])
+
+    def test_refused_tweet_without_a_preview_is_a_finished_miss(self):
+        urls = ["https://x.com/a/status/5"]
+        self.assertEqual(self.go(self.tweets({}, 401), [message(1, None, urls=urls)]), (0, 1, 0))
+        self.assertEqual(self.seen.read_text(), "1\n")
+        self.assertIn("X refused", self.rows[0]["notes"][0])
+
+    def test_tweet_error_is_retried_next_run(self):
+        urls = ["https://x.com/a/status/5"]
+        self.assertEqual(self.go(self.tweets({"code": 500}), [message(1, None, urls=urls)]), (0, 0, 1))
+        self.assertFalse(self.seen.exists())
+
+    def test_photo_on_an_unexpected_host_is_never_downloaded(self):
+        urls = ["https://x.com/a/status/5"]
+        body = tweet("https://evil.example/a.jpg")
+        self.assertEqual(self.go(self.tweets(body), [message(1, None, urls=urls)]), (0, 0, 1))
+        self.assertNotIn("evil.example", [r.url.host for r in self.requests])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,479 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, start, stop, zipOf, zipSelection, zipped, type Choice, type Outcome, type State, type Row } from "./api";
+import Sheet, { outcomeLabel } from "./Sheet";
+
+const POLL_MS = 1500;
+const PAGE = 200;
+
+type Filter = "all" | Outcome;
+const filters: Filter[] = ["all", "would_favorite", "favorited", "already", "twitter", "skipped", "no_match", "downloaded", "failed", "undone"];
+const counterOrder: Outcome[] = ["would_favorite", "favorited", "already", "twitter", "no_match", "downloaded", "failed"];
+const LEFT_OUT_KEY = "twitter-left-out";
+
+function savedLeftOut(): Set<number> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(LEFT_OUT_KEY) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is number => Number.isInteger(id)) : []);
+  } catch (problem) {
+    console.warn("Could not read the left-out sheets; starting with all of them picked.", problem);
+    return new Set();
+  }
+}
+
+const number = new Intl.NumberFormat();
+
+export default function App() {
+  const [state, setState] = useState<State | null>(null);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [offline, setOffline] = useState(false);
+  const [workers, setWorkers] = useState(4);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [shown, setShown] = useState(PAGE);
+  const [firstShown, setFirstShown] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [faPending, setFaPending] = useState(false);
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState<string | null>(null);
+  const [leftOut, setLeftOut] = useState(savedLeftOut);
+  const seq = useRef(0);
+  const rowsRef = useRef<Row[]>([]);
+  rowsRef.current = rows;
+  const synced = useRef(false);
+  const [baseline, setBaseline] = useState<number | null>(null);
+
+  const take = useCallback((next: State) => {
+    seq.current = Math.max(seq.current, next.seq);
+    setRows((current) => mergeRows(current, next.rows));
+    setState(next);
+    if (!synced.current) {
+      synced.current = true;
+      setBaseline(next.seq);
+      setWorkers(next.workers);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const next = await fetchState(seq.current);
+        if (cancelled) return;
+        take(next);
+        setOffline(false);
+      } catch {
+        if (!cancelled) setOffline(true);
+      }
+      if (!cancelled) timer = window.setTimeout(poll, POLL_MS);
+    }
+    poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [take]);
+
+  async function act(action: () => Promise<State>) {
+    setActionError(null);
+    try {
+      take(await action());
+    } catch (problem) {
+      setActionError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }
+
+  // The choice shows at once, so in "To review" the next sheet slides under the pointer;
+  // e621 is asked in the background and a refusal puts the sheet back.
+  const onChoose = useCallback(
+    (message: number, post: string, action: Choice) => {
+      const before = rowsRef.current.find((row) => row.message === message);
+      if (!before) return;
+      setActionError(null);
+      const onFa = before.matches.find((match) => match.post === post)?.site === "furaffinity";
+      if (onFa && (action === "favorite" || action === "undo")) {
+        if (faPending) return;
+        setFaPending(true);
+        choose(message, post, action)
+          .then(take, (problem: unknown) => setActionError(problem instanceof Error ? problem.message : String(problem)))
+          .finally(() => setFaPending(false));
+        return;
+      }
+      setRows((current) => current.map((row) => (row.message === message ? predict(row, post, action) : row)));
+      choose(message, post, action).then(take, (problem: unknown) => {
+        setRows((current) => current.map((row) => (row.message === message ? before : row)));
+        const reason = problem instanceof Error ? problem.message : String(problem);
+        setActionError(`Message #${message} was put back: ${reason}`);
+      });
+    },
+    [faPending, take],
+  );
+
+  const onDownload = useCallback(async (tab: keyof typeof zipped, leftOut: number[]) => {
+    setActionError(null);
+    try {
+      window.location.assign(zipOf(tab, await zipSelection(leftOut)));
+    } catch (problem) {
+      setActionError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }, []);
+
+  const onOpenOnFa = useCallback(async () => {
+    setActionError(null);
+    try {
+      take(await openOnFa(10));
+    } catch (problem) {
+      setActionError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }, [take]);
+
+  const onSearch = useCallback(async (text: string) => {
+    setActionError(null);
+    const wanted = searchNumber(text);
+    if (!text.trim()) return setSearched(null);
+    if (!wanted) return setActionError("Search for a number, like #123456.");
+    try {
+      const found = await findRows(wanted);
+      setRows((current) => mergeRows(current, found));
+      setSearched(wanted);
+      setShown(PAGE);
+      setFirstShown(null);
+    } catch (problem) {
+      setActionError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }, []);
+
+  const visible = useMemo(
+    () => (searched ? rows.filter((row) => hasNumber(row, searched)) : rowsFor(rows, filter)),
+    [rows, filter, searched],
+  );
+  const copiesOf = useMemo(() => copies(rows), [rows]);
+
+  const keepLeftOut = useCallback((next: Set<number>) => {
+    setLeftOut(next);
+    try {
+      localStorage.setItem(LEFT_OUT_KEY, JSON.stringify([...next]));
+    } catch (problem) {
+      console.warn("Could not remember the left-out sheets after a reload.", problem);
+    }
+  }, []);
+
+  const onToggle = useCallback(
+    (message: number) => {
+      const next = new Set(leftOut);
+      if (!next.delete(message)) next.add(message);
+      keepLeftOut(next);
+    },
+    [leftOut, keepLeftOut],
+  );
+
+  // New cards join at the bottom, so a tab opens on its last page and grows downward while a check runs.
+  // Favorited has its latest at the top instead, so it opens on its first page.
+  const newestFirst = filter === "favorited";
+  const lastPage = Math.max(0, visible.length - PAGE);
+  useEffect(() => {
+    if (!newestFirst && firstShown === null && visible.length > 0) setFirstShown(lastPage);
+  }, [newestFirst, firstShown, visible.length, lastPage]);
+  const older = newestFirst ? 0 : (firstShown ?? lastPage);
+  const page = newestFirst ? visible.slice(0, shown) : visible.slice(older);
+
+  const zipTab = filter in zipped ? (filter as keyof typeof zipped) : null;
+  const pickRows = zipTab ? visible : [];
+  const leftOutRows = pickRows.filter((row) => leftOut.has(row.message));
+  // A left-out card also leaves out the other messages it stands for.
+  const skipped = leftOutRows.flatMap((row) => [row.message, ...(copiesOf.get(row.message) ?? [])]);
+  const picked = pickRows.length - leftOutRows.length;
+
+  const running = state?.running ?? false;
+  const autoRunning = state?.auto_running ?? false;
+  const total = state?.total ?? null;
+  const done = state?.done ?? null;
+  const percent = total && done !== null ? Math.min(100, (done / total) * 100) : 0;
+  const latest = state?.notices.at(-1);
+
+  return (
+    <div className="wall">
+      <header className="bar">
+        <h1>tg-e621-favs</h1>
+        <div className="controls">
+          <button className="primary" onClick={() => act(() => start(workers))} disabled={running || !state || offline}>
+            Start checking
+          </button>
+          <button onClick={() => act(() => stop())} disabled={!running}>
+            Stop
+          </button>
+          <button
+            onClick={() => act(() => start(workers, "misses"))}
+            disabled={running || !state || offline || state.counts.no_match === 0}
+          >
+            Check misses again{state && state.counts.no_match > 0 ? ` (${number.format(state.counts.no_match)})` : ""}
+          </button>
+          <button onClick={() => act(() => start(workers, "videos"))} disabled={running || !state || offline}>
+            Check videos
+          </button>
+          {autoRunning ? (
+            <button onClick={() => act(() => stop(true))} disabled={offline}>
+              Stop auto-favoriting
+            </button>
+          ) : (
+            <>
+            <button
+              onClick={() => {
+                const rule = state?.auto_rule;
+                const text =
+                  rule &&
+                  `Favorite every match to review that is ${similarity(rule.match)}% or closer to an e621 post that scores ` +
+                    `${rule.score} or more, or to a Fur Affinity post favorited by ${similarity(rule.fa_ratio)}% of its ` +
+                    `views (at least ${rule.fa_views} views)? Each card keeps its Undo button.`;
+                if (text && window.confirm(text))
+                  act(() => start(workers, "auto"));
+              }}
+              disabled={!state || offline || state.counts.would_favorite === 0}
+            >
+              Auto-favorite waiting
+            </button>
+            <button
+              className="nuke"
+              onClick={() => {
+                const waiting = state?.counts.would_favorite ?? 0;
+                if (
+                  window.confirm(
+                    `Favorite all ${number.format(waiting)} matches waiting in review, whatever their score or ` +
+                      "closeness? Each card keeps its Undo button, but this can't be taken back in one go.",
+                  )
+                )
+                  act(() => start(workers, "nuke"));
+              }}
+              disabled={!state || offline || state.counts.would_favorite === 0}
+            >
+              Nuke review
+            </button>
+            </>
+          )}
+          <label className="workers">
+            At once
+            <select value={workers} onChange={(e) => setWorkers(Number(e.target.value))} disabled={running}>
+              {[1, 2, 4, 6, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="status" aria-live="polite">
+          <span className={`lamp${running || autoRunning ? " lamp-on" : ""}`} aria-hidden="true" />
+          {offline
+            ? "Can't reach the program"
+            : !state
+              ? "Connecting…"
+              : [running && `Checking · ${state.workers} at once`, autoRunning && "Auto-favoriting"]
+                  .filter(Boolean)
+                  .join(" · ") || "Stopped"}
+        </p>
+      </header>
+
+      {offline && (
+        <p className="banner" role="alert">
+          The page lost the program. Check the terminal where you ran <code>favs.py --ui</code>; if it closed, run it again
+          and reload this page.
+        </p>
+      )}
+      {actionError && (
+        <p className="banner toast" role="alert">
+          {actionError}
+          <button onClick={() => setActionError(null)}>Dismiss</button>
+        </p>
+      )}
+      {faPending && (
+        <p className="banner toast browser-status" role="status">
+          Waiting for Fur Affinity. Complete any check or sign in in the browser window.
+        </p>
+      )}
+
+      <section className="counters" aria-label="Totals">
+        <div className="counter">
+          <span>Saved Messages</span>
+          <strong>{total === null ? "–" : number.format(total)}</strong>
+        </div>
+        {counterOrder.map((key) => (
+          <div className="counter" key={key}>
+            <span>
+              <i className={`dot dot-${key}`} aria-hidden="true" />
+              {outcomeLabel[key]}
+            </span>
+            <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
+          </div>
+        ))}
+        <div className="counter counter-sauce">
+          <span>SauceNAO today</span>
+          {state?.sauce.off ? (
+            <strong className="small">{state.sauce.off}</strong>
+          ) : (
+            <strong>
+              {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
+            </strong>
+          )}
+        </div>
+      </section>
+
+      <div className="progress">
+        <span>
+          {done === null || total === null ? "–" : `${number.format(done)} / ${number.format(total)} messages checked`}
+        </span>
+        <div
+          className="track"
+          role="progressbar"
+          aria-label="Messages checked"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(percent)}
+        >
+          <i style={{ clipPath: `inset(0 ${100 - percent}% 0 0 round 4px)` }} />
+        </div>
+        <span>{percent.toFixed(0)}%</span>
+      </div>
+      {latest && <p className="notice">{latest}</p>}
+
+      <nav className="chips" aria-label="Show">
+        {filters
+          .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
+          .map((f) => (
+            <button
+              key={f}
+              className={filter === f && !searched ? "on" : ""}
+              aria-pressed={filter === f && !searched}
+              onClick={() => {
+                setSearched(null);
+                setQuery("");
+                setFilter(f);
+                setShown(PAGE);
+                setFirstShown(null);
+              }}
+            >
+              {f === "all" ? "All" : outcomeLabel[f]}
+            </button>
+          ))}
+        <form
+          className="find"
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onSearch(query);
+          }}
+        >
+          <input
+            type="search"
+            name="find"
+            aria-label="Find a message or post number"
+            placeholder="# message or post"
+            inputMode="numeric"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              if (!event.target.value) setSearched(null);
+            }}
+          />
+          <button type="submit">Find</button>
+        </form>
+      </nav>
+
+      <main>
+        {!state && !offline ? (
+          <div className="grid" aria-busy="true">
+            {Array.from({ length: 8 }, (_, i) => (
+              <div className="sheet sheet-skeleton" key={i} />
+            ))}
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="empty-wall">
+            {rows.length === 0 ? (
+              <>
+                <h2>No sheets on the wall yet</h2>
+                <p>
+                  Press <strong>Start checking</strong> to look up your Saved Messages on e621. Nothing is favorited
+                  until you say so: each match waits here with a dashed red ring and <strong>Favorite</strong> and{" "}
+                  <strong>Skip</strong> buttons.
+                </p>
+              </>
+            ) : (
+              <p>
+                {searched
+                  ? `No card has the number #${searched}.`
+                  : `Nothing marked “${outcomeLabel[filter as Outcome]}” among the ${number.format(rows.length)} shown.`}
+              </p>
+            )}
+          </div>
+        ) : (
+          <>
+            {filter === "would_favorite" && visible.some((row) => row.matches.some((m) => m.site === "furaffinity")) && (
+              <div className="batch">
+                <p>To favorite by hand, open the submissions in your usual browser.</p>
+                <button className="primary" onClick={() => void onOpenOnFa()}>
+                  Open the next 10 on Fur Affinity
+                </button>
+              </div>
+            )}
+            {zipTab && (
+              <div className="batch">
+                <p>
+                  <strong>
+                    {number.format(picked)} of {number.format(pickRows.length)}
+                  </strong>{" "}
+                  picked. Click a sheet to leave it out.
+                </p>
+                <button onClick={() => keepLeftOut(new Set())} disabled={leftOutRows.length === 0}>
+                  Select all
+                </button>
+                <button
+                  onClick={() => keepLeftOut(new Set([...leftOut, ...pickRows.map((row) => row.message)]))}
+                  disabled={picked === 0}
+                >
+                  Deselect all
+                </button>
+                {picked > 0 ? (
+                  <button className="primary download" onClick={() => void onDownload(zipTab, skipped)}>
+                    Download {number.format(picked)} as zip
+                  </button>
+                ) : (
+                  <button className="primary download" disabled>
+                    Download as zip
+                  </button>
+                )}
+              </div>
+            )}
+            {older > 0 && (
+              <button className="more more-older" onClick={() => setFirstShown(Math.max(0, older - PAGE))}>
+                Show {Math.min(PAGE, older)} older of {number.format(older)}
+              </button>
+            )}
+            <div className="grid">
+              {page.map((row) => (
+                <Sheet
+                  key={row.message}
+                  row={row}
+                  baseline={baseline ?? Infinity}
+                  onChoose={onChoose}
+                  faPending={faPending}
+                  onToggle={zipTab ? onToggle : undefined}
+                  leftOut={Boolean(zipTab) && leftOut.has(row.message)}
+                  alsoIn={copiesOf.get(row.message) ?? []}
+                />
+              ))}
+            </div>
+            {newestFirst && visible.length > shown && (
+              <button className="more" onClick={() => setShown((n) => n + PAGE)}>
+                Show {Math.min(PAGE, visible.length - shown)} more of {number.format(visible.length - shown)}
+              </button>
+            )}
+          </>
+        )}
+        {state && state.history > rows.length && (
+          <p className="history-note">
+            Showing the newest {number.format(rows.length)} of {number.format(state.history)} checked messages. All of
+            them are in results.jsonl.
+          </p>
+        )}
+      </main>
+    </div>
+  );
+}

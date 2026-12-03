@@ -1,0 +1,811 @@
+"""The live page: serves the built web app, runs checks, and favorites or skips each match on request."""
+import asyncio
+import json
+import re
+import secrets
+import signal
+import webbrowser
+import zipfile
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
+
+import favs
+import furaffinity
+from aiohttp import web
+from telethon.tl.functions.messages import GetHistoryRequest
+from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
+
+HOST = "127.0.0.1"
+PORT = 8621
+DIST = favs.HERE / "web" / "dist"
+TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when it has none to give
+POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in Saved Messages
+FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
+THUMB_CACHE = 3000
+FULL_CACHE = 20
+FULL_SIDE = 1600
+
+
+class Collected:
+    """A write-only file for zipfile that keeps what was written until it is taken."""
+
+    def __init__(self):
+        self.parts = []
+
+    def write(self, data):
+        self.parts.append(bytes(data))
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def take(self):
+        data, self.parts = b"".join(self.parts), []
+        return data
+
+
+class LimitedDict(dict):
+    """Forgets the oldest entries past `size`, so thumbnails can't fill the memory."""
+
+    def __init__(self, size):
+        super().__init__()
+        self.size = size
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        if len(self) > self.size:
+            del self[next(iter(self))]
+
+
+class Live:
+    """Everything the page can see. Each row change gets a new sequence number, so the page only
+    asks for what changed since its last look."""
+
+    def __init__(self, client, http, config):
+        self.client = client
+        self.http = http
+        self.config = config
+        self.e621 = favs.E621Account(http, config)
+        try:
+            self.fa, self.fa_off = furaffinity.Account(http, furaffinity.browser_login()), None
+        except furaffinity.Unavailable as error:
+            self.fa, self.fa_off = None, str(error)
+        self.fa_images = LimitedDict(THUMB_CACHE)
+        self.sauce = favs.SauceNAO(config.get("saucenao_api_key"))
+        self.thumbs = LimitedDict(THUMB_CACHE)
+        self.full = LimitedDict(FULL_CACHE)
+        self.previews = {}
+        self.load_previews()
+        self.rows = {}
+        self.opened = set()  # Fur Affinity posts already opened in the browser, so the next press opens new ones
+        self.refused = {}  # (site, post) → "skipped" or "undone", so a later find of it isn't favorited
+        self.seq = 0
+        self.task = None  # a check of messages or misses
+        self.auto_task = None  # auto-favoriting the waiting matches; runs beside a check
+        self.workers = favs.DEFAULT_WORKERS
+        self.total = None
+        self.done = None
+        self.notices = []
+        if self.fa_off:
+            self.notice(f"Fur Affinity automatic favorites are off: {self.fa_off}")
+        self.load_history()
+
+    def load_previews(self):
+        if not favs.PREVIEWS.exists():
+            return
+        for line in favs.PREVIEWS.read_text().splitlines():
+            try:
+                found = json.loads(line)
+                self.previews[found["post"]] = found["urls"]
+            except (ValueError, KeyError, TypeError):
+                self.notice(f"Skipped a damaged line in {favs.PREVIEWS.name}")
+
+    def remember_previews(self, asked, found):
+        """Keeps the image links of the posts e621 was asked about; None for posts it no longer has."""
+        new = [post for post in asked if post not in self.previews]
+        for post in new:
+            post_found = found.get(post)
+            self.previews[post] = post_found and {"preview": post_found["preview"], "large": post_found["large"]}
+        with favs.PREVIEWS.open("a") as out:
+            out.writelines(json.dumps({"post": post, "urls": self.previews[post]}) + "\n" for post in new)
+
+    def load_history(self):
+        if not favs.RESULTS.exists():
+            return
+        for line in favs.RESULTS.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                self.notice(f"Skipped a damaged line in {favs.RESULTS.name}")
+                continue
+            if "undo" in row:  # older files wrote undos this way
+                self.set_state(row["message"], row["undo"], "undone")
+            elif "state" in row:
+                self.set_state(row["message"], row["post"], row["state"], row.get("auto", False))
+            elif row.get("downloaded"):
+                self.set_downloaded(row["message"])
+            else:
+                self.put(row)
+
+    def put(self, row):
+        self.seq += 1
+        row["seq"] = self.seq
+        if any(found.get("site") == "furaffinity" and found["via"] == "link" for found in row.get("matches", ())):
+            # Older checks also searched the preview of a Fur Affinity link, which is often its logo.
+            row["matches"] = [found for found in row["matches"]
+                              if found.get("site") != "furaffinity" or found["via"] == "link"]
+        if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
+            row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
+        self.rows[row["message"]] = row
+
+    def set_state(self, message, post, state, auto=False):
+        row = self.rows.get(message)
+        if not row:
+            return
+        for found in row["matches"]:
+            if found["post"] == post:
+                found["state"] = state
+                if state in ("skipped", "undone"):
+                    self.refused[found.get("site"), post] = state
+                else:
+                    self.refused.pop((found.get("site"), post), None)
+                found.pop("auto", None)
+                if auto:
+                    found["auto"] = True
+        row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
+        self.put(row)
+
+    def set_downloaded(self, message):
+        """A miss whose picture was downloaded moves to its own category, so it isn't downloaded again."""
+        row = self.rows.get(message)
+        if row and row["outcome"] == "no_match":
+            row["outcome"] = "downloaded"
+            self.put(row)
+
+    def record_downloaded(self, message):
+        with favs.RESULTS.open("a") as out:
+            out.write(json.dumps({"message": message, "downloaded": True}) + "\n")
+        self.set_downloaded(message)
+
+    def match_state(self, message, post):
+        return next((found["state"] for found in self.rows[message]["matches"] if found["post"] == post), None)
+
+    def copies(self, message, post):
+        """The messages, this one included, holding a match for the same post on the same site."""
+        site = next(found.get("site") for found in self.rows[message]["matches"] if found["post"] == post)
+        return [other for other, row in self.rows.items()
+                if any(found["post"] == post and found.get("site") == site for found in row["matches"])]
+
+    def record_choice(self, message, post, state, auto=False):
+        with favs.RESULTS.open("a") as out:
+            out.write(json.dumps({"message": message, "post": post, "state": state, **({"auto": True} if auto else {})})
+                      + "\n")
+        self.set_state(message, post, state, auto)
+
+    async def auto_favorite(self, everything=False):
+        """Favorites the waiting matches that the automatic rule allows: e621 ones with 100 scores per request,
+        then Fur Affinity ones with one page read each. `everything` skips the rule and favorites all of them."""
+        waiting, on_fa = [], []
+        for message, row in self.rows.items():
+            for found in row["matches"]:
+                if favs.waits(found, row["matches"]) and (everything or favs.auto_match(found)):
+                    (on_fa if found.get("site") == "furaffinity" else waiting).append((message, found["post"]))
+        added = 0
+        try:
+            for first in range(0, len(waiting), 100):
+                batch = waiting[first:first + 100]
+                asked = list(dict.fromkeys(post for _, post in batch))
+                posts = await self.e621.posts(asked)
+                self.remember_previews(asked, posts)
+                for message, post in batch:
+                    found = posts.get(post)
+                    if self.match_state(message, post) != "would_favorite":
+                        continue  # chosen on the page while this ran
+                    if found and found["favorited"]:
+                        self.record_choice(message, post, "already")
+                    elif found and (everything or found["score"] >= favs.AUTO_MIN_SCORE):
+                        new = await self.e621.favorite(post)
+                        found["favorited"] = True  # the same post can wait in two messages
+                        added += new
+                        self.record_choice(message, post, "favorited" if new else "already", auto=new)
+            if on_fa and not self.fa:
+                self.notice(f"Fur Affinity matches wait for you: {self.fa_off}")
+            decided = {}  # post → state, so a submission saved in several messages is read once
+            for message, post in on_fa if self.fa else ():
+                matches = self.rows[message]["matches"]
+                if not any(favs.waits(found, matches) for found in matches
+                           if found["post"] == post and found.get("site") == "furaffinity"):
+                    continue  # chosen on the page, or its e621 copy was just favorited
+                try:
+                    if post in decided:
+                        state = "already" if decided[post] in ("favorited", "already") else decided[post]
+                    else:
+                        if everything:
+                            state = "favorited" if await self.fa.favorite(post) else "already"
+                        else:
+                            state, _ = await self.fa.favorite_if_liked(post, favs.fa_liked)
+                        decided[post] = state
+                except furaffinity.Unavailable as error:
+                    self.notice(f"Fur Affinity matches wait for you: {error}")
+                    break
+                if state != "would_favorite" and self.match_state(message, post) == "would_favorite":
+                    added += state == "favorited"
+                    self.record_choice(message, post, state, auto=state == "favorited")
+            self.notice(f"Auto-favorited {added} waiting {'match' if added == 1 else 'matches'}.")
+        except asyncio.CancelledError:
+            self.notice(f"Stopped auto-favoriting after {added}.")
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.notice(f"Auto-favoriting stopped after {added} with an error: {error}")
+            raise
+
+    async def show_in_telegram(self, message):
+        """Replies to a saved message from Saved Messages itself, so tapping the quote in Telegram jumps to it.
+        The previous reply is deleted first, so they don't pile up."""
+        if not await self.client.get_messages("me", ids=message):
+            raise LookupError(f"Telegram no longer has message {message}")
+        if POINTER.exists():
+            await self.client.delete_messages("me", [int(POINTER.read_text())])
+        sent = await self.client.send_message("me", "↑ found with Telegram Like bot", reply_to=message)
+        POINTER.write_text(f"{sent.id}\n")
+
+    def mark_fa_done(self, post):
+        """A Fur Affinity post was favorited in the browser: every waiting card of it becomes "already"."""
+        for message, row in list(self.rows.items()):
+            for found in row["matches"]:
+                if found.get("site") == "furaffinity" and found["post"] == post and found["state"] == "would_favorite":
+                    self.record_choice(message, post, "already")
+
+    def open_on_fa(self, count, suffix=""):
+        """Opens up to `count` waiting Fur Affinity posts, oldest first, in the browser, each address ending in
+        `suffix`. Returns (opened, left)."""
+        posts = []
+        for row in self.rows.values():
+            for found in row["matches"]:
+                if (found.get("site") == "furaffinity" and favs.waits(found, row["matches"])
+                        and found["post"] not in self.opened and found["post"] not in posts):
+                    posts.append(found["post"])
+        for post in posts[:count]:
+            webbrowser.open_new_tab(f"{furaffinity.SITE}/view/{post}/{suffix}")
+            self.opened.add(post)
+        return min(count, len(posts)), max(0, len(posts) - count)
+
+    def notice(self, text):
+        self.notices = (self.notices + [text])[-5:]
+
+    def counts(self):
+        counts = dict.fromkeys(("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone",
+                                "twitter", "downloaded"), 0)
+        counted = set()  # a post saved in several messages is one card, so it counts once
+        for message, row in self.rows.items():
+            if row["outcome"] == "twitter" and row["tweets"][0]["url"] not in counted:
+                counted.add(row["tweets"][0]["url"])
+                counts["twitter"] += 1
+            elif row["outcome"] in ("failed", "no_match", "downloaded"):
+                counts[row["outcome"]] += 1
+            for found in row["matches"]:
+                # A card whose picture is already favorited through another match isn't listed in To review.
+                if found["state"] == "would_favorite" and (row["outcome"] != "would_favorite"
+                                                           or not favs.waits(found, row["matches"])):
+                    continue
+                if (key := (found.get("site"), found["post"], found["state"])) not in counted:
+                    counted.add(key)
+                    counts[found["state"]] += 1
+        return counts
+
+    async def refresh_progress(self):
+        """The number of Saved Messages, and how many of them come up to the saved position."""
+        position = favs.read_position()
+        # A raw request, because Telethon filters min_id/max_id locally and always reports the whole
+        # chat's count. offset_id_offset is how many messages are newer than the one returned.
+        history = await self.client(GetHistoryRequest(
+            peer="me", offset_id=position + 1, offset_date=None, add_offset=0, limit=1, max_id=0, min_id=0, hash=0))
+        self.total = getattr(history, "count", len(history.messages))
+        newer = getattr(history, "offset_id_offset", None)
+        if self.total >= TELEGRAM_NO_COUNT:  # a placeholder, not a number of messages
+            # Only the messages still to check are known, so count this run's progress against them.
+            self.total, self.done = newer, 0
+        else:
+            self.done = self.total - (newer or 0) if position else 0
+
+    def report(self, row):
+        self.put(row)
+
+    async def recheck(self):
+        """Searches the misses again, for example after the matching rules changed. The position
+        and seen.txt stay as they are, since these messages were already finished once."""
+        misses = [message for message, row in self.rows.items() if row["outcome"] == "no_match"]
+        # Misses another site has are the likeliest to move, for example to the Twitter & Bluesky list.
+        misses.sort(key=lambda message: not any("not on e621" in note for note in self.rows[message]["notes"]))
+
+        async def messages():
+            async for message in self.client.iter_messages("me", ids=misses):
+                if message:  # None when the message was deleted from Saved Messages
+                    yield message
+
+        try:
+            await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
+                           refused=self.refused)
+            self.notice(f"Checked {len(misses)} misses again.")
+        except asyncio.CancelledError:
+            self.notice("Stopped checking misses.")
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.notice(f"Checking misses stopped with an error: {error}")
+            raise
+
+    async def check_videos(self):
+        """Searches the videos and GIFs saved before videos were searched; ones already on the page are skipped."""
+        kinds = (InputMessagesFilterVideo, InputMessagesFilterGif)
+        # The progress bar counts videos for this job, so a long check shows it is moving.
+        self.total = sum([(await self.client.get_messages("me", limit=0, filter=kind())).total for kind in kinds])
+        self.done = 0
+
+        async def messages():
+            for kind in kinds:
+                async for message in self.client.iter_messages("me", filter=kind()):
+                    self.done += 1
+                    if message.id not in self.rows:
+                        yield message
+
+        try:
+            await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
+                           refused=self.refused)
+            self.notice("Checked the saved videos.")
+        except asyncio.CancelledError:
+            self.notice("Stopped checking videos.")
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.notice(f"Checking videos stopped with an error: {error}")
+            raise
+
+    async def run(self):
+        try:
+            await self.refresh_progress()
+            position = favs.read_position()
+
+            async def messages():
+                async for message in self.client.iter_messages("me", reverse=True, min_id=position):
+                    self.done += 1
+                    yield message
+
+            await favs.run(messages(), self.http, self.config, False, workers=self.workers,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           thumbs=self.thumbs, notice=self.notice, remember=True, auto=True, fa=self.fa,
+                           refused=self.refused)
+            self.notice("Run finished.")
+        except asyncio.CancelledError:
+            self.notice("Stopped. Start again to continue from the same place.")
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.notice(f"The run stopped with an error: {error}")
+            raise
+
+    def state(self, after):
+        changed = sorted((row for row in self.rows.values() if row["seq"] > after), key=lambda row: row["seq"])
+        if after == 0:
+            # Matches still waiting for a choice and the rows of the zip tabs always come along, however
+            # old, so the page can review all of them and pick what goes into each download.
+            newest = changed[-FIRST_PAGE:]
+            waiting = [row for row in changed[:-FIRST_PAGE]
+                       if row["outcome"] in ("would_favorite", "twitter", "no_match", "downloaded")]
+            changed = waiting + newest
+        return {
+            "running": bool(self.task and not self.task.done()),
+            "auto_running": bool(self.auto_task and not self.auto_task.done()),
+            "workers": self.workers,
+            "total": self.total, "done": self.done, "position": favs.read_position(),
+            "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
+            "counts": self.counts(), "notices": self.notices,
+            "auto_rule": {"match": favs.AUTO_MIN_MATCH, "score": favs.AUTO_MIN_SCORE,
+                          "fa_ratio": favs.AUTO_FA_MIN_RATIO, "fa_views": favs.AUTO_FA_MIN_VIEWS},
+            "seq": self.seq, "rows": changed, "history": len(self.rows),
+        }
+
+
+def make_app(live, token):
+    allowed_hosts = {f"{HOST}:{PORT}", f"localhost:{PORT}"}
+    fa_choice = asyncio.Lock()
+
+    @web.middleware
+    async def guard(request, handler):
+        # Only this computer's browser, through this page: blocks DNS rebinding and other sites
+        # posting to localhost, since they can't read the token or send a custom header.
+        if request.host not in allowed_hosts:
+            raise web.HTTPForbidden(text="Open the page at http://127.0.0.1:8621")
+        if request.method == "POST" and not secrets.compare_digest(request.headers.get("X-Token", ""), token):
+            raise web.HTTPForbidden(text="Reload the page and try again.")
+        return await handler(request)
+
+    async def index(_):
+        page = DIST / "index.html"
+        if not page.exists():
+            return web.Response(status=500, text="The page isn't built yet. Run: cd web && npm install && npm run build")
+        return web.Response(text=page.read_text().replace("__TOKEN__", token), content_type="text/html")
+
+    async def userscript(_):
+        # A .user.js address is what makes Violentmonkey offer to install it.
+        return web.Response(text=(favs.HERE / "fa-autofav.user.js").read_text(), content_type="text/javascript")
+
+    async def state(request):
+        try:
+            after = int(request.query.get("after", "0"))
+        except ValueError:
+            raise web.HTTPBadRequest(text="after must be a number")
+        return web.json_response(live.state(after))
+
+    async def body(request):
+        try:
+            data = await request.json()
+        except ValueError:
+            raise web.HTTPBadRequest(text="Send JSON.")
+        if not isinstance(data, dict):
+            raise web.HTTPBadRequest(text="Send a JSON object.")
+        return data
+
+    async def start(request):
+        data = await body(request)
+        workers = data.get("workers", favs.DEFAULT_WORKERS)
+        if not isinstance(workers, int) or isinstance(workers, bool) or not 1 <= workers <= 16:
+            raise web.HTTPBadRequest(text="workers must be 1 to 16.")
+        if any(not isinstance(data.get(flag, False), bool) for flag in ("misses", "auto", "nuke", "videos")):
+            raise web.HTTPBadRequest(text="misses, auto, nuke and videos must be true or false.")
+        if data.get("auto") is True or data.get("nuke") is True:
+            if live.auto_task and not live.auto_task.done():
+                raise web.HTTPConflict(text="Auto-favoriting is already going.")
+            everything = data.get("nuke") is True
+            live.notice("Favoriting every waiting match." if everything else "Auto-favoriting the waiting matches.")
+            live.auto_task = asyncio.create_task(live.auto_favorite(everything))
+            return web.json_response(live.state(live.seq))
+        if live.task and not live.task.done():
+            raise web.HTTPConflict(text="A run is already going.")
+        live.workers = workers
+        if data.get("videos") is True:
+            live.notice(f"Checking the saved videos with {workers} at once.")
+            live.task = asyncio.create_task(live.check_videos())
+        elif data.get("misses") is True:
+            live.notice(f"Checking {live.counts()['no_match']} misses again with {workers} at once.")
+            live.task = asyncio.create_task(live.recheck())
+        else:
+            live.notice(f"Started checking with {workers} at once.")
+            live.task = asyncio.create_task(live.run())
+        return web.json_response(live.state(live.seq))
+
+    async def stop(request):
+        """Stops the check, or with {"auto": true} the auto-favoriting."""
+        data = await body(request)
+        if not isinstance(data.get("auto", False), bool):
+            raise web.HTTPBadRequest(text="auto must be true or false.")
+        task = live.auto_task if data.get("auto") else live.task
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return web.json_response(live.state(live.seq))
+
+    async def open_fa(request):
+        count = (await body(request)).get("count", 10)
+        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20:
+            raise web.HTTPBadRequest(text="count must be 1 to 20.")
+        opened, left = live.open_on_fa(count, f"#tg-fav={token}")
+        live.notice(f"Opened {opened} Fur Affinity {'post' if opened == 1 else 'posts'} in your browser, {left} left."
+                    if opened else "No Fur Affinity post is waiting to be opened.")
+        return web.json_response(live.state(live.seq))
+
+    async def find(request):
+        """Up to 50 cards whose message number, or one of whose post numbers, is ?q= (a leading # is fine)."""
+        wanted = request.query.get("q", "").strip().lstrip("#")
+        if not wanted.isdigit():
+            raise web.HTTPBadRequest(text="Search for a number, like #123456.")
+        rows = [row for message, row in live.rows.items()
+                if str(message) == wanted or any(found["post"] == wanted for found in row["matches"])]
+        return web.json_response({"rows": rows[:50]})
+
+    async def show_in_telegram(request):
+        message = (await body(request)).get("message")
+        if not isinstance(message, int) or isinstance(message, bool):
+            raise web.HTTPBadRequest(text="message must be a message number.")
+        try:
+            await live.show_in_telegram(message)
+        except LookupError as error:
+            raise web.HTTPNotFound(text=str(error))
+        live.notice("Open Saved Messages in Telegram and tap the quote in the newest message.")
+        return web.json_response(live.state(live.seq))
+
+    async def fa_done(request):
+        post = (await body(request)).get("post")
+        if not isinstance(post, str) or not post.isdigit():
+            raise web.HTTPBadRequest(text="post must be a Fur Affinity post number.")
+        live.mark_fa_done(post)
+        return web.json_response(live.state(live.seq))
+
+    # action: the match states it is allowed from
+    allowed = {"favorite": ("would_favorite", "skipped", "undone"), "skip": ("would_favorite",),
+               "undo": ("favorited",), "done": ("would_favorite",)}
+
+    async def choose(request):
+        data = await body(request)
+        message, post, action = data.get("message"), data.get("post"), data.get("action")
+        row = live.rows.get(message) if isinstance(message, int) else None
+        found = next((m for m in row["matches"] if m["post"] == post), None) if row else None
+        if action not in allowed or not found or found["state"] not in allowed[action]:
+            raise web.HTTPBadRequest(text="That choice doesn't fit this match any more. Reload the page.")
+        on_fa = found.get("site") == "furaffinity"
+        if action == "done" and not on_fa:
+            raise web.HTTPBadRequest(text="Only Fur Affinity posts can be marked done by hand.")
+        if on_fa and fa_choice.locked():
+            raise web.HTTPConflict(text="Finish or close the current Fur Affinity window first.")
+        try:
+            if on_fa and action in ("favorite", "undo"):
+                async with fa_choice:
+                    state = await furaffinity.browser_choice(post, action)
+            elif action == "favorite":
+                state = "favorited" if await live.e621.favorite(post) else "already"
+            elif action == "undo":
+                await live.e621.unfavorite(post)
+                state = "undone"
+            elif action == "done":  # favorited by hand on the site; nothing to ask Fur Affinity
+                state = "already"
+            else:
+                state = "skipped"
+        except furaffinity.Unavailable as error:
+            raise web.HTTPServiceUnavailable(text=str(error))
+        except (favs.LimitReached, *favs.FAILURES) as error:
+            raise web.HTTPBadGateway(text=f"{'Fur Affinity' if on_fa else 'e621'} didn't take it: {error}")
+        for copy in live.copies(message, post):  # the page shows them all as one card
+            live.record_choice(copy, post, state)
+        return web.json_response(live.state(live.seq - 1))
+
+    async def telegram_image(request, cache, side):
+        try:
+            message = int(request.match_info["message"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        if message not in cache:
+            found = await live.client.get_messages("me", ids=message)
+            video = bool(found) and favs.is_video(found)
+            if not found or not found.file or not ((found.file.mime_type or "").startswith("image/") or video):
+                raise web.HTTPNotFound()
+            try:
+                # A video shows the preview picture Telegram keeps for it.
+                image = await found.download_media(bytes, thumb=-1) if video else await found.download_media(bytes)
+                if not image:
+                    raise web.HTTPNotFound()
+                cache[message] = favs.preview(image, side, "JPEG")
+            except favs.FAILURES:
+                raise web.HTTPNotFound()
+        return web.Response(body=cache[message], content_type="image/jpeg",
+                            headers={"Cache-Control": "max-age=86400"})
+
+    async def thumb(request):
+        return await telegram_image(request, live.thumbs, 240)
+
+    async def video(request):
+        """A saved video or GIF, streamed from Telegram so the page can play it."""
+        try:
+            number = int(request.match_info["message"])
+        except ValueError:
+            raise web.HTTPNotFound()
+        found = await live.client.get_messages("me", ids=number)
+        if not found or not favs.is_video(found):
+            raise web.HTTPNotFound()
+        response = web.StreamResponse(headers={"Content-Type": found.file.mime_type or "video/mp4",
+                                               "Content-Length": str(found.file.size)})
+        await response.prepare(request)
+        async for chunk in live.client.iter_download(found.document):
+            await response.write(chunk)
+        await response.write_eof()
+        return response
+
+    async def full(request):
+        return await telegram_image(request, live.full, FULL_SIDE)
+
+    async def twitter_files(row):
+        """([(file name, content)], why the Telegram copy was used or None) for one Twitter or Bluesky row.
+
+        The first of the row's posts that still has pictures gives all of them in the original size.
+        """
+        problem = "the post is deleted or has no pictures"
+        for found in row["tweets"]:
+            tweet = favs.tweet_id(found["url"])
+            if not tweet:
+                post = favs.bsky_post(found["url"])
+                try:
+                    photos = await favs.bsky_photos(live.http, post)
+                except (StopIteration, *favs.FAILURES) as error:
+                    problem = f"Bluesky could not be reached ({error or 'no server for the account'})"
+                    continue
+                if photos:
+                    user = re.sub(r"[^\w-]", "_", post[0])
+                    return [(f"{user}_{post[1]}_{number}{ext}", content)
+                            for number, (ext, content) in enumerate(photos, 1)], None
+                continue
+            try:
+                photos = await favs.tweet_photos(live.http, tweet, size="orig")
+            except favs.TweetUnavailable:
+                problem = "X refused the tweet (private or age-restricted)"
+                continue
+            except (favs.LimitReached, *favs.FAILURES) as error:
+                problem = f"X could not be reached ({error})"
+                continue
+            if photos:
+                user = PurePosixPath(urlsplit(found["url"]).path).parts[1]
+                user = "tweet" if user == "i" else re.sub(r"[^\w-]", "_", user)
+                return [(f"{user}_{tweet}_{number}{PurePosixPath(urlsplit(url).path).suffix or '.jpg'}", content)
+                        for number, (url, content) in enumerate(photos, 1)], None
+        message = await live.client.get_messages("me", ids=row["message"])
+        if not message or not message.file or not (message.file.mime_type or "").startswith("image/"):
+            return [], f"{problem}, and Telegram no longer has the image"
+        return [(f"telegram_{row['message']}{message.file.ext or '.jpg'}", await message.download_media(bytes))], problem
+
+    async def miss_files(row):
+        """([(file name, content)], why something is missing or None) for one row without a match: the
+        pictures the check searched, from X in the original size or from Telegram."""
+        files, problems = [], []
+        for number, url in enumerate(row["images"], 1):
+            if url.startswith("/thumb/"):
+                message = await live.client.get_messages("me", ids=row["message"])
+                if message and message.file and ((message.file.mime_type or "").startswith("image/")
+                                                 or favs.is_video(message)):  # a video goes in whole
+                    files.append((f"telegram_{row['message']}{message.file.ext or '.jpg'}",
+                                  await message.download_media(bytes)))
+                else:
+                    problems.append("Telegram no longer has the image")
+                continue
+            if urlsplit(url).hostname != "pbs.twimg.com":
+                problems.append(f"picture {number} is not on X")
+                continue
+            try:
+                response = await live.http.get(url.replace("name=small", "name=orig"))
+                response.raise_for_status()
+            except favs.FAILURES as error:
+                problems.append(f"X could not send picture {number} ({error})")
+                continue
+            suffix = PurePosixPath(urlsplit(url).path).suffix or ".jpg"
+            files.append((f"tweet_{row['message']}_{number}{suffix}", response.content))
+        if not row["images"]:
+            problems.append("the check had no picture to search")
+        return files, "; ".join(problems) or None
+
+    selections = LimitedDict(20)  # id → the messages left out of a download; a list that long can't go in an address
+
+    async def zip_selection(request):
+        skip = (await body(request)).get("skip")
+        if not isinstance(skip, list) or not all(isinstance(message, int) and not isinstance(message, bool)
+                                                 for message in skip):
+            raise web.HTTPBadRequest(text="skip must be a list of message numbers.")
+        selection = secrets.token_urlsafe(8)
+        selections[selection] = set(skip)
+        return web.json_response({"selection": selection})
+
+    def zip_of(outcome, name, files_of, heading, mark_downloaded=False):
+        async def send(request):
+            """Every row with this outcome except the messages left out (?selection=, or ?skip=1,2 for a few),
+            as one zip sent while it is made."""
+            if "selection" in request.query:
+                skip = selections.get(request.query["selection"])
+                if skip is None:
+                    raise web.HTTPBadRequest(text="This selection is gone. Press Download again on the page.")
+            else:
+                skip = {int(part) for part in request.query.get("skip", "").split(",") if part.isdigit()}
+            rows = [row for message, row in sorted(live.rows.items())
+                    if row["outcome"] == outcome and message not in skip]
+            response = web.StreamResponse(headers={"Content-Type": "application/zip",
+                                                   "Content-Disposition": f'attachment; filename="{name}"'})
+            await response.prepare(request)
+            out = Collected()
+            names = set()
+            problems = []
+            downloaded = []
+            with zipfile.ZipFile(out, "w") as archive:
+                for row in rows:
+                    files, problem = await files_of(row)
+                    if files:
+                        downloaded.append(row["message"])
+                    if problem:
+                        problems.append(f"Message #{row['message']}: {problem}.")
+                    for file_name, content in files:
+                        if file_name not in names:  # the same tweet can be saved in more than one message
+                            names.add(file_name)
+                            archive.writestr(file_name, content)
+                            await response.write(out.take())
+                if problems:
+                    archive.writestr("not downloaded.txt", f"{heading}\n" + "\n".join(problems) + "\n")
+            await response.write(out.take())
+            await response.write_eof()
+            if mark_downloaded:  # only after the whole zip was sent
+                for message in downloaded:
+                    live.record_downloaded(message)
+            return response
+        return send
+
+    async def e621_preview(request):
+        post = request.match_info["post"]
+        if not post.isdigit():
+            raise web.HTTPNotFound()
+        if post not in live.previews:
+            try:
+                live.remember_previews([post], await live.e621.posts([post]))
+            except (favs.LimitReached, *favs.FAILURES):
+                raise web.HTTPServiceUnavailable()
+        urls = live.previews[post]
+        url = urls and urls["large" if request.query.get("size") == "large" else "preview"]
+        if not url:
+            raise web.HTTPNotFound()
+        raise web.HTTPFound(url)
+
+    async def fa_image(request):
+        post = request.match_info["post"]
+        if not post.isdigit() or not live.fa:
+            raise web.HTTPNotFound()
+        if post not in live.fa_images:
+            try:
+                live.fa_images[post] = await live.fa.image_url(post)
+            except (furaffinity.Unavailable, *favs.FAILURES):
+                raise web.HTTPServiceUnavailable()
+        if not live.fa_images[post]:
+            raise web.HTTPNotFound()
+        raise web.HTTPFound(live.fa_images[post])
+
+    app = web.Application(middlewares=[guard])
+    app.router.add_get("/", index)
+    app.router.add_get("/fa-autofav.user.js", userscript)
+    app.router.add_get("/api/state", state)
+    app.router.add_get("/api/find", find)
+    app.router.add_post("/api/start", start)
+    app.router.add_post("/api/stop", stop)
+    app.router.add_post("/api/choose", choose)
+    app.router.add_post("/api/open-fa", open_fa)
+    app.router.add_post("/api/zip-selection", zip_selection)
+    app.router.add_post("/api/fa-done", fa_done)
+    app.router.add_post("/api/show-in-telegram", show_in_telegram)
+    app.router.add_get(r"/thumb/{message}", thumb)
+    app.router.add_get(r"/full/{message}", full)
+    app.router.add_get(r"/video/{message}", video)
+    app.router.add_get(r"/e621/{post}", e621_preview)
+    app.router.add_get(r"/fa/{post}", fa_image)
+    app.router.add_get("/twitter.zip", zip_of("twitter", "twitter.zip", twitter_files,
+                                              "Not downloaded from X or Bluesky:"))
+    app.router.add_get("/no-match.zip", zip_of("no_match", "no-match.zip", miss_files, "Not downloaded:", mark_downloaded=True))
+    if (DIST / "assets").exists():
+        app.router.add_static("/assets", DIST / "assets")
+    return app
+
+
+async def serve(client, http, config):
+    live = Live(client, http, config)
+    await live.refresh_progress()
+    requests = set()
+
+    @web.middleware
+    async def track(request, handler):
+        task = asyncio.current_task()
+        requests.add(task)
+        try:
+            return await handler(request)
+        finally:
+            requests.discard(task)
+
+    app = make_app(live, secrets.token_urlsafe(24))
+    app.middlewares.append(track)
+    # Open requests get one second to finish on quit; picture previews can queue far longer behind e621's limit.
+    runner = web.AppRunner(app, shutdown_timeout=1)
+    await runner.setup()
+    await web.TCPSite(runner, HOST, PORT).start()
+    url = f"http://{HOST}:{PORT}"
+    print(f"Live page: {url}  (press Ctrl+C here to quit)")
+    webbrowser.open(url)
+    # Ctrl+C ends the wait instead of interrupting the loop, so a second press can't cut the shutdown short.
+    stop = asyncio.Event()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop.set)
+    try:
+        await stop.wait()
+        print("Stopping…")
+    finally:
+        # Cancelled here before aiohttp's own shutdown: aiohttp 3.14 crashes when a request ends right
+        # as that shutdown's wait runs out.
+        tasks = [*requests, *(task for task in (live.task, live.auto_task) if task)]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await runner.cleanup()
+    print("Stopped.")

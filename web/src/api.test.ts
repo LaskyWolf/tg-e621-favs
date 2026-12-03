@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { copies, hasNumber, mergeRows, percent, predict, rowsFor, searchNumber, zipOf, type Row } from "./api";
+
+const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
+  seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
+  closest: null, missed: 1, notes: [],
+});
+
+describe("mergeRows", () => {
+  it("adds new rows at the bottom and updates a changed row where it already is", () => {
+    const current = [row(1, 1), row(2, 2)];
+    const merged = mergeRows(current, [row(4, 5), row(3, 3), row(1, 4, "undone")]);
+    expect(merged.map((r) => [r.message, r.seq])).toEqual([[1, 4], [2, 2], [3, 3], [4, 5]]);
+    expect(merged[0].outcome).toBe("undone");
+  });
+
+  it("keeps the same array when nothing changed", () => {
+    const current = [row(1, 1)];
+    expect(mergeRows(current, [])).toBe(current);
+  });
+});
+
+
+describe("predict", () => {
+  const match = (post: string, state: "would_favorite" | "favorited") =>
+    ({ post, via: "fluffle", score: 0.95, trusted: true, state }) as const;
+
+  it("shows a choice before the server confirms it", () => {
+    const waiting = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite")] };
+    expect(predict(waiting, "7", "favorite").outcome).toBe("favorited");
+    expect(predict(waiting, "7", "skip").outcome).toBe("skipped");
+    expect(waiting.outcome).toBe("would_favorite");
+  });
+
+  it("stops waiting on a Fur Affinity copy once the picture is in e621 favorites", () => {
+    const card = { ...row(1, 1, "would_favorite"), matches: [
+      { ...match("7", "would_favorite"), state: "already" as const }, match("6", "would_favorite"),
+      { ...match("8", "would_favorite"), site: "furaffinity" as const }] };
+    expect(predict(card, "6", "skip").outcome).toBe("already");
+  });
+
+  it("keeps a row in review while another of its matches still waits", () => {
+    const two = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite"), match("8", "would_favorite")] };
+    expect(predict(two, "7", "skip").outcome).toBe("would_favorite");
+  });
+});
+
+describe("rowsFor", () => {
+  it("shows the latest favorite first, whatever its place on the wall", () => {
+    const wall = [row(5, 5, "would_favorite"), row(4, 9, "favorited"), row(3, 3, "favorited"), row(2, 12, "favorited")];
+    expect(rowsFor(wall, "favorited").map((r) => r.message)).toEqual([2, 4, 3]);
+  });
+
+  it("keeps the wall order in the other tabs", () => {
+    const wall = [row(2, 1, "would_favorite"), row(1, 8, "would_favorite")];
+    expect(rowsFor(wall, "would_favorite").map((r) => r.message)).toEqual([2, 1]);
+  });
+});
+
+describe("duplicates", () => {
+  const found = (message: number, post: string, site?: "furaffinity"): Row => ({
+    ...row(message, message, "would_favorite"),
+    matches: [{ post, via: "fluffle", score: 0.97, trusted: true, state: "would_favorite", ...(site ? { site } : {}) }],
+  });
+  const wall = [found(1, "7"), found(2, "8"), found(3, "7"), found(4, "7", "furaffinity")];
+
+  it("shows messages that found the same post as one card, the first one", () => {
+    expect(rowsFor(wall, "would_favorite").map((r) => r.message)).toEqual([1, 2, 4]);
+  });
+
+  it("tells each card which other messages it stands for", () => {
+    const others = copies(wall);
+    expect([others.get(1), others.get(3), others.get(2), others.get(4)]).toEqual([[3], [1], [], []]);
+  });
+});
+
+describe("searchNumber", () => {
+  it("takes a number with or without #, and nothing else", () => {
+    expect(searchNumber(" #123456 ")).toBe("123456");
+    expect(searchNumber("42")).toBe("42");
+    expect(searchNumber("cat")).toBeNull();
+    expect(searchNumber("#")).toBeNull();
+  });
+});
+
+describe("hasNumber", () => {
+  it("finds a card by its message number or a match's post number", () => {
+    const card = { ...row(12, 1), matches: [{ post: "7", via: "fluffle", score: 0.9, trusted: true }] } as Row;
+    expect(hasNumber(card, "12")).toBe(true);
+    expect(hasNumber(card, "7")).toBe(true);
+    expect(hasNumber(card, "1")).toBe(false);
+  });
+});
+
+describe("zipOf", () => {
+  it("names the saved selection, however many messages are left out", () => {
+    expect(zipOf("no_match", "abc")).toBe("/no-match.zip?selection=abc");
+  });
+});
+
+describe("percent", () => {
+  it("keeps one decimal and rounds down, so 92.49% never reads as the 92.5% a rule asks for", () => {
+    expect(percent(0.9462429)).toBe(94.6);
+    expect(percent(0.92499)).toBe(92.4);
+    expect(percent(0.925)).toBe(92.5);
+    expect(percent(0.29)).toBe(29);
+  });
+});

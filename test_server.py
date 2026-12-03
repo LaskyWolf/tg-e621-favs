@@ -1,0 +1,555 @@
+import asyncio
+import io
+import tempfile
+import zipfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import httpx
+from aiohttp.test_utils import TestClient, TestServer
+
+import favs
+import server
+
+TOKEN = "test-token"
+HOST = {"Host": f"{server.HOST}:{server.PORT}"}
+
+
+class FakeLive(server.Live):
+    def __init__(self):
+        self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
+        self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
+        self.opened = set()
+        self.total, self.done = 10, 0
+        self.e621_posts = {}
+        self.fa_pages = {}
+        self.sauce = favs.SauceNAO(None)
+        self.calls = []
+        self.put({"message": 1, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                  "images": [], "closest": None, "missed": 0, "notes": [],
+                  "matches": [{"post": "7", "via": "fluffle", "score": 0.01, "trusted": True,
+                               "state": "would_favorite"}]})
+        live = self
+
+        class E621:
+            async def favorite(self, post):
+                live.calls.append(("favorite", post))
+                return True
+
+            async def unfavorite(self, post):
+                live.calls.append(("unfavorite", post))
+
+            async def posts(self, posts):
+                live.calls.append(("posts", tuple(posts)))
+                return {post: {"favorited": False, "score": 0, "preview": f"https://static1.e621.net/{post}-small.jpg",
+                               "large": f"https://static1.e621.net/{post}-large.jpg", **live.e621_posts.get(post, {})}
+                        for post in posts if post != "404"}
+
+        self.e621 = E621()
+
+        class FurAffinity:
+            async def favorite_if_liked(self, post, liked):
+                live.calls.append(("fa page", post))
+                views, faves, favorited = live.fa_pages[post]
+                if favorited:
+                    return "already", (views, faves)
+                return ("favorited" if liked(views, faves) else "would_favorite"), (views, faves)
+
+            async def favorite(self, post):
+                live.calls.append(("fa favorite", post))
+                return True
+
+            async def image_url(self, post):
+                return f"https://d.furaffinity.net/art/someone/{post}.png"
+
+        self.fa, self.fa_off, self.fa_images = FurAffinity(), None, {}
+
+    def put_fa_match(self):
+        self.put({"message": 3, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                  "images": [], "closest": None, "missed": 0, "notes": [],
+                  "matches": [{"post": "9", "via": "fluffle", "score": 0.95, "trusted": False,
+                               "site": "furaffinity", "state": "would_favorite"}]})
+
+    async def run(self):
+        self.ran = "messages"
+        await asyncio.Event().wait()
+
+    async def recheck(self):
+        self.ran = "misses"
+        await asyncio.Event().wait()
+
+
+class Guard(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl")):
+            patcher = mock.patch.object(favs, name, Path(folder.name) / file)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.live = FakeLive()
+        self.client = TestClient(TestServer(server.make_app(self.live, TOKEN)))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    async def post(self, path, body, headers=None):
+        return await self.client.post(path, json=body, headers={**HOST, "X-Token": TOKEN, **(headers or {})})
+
+    async def test_other_host_names_are_refused(self):
+        response = await self.client.get("/api/state", headers={"Host": "evil.example:8621"})
+        self.assertEqual(response.status, 403)
+
+    async def test_commands_without_the_page_token_are_refused(self):
+        response = await self.post("/api/start", {}, {"X-Token": "wrong"})
+        self.assertEqual(response.status, 403)
+        self.assertIsNone(self.live.task)
+
+    async def test_start_checks_its_input(self):
+        for body in ({"workers": "4"}, {"workers": True}, {"workers": 0}, {"workers": 99}, {"misses": 1},
+                     {"auto": "yes"}, []):
+            self.assertEqual((await self.post("/api/start", body)).status, 400, body)
+
+    async def test_start_then_stop(self):
+        state = await (await self.post("/api/start", {"workers": 2})).json()
+        self.assertTrue(state["running"])
+        self.assertEqual((await self.post("/api/start", {})).status, 409)
+        state = await (await self.post("/api/stop", {})).json()
+        self.assertFalse(state["running"])
+
+    async def test_start_can_check_the_misses_again_instead(self):
+        await self.post("/api/start", {"misses": True})
+        await asyncio.sleep(0)
+        self.assertEqual(self.live.ran, "misses")
+        await self.post("/api/stop", {})
+
+    async def test_check_videos_searches_the_saved_videos_and_gifs_not_on_the_page_yet(self):
+        class Client:
+            async def get_messages(self, chat, limit, filter):
+                return SimpleNamespace(total=2 if isinstance(filter, server.InputMessagesFilterVideo) else 1)
+
+            async def iter_messages(self, chat, filter):
+                ids = [1, 5] if isinstance(filter, server.InputMessagesFilterVideo) else [6]
+                for number in ids:
+                    yield SimpleNamespace(id=number)
+
+        searched = []
+
+        async def run(messages, *args, **kwargs):
+            searched.extend([message.id async for message in messages])
+
+        self.live.client, self.live.http, self.live.config, self.live.e621 = Client(), None, {}, None
+        with mock.patch.object(favs, "run", run):
+            await server.Live.check_videos(self.live)
+        self.assertEqual(searched, [5, 6])  # message 1 is already on the page
+        self.assertEqual((self.live.total, self.live.done), (3, 3))
+        self.assertEqual(self.live.notices[-1], "Checked the saved videos.")
+
+    async def test_a_saved_video_plays_from_telegram_and_a_photo_does_not(self):
+        video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
+        photo = SimpleNamespace(id=8, media=None, file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return {9: video, 8: photo}.get(ids)
+
+            async def iter_download(self, document):
+                assert document == "doc"
+                for chunk in (b"abc", b"def"):
+                    yield chunk
+
+        self.live.client = Client()
+        response = await self.client.get("/video/9", headers=HOST)
+        self.assertEqual((response.status, response.content_type, await response.read()), (200, "video/mp4", b"abcdef"))
+        self.assertEqual((await self.client.get("/video/8", headers=HOST)).status, 404)
+
+    async def test_show_in_telegram_replies_to_the_message_and_removes_the_previous_reply(self):
+        calls = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return None if ids == 404 else SimpleNamespace(id=ids)
+
+            async def delete_messages(self, chat, ids):
+                calls.append(("delete", ids))
+
+            async def send_message(self, chat, text, reply_to):
+                calls.append(("reply", reply_to))
+                return SimpleNamespace(id=100 + len(calls))
+
+        self.live.client = Client()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "POINTER", Path(folder) / "p.txt"):
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 9})).status, 200)
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 10})).status, 200)
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 404})).status, 404)
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": "9"})).status, 400)
+        self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10)])
+
+    async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
+        found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
+        self.assertEqual([row["message"] for row in found["rows"]], [1])
+        found = await (await self.client.get("/api/find?q=1", headers=HOST)).json()
+        self.assertEqual([row["message"] for row in found["rows"]], [1])
+        self.assertEqual((await (await self.client.get("/api/find?q=2", headers=HOST)).json())["rows"], [])
+        self.assertEqual((await self.client.get("/api/find?q=cat", headers=HOST)).status, 400)
+
+    async def test_e621_pictures_come_in_two_sizes(self):
+        for query, size in (("", "small"), ("?size=large", "large")):
+            response = await self.client.get(f"/e621/7{query}", headers=HOST, allow_redirects=False)
+            self.assertEqual(response.headers["Location"], f"https://static1.e621.net/7-{size}.jpg")
+
+    async def test_e621_picture_links_are_asked_once_even_across_restarts(self):
+        for post in ("7", "404", "7", "404"):
+            await self.client.get(f"/e621/{post}", headers=HOST, allow_redirects=False)
+        self.assertEqual(self.live.calls, [("posts", ("7",)), ("posts", ("404",))])
+        restarted = FakeLive()
+        restarted.load_previews()
+        self.assertEqual(restarted.previews, {"7": {"preview": "https://static1.e621.net/7-small.jpg",
+                                                    "large": "https://static1.e621.net/7-large.jpg"}, "404": None})
+
+    async def test_a_fur_affinity_match_is_favorited_on_fur_affinity(self):
+        self.live.put_fa_match()
+        with mock.patch.object(server.furaffinity, "browser_choice", return_value="favorited") as browser:
+            state = await (await self.choose("favorite", 3, "9")).json()
+            browser.assert_awaited_once_with("9", "favorite")
+        self.assertEqual(state["rows"][0]["outcome"], "favorited")
+        self.assertEqual(self.live.calls, [])
+
+    async def test_fur_affinity_large_image(self):
+        response = await self.client.get("/fa/9", headers=HOST, allow_redirects=False)
+        self.assertEqual(response.headers["Location"], "https://d.furaffinity.net/art/someone/9.png")
+
+    async def test_without_a_fur_affinity_login_the_browser_can_open_and_cancel_without_saving(self):
+        self.live.put_fa_match()
+        self.live.fa, self.live.fa_off = None, "Log in to furaffinity.net in Firefox or Zen."
+        with mock.patch.object(server.furaffinity, "browser_choice",
+                               side_effect=server.furaffinity.Unavailable("Fur Affinity window closed.")) as browser:
+            response = await self.choose("favorite", 3, "9")
+            browser.assert_awaited_once_with("9", "favorite")
+        self.assertEqual(response.status, 503)
+        self.assertIn("window closed", await response.text())
+        self.assertEqual(self.live.match_state(3, "9"), "would_favorite")
+        self.assertEqual((await self.choose("skip", 3, "9")).status, 200)
+
+    def put_twitter_find(self, message, tweet):
+        self.live.put({"message": message, "date": None, "apply": False, "outcome": "twitter", "source": "photo",
+                       "images": [], "closest": None, "missed": 1, "notes": [], "matches": [],
+                       "tweets": [{"url": f"https://twitter.com/artist/status/{tweet}", "via": "fluffle",
+                                   "score": 0.97, "trusted": True, "thumb": None}]})
+
+    async def test_twitter_finds_download_as_one_zip_of_originals_without_the_left_out_ones(self):
+        def x(request):
+            if request.url.host == "api.fxtwitter.com":
+                if request.url.path.endswith("/404"):
+                    return httpx.Response(404)
+                photos = [{"url": f"https://pbs.twimg.com/media/{name}.jpg?name=large"} for name in "ab"]
+                return httpx.Response(200, json={"code": 200, "tweet": {"media": {"photos": photos}}})
+            return httpx.Response(200, content=request.url.query)
+
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            async def download_media(self, _):
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message()
+
+        self.live.http = httpx.AsyncClient(transport=httpx.MockTransport(x))
+        self.addAsyncCleanup(self.live.http.aclose)
+        self.live.client = Client()
+        for message, tweet in ((10, 5), (11, 404), (12, 6), (13, 5)):
+            self.put_twitter_find(message, tweet)
+        response = await self.client.get("/twitter.zip?skip=12", headers=HOST)
+        self.assertEqual(response.headers["Content-Type"], "application/zip")
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["artist_5_1.jpg", "artist_5_2.jpg", "telegram_11.jpg", "not downloaded.txt"])
+        self.assertEqual(archive.read("artist_5_1.jpg"), b"name=orig")
+        self.assertEqual(archive.read("telegram_11.jpg"), b"telegram copy")
+        self.assertIn("Message #11: the post is deleted", archive.read("not downloaded.txt").decode())
+
+    async def test_misses_download_as_one_zip_of_the_pictures_you_saved(self):
+        asked = []
+
+        def x(request):
+            asked.append(request.url.host)
+            return httpx.Response(200, content=request.url.query)
+
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            async def download_media(self, _):
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message()
+
+        self.live.http = httpx.AsyncClient(transport=httpx.MockTransport(x))
+        self.addAsyncCleanup(self.live.http.aclose)
+        self.live.client = Client()
+        for message, images in ((20, ["https://pbs.twimg.com/media/a.jpg?name=small"]), (21, ["/thumb/21"]),
+                                (22, []), (23, ["/thumb/23"]), (24, ["https://example.com/a.jpg"])):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "no_match",
+                           "source": "photo", "images": images, "matches": [], "closest": None, "missed": 1,
+                           "notes": []})
+        left_out = list(range(1000, 6000)) + [23]  # far more numbers than an address can hold
+        selection = await (await self.post("/api/zip-selection", {"skip": left_out})).json()
+        response = await self.client.get(f"/no-match.zip?selection={selection['selection']}", headers=HOST)
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["tweet_20_1.jpg", "telegram_21.jpg", "not downloaded.txt"])
+        self.assertEqual(archive.read("tweet_20_1.jpg"), b"name=orig")
+        problems = archive.read("not downloaded.txt").decode()
+        self.assertIn("Message #22: the check had no picture to search", problems)
+        self.assertIn("Message #24: picture 1 is not on X", problems)
+        self.assertEqual(asked, ["pbs.twimg.com"])  # never a site named by the saved results
+        # Only the pictures that went into the zip move to Downloaded, and that survives a restart.
+        states = {m: self.live.rows[m]["outcome"] for m in (20, 21, 22, 23, 24)}
+        self.assertEqual(states, {20: "downloaded", 21: "downloaded", 22: "no_match", 23: "no_match", 24: "no_match"})
+        self.assertEqual(self.live.counts()["downloaded"], 2)
+        again = FakeLive()
+        again.rows = {m: {**row, "outcome": "no_match"} for m, row in self.live.rows.items()}
+        again.load_history()
+        self.assertEqual({m: again.rows[m]["outcome"] for m in (20, 21, 22)},
+                         {20: "downloaded", 21: "downloaded", 22: "no_match"})
+
+    async def test_a_download_selection_must_be_known_and_well_formed(self):
+        self.assertEqual((await self.post("/api/zip-selection", {"skip": "1,2"})).status, 400)
+        self.assertEqual((await self.client.get("/no-match.zip?selection=nope", headers=HOST)).status, 400)
+
+    async def test_auto_favorites_the_waiting_near_copies_of_well_liked_posts(self):
+        self.live.e621_posts = {"30": {"favorited": False, "score": 150},
+                                "31": {"favorited": False, "score": favs.AUTO_MIN_SCORE - 1},
+                                "32": {"favorited": True, "score": 900}, "35": {"favorited": False, "score": 900}}
+        for message, post, score in ((30, "30", 0.97), (31, "31", 0.97), (32, "32", 0.97), (33, "30", 0.97),
+                                     (34, "34", favs.AUTO_MIN_MATCH - 0.001), (35, "35", 0.97)):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": post, "via": "fluffle", "score": score, "trusted": True,
+                                        "state": "would_favorite"}]})
+        ask = self.live.e621.posts
+
+        async def ask_then_skip_on_the_page(posts):
+            found = await ask(posts)
+            self.live.set_state(35, "35", "skipped")  # you choose on the page while the job waits for e621
+            return found
+
+        self.live.e621.posts = ask_then_skip_on_the_page
+        await self.live.auto_favorite()
+        self.assertEqual(self.live.calls, [("posts", ("30", "31", "32", "35")), ("favorite", "30")])
+        states = {message: self.live.rows[message]["matches"][0] for message in range(30, 36)}
+        self.assertEqual({m: (f["state"], f.get("auto", False)) for m, f in states.items()},
+                         {30: ("favorited", True), 31: ("would_favorite", False), 32: ("already", False),
+                          33: ("already", False), 34: ("would_favorite", False), 35: ("skipped", False)})
+        self.assertIn('"auto": true', favs.RESULTS.read_text())
+        self.assertIn("31", self.live.previews)  # the scores came with the picture links
+
+    async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
+        self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}
+        for message, post in ((40, "40"), (41, "41"), (42, "42")):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": post, "via": "fluffle", "score": 0.9, "trusted": True,
+                                        "site": "furaffinity", "state": "would_favorite"}]})
+        await self.live.auto_favorite()
+        self.assertNotIn(("posts", ("40", "41", "42")), self.live.calls)  # never sent to e621
+        states = {m: self.live.rows[m]["matches"][0]["state"] for m in (40, 41, 42)}
+        self.assertEqual(states, {40: "favorited", 41: "would_favorite", 42: "already"})
+        self.assertEqual(self.live.notices[-1], "Auto-favorited 1 waiting match.")
+
+    async def test_opens_the_waiting_fur_affinity_posts_in_the_browser_a_few_at_a_time(self):
+        for message, post in ((40, "40"), (41, "41"), (42, "42")):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": post, "via": "fluffle", "score": 0.9, "trusted": True,
+                                        "site": "furaffinity", "state": "would_favorite"}]})
+        with mock.patch.object(server.webbrowser, "open_new_tab") as browser:
+            await self.post("/api/open-fa", {"count": 2})
+            await self.post("/api/open-fa", {"count": 2})
+            bad = await self.post("/api/open-fa", {"count": 0})
+        self.assertEqual([call.args[0] for call in browser.call_args_list],
+                         [f"https://www.furaffinity.net/view/{post}/#tg-fav={TOKEN}" for post in ("40", "41", "42")])
+        self.assertEqual(bad.status, 400)
+        self.assertEqual(self.live.notices[-1], "Opened 1 Fur Affinity post in your browser, 0 left.")
+
+    async def test_a_fur_affinity_post_you_favorited_yourself_can_be_marked_done_without_asking_the_site(self):
+        self.live.put({"message": 50, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "50", "via": "fluffle", "score": 0.9, "trusted": True,
+                                    "site": "furaffinity", "state": "would_favorite"}]})
+        self.live.fa = None  # Fur Affinity is blocked: nothing may be sent to it
+        self.assertEqual((await self.post("/api/choose", {"message": 1, "post": "7", "action": "done"})).status, 400)
+        response = await self.post("/api/choose", {"message": 50, "post": "50", "action": "done"})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.live.rows[50]["matches"][0]["state"], "already")
+        self.assertEqual(self.live.calls, [])
+
+    async def test_a_placeholder_message_count_from_telegram_is_not_shown_as_the_total(self):
+        async def ask(request):
+            return mock.Mock(count=2**31 - 1, offset_id_offset=40, messages=[])
+
+        self.live.client = ask
+        with mock.patch.object(favs, "read_position", return_value=100):
+            await server.Live.refresh_progress(self.live)
+        self.assertEqual((self.live.total, self.live.done), (40, 0))
+
+    async def test_nuke_favorites_every_waiting_match_whatever_its_score(self):
+        self.live.e621_posts = {"7": {"favorited": False, "score": 1}}  # far below the automatic rule
+        self.live.put({"message": 60, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "60", "via": "fluffle", "score": 0.5, "trusted": False,
+                                    "site": "furaffinity", "state": "would_favorite"}]})
+        self.live.fa_pages = {"60": (50, 0, False)}  # too few views and favorites for the rule
+        await self.live.auto_favorite()
+        self.assertEqual(self.live.rows[1]["matches"][0]["state"], "would_favorite")
+        await self.live.auto_favorite(everything=True)
+        self.assertEqual(self.live.rows[1]["matches"][0]["state"], "favorited")
+        self.assertEqual(self.live.rows[60]["matches"][0]["state"], "favorited")
+
+    async def test_the_browser_script_reports_a_post_it_favorited(self):
+        self.live.put({"message": 70, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "70", "via": "fluffle", "score": 0.9, "trusted": True,
+                                    "site": "furaffinity", "state": "would_favorite"}]})
+        self.assertEqual((await self.post("/api/fa-done", {"post": "x"})).status, 400)
+        self.assertEqual((await self.post("/api/fa-done", {"post": "70"})).status, 200)
+        self.assertEqual(self.live.rows[70]["matches"][0]["state"], "already")
+        self.assertEqual(self.live.rows[1]["matches"][0]["state"], "would_favorite")
+
+    async def test_the_browser_script_can_be_installed_from_the_program(self):
+        response = await self.client.get("/fa-autofav.user.js", headers=HOST)
+        self.assertEqual(response.status, 200)
+        self.assertIn("==UserScript==", await response.text())
+
+    async def test_to_review_counts_only_the_cards_listed_there(self):
+        before = self.live.counts()["would_favorite"]  # the card made by FakeLive
+        self.live.put({"message": 80, "date": None, "apply": False, "outcome": "favorited", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "80", "via": "fluffle", "score": 0.9, "trusted": True, "state": "favorited"},
+                                   {"post": "81", "via": "fluffle", "score": 0.9, "trusted": False,
+                                    "state": "would_favorite"}]})
+        self.assertEqual(self.live.rows[80]["outcome"], "favorited")
+        self.assertEqual(self.live.counts()["would_favorite"], before)
+
+    async def test_a_fur_affinity_copy_stops_waiting_once_the_picture_is_in_e621_favorites(self):
+        e621 = {"post": "7", "via": "fluffle", "score": 0.88, "trusted": False, "state": "favorited"}
+        fa = {"post": "8", "via": "link", "score": None, "trusted": False, "site": "furaffinity",
+              "state": "would_favorite"}
+        self.assertEqual(favs.outcome_of([{**e621, "state": "already"}, fa]), "already")
+        before = self.live.counts()["would_favorite"]
+        self.live.put({"message": 50, "date": None, "apply": False, "outcome": "would_favorite",
+                       "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [e621, fa]})
+        self.assertEqual(self.live.counts()["would_favorite"], before)
+        await self.live.auto_favorite()
+        self.assertNotIn(("fa page", "8"), self.live.calls)
+        await self.choose("undo", 50, "7")
+        self.assertEqual(self.live.rows[50]["outcome"], "would_favorite")
+
+    async def test_remembers_the_posts_you_turned_down_for_later_checks(self):
+        await self.choose("skip", 1, "7")
+        self.assertEqual(self.live.refused, {(None, "7"): "skipped"})
+        await self.choose("favorite", 1, "7")
+        self.assertEqual(self.live.refused, {})
+
+    async def test_one_choice_applies_to_every_message_with_the_same_post(self):
+        for message in (20, 21):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": "7", "via": "fluffle", "score": 0.97, "trusted": True,
+                                        "state": "would_favorite"}]})
+        self.live.put_fa_match()
+        self.live.rows[3]["matches"][0]["post"] = "7"  # the same number on Fur Affinity is another picture
+        self.assertEqual(self.live.counts()["would_favorite"], 2)
+        await self.choose("favorite", 20, "7")
+        self.assertEqual(self.live.calls, [("favorite", "7")])
+        self.assertEqual([self.live.match_state(m, "7") for m in (1, 20, 21, 3)],
+                         ["favorited", "favorited", "favorited", "would_favorite"])
+        self.assertEqual(self.live.counts()["favorited"], 1)
+
+    async def test_auto_favoriting_runs_beside_a_check_and_stops_on_its_own(self):
+        self.live.auto_favorite = lambda *_: asyncio.Event().wait()
+        state = await (await self.post("/api/start", {"auto": True})).json()
+        self.assertEqual((state["auto_running"], state["running"]), (True, False))
+        self.assertIn("Auto-favoriting", state["notices"][-1])
+        self.assertEqual((await self.post("/api/start", {"auto": True})).status, 409)
+        state = await (await self.post("/api/start", {"workers": 2})).json()
+        self.assertEqual((state["auto_running"], state["running"]), (True, True))
+        state = await (await self.post("/api/stop", {"auto": True})).json()
+        self.assertEqual((state["auto_running"], state["running"]), (False, True))
+        state = await (await self.post("/api/stop", {})).json()
+        self.assertFalse(state["running"])
+
+    async def choose(self, action, message=1, post="7"):
+        return await self.post("/api/choose", {"message": message, "post": post, "action": action})
+
+    async def test_a_match_waits_until_you_favorite_it_then_can_be_undone(self):
+        self.assertEqual(self.live.calls, [])
+        state = await (await self.choose("favorite")).json()
+        self.assertEqual(state["rows"][0]["outcome"], "favorited")
+        state = await (await self.choose("undo")).json()
+        self.assertEqual(state["rows"][0]["outcome"], "undone")
+        self.assertEqual(self.live.calls, [("favorite", "7"), ("unfavorite", "7")])
+
+    async def test_skip_touches_nothing_on_e621_and_survives_a_restart(self):
+        state = await (await self.choose("skip")).json()
+        self.assertEqual(state["rows"][0]["outcome"], "skipped")
+        self.assertEqual(self.live.calls, [])
+        restarted = FakeLive()
+        restarted.load_history()
+        self.assertEqual(restarted.rows[1]["outcome"], "skipped")
+
+    async def test_choices_that_do_not_fit_the_match_are_refused(self):
+        for action, message, post in (("undo", 1, "7"), ("favorite", 1, "8"), ("favorite", 2, "7"), ("burn", 1, "7")):
+            self.assertEqual((await self.choose(action, message, post)).status, 400, action)
+        await self.choose("skip")
+        self.assertEqual((await self.choose("skip")).status, 400)
+        self.assertEqual(self.live.calls, [])
+
+    async def test_matches_waiting_for_a_choice_and_misses_come_along_however_old(self):
+        with mock.patch.object(server, "FIRST_PAGE", 1):
+            self.live.put({**self.live.rows[1], "message": 2, "outcome": "no_match", "matches": []})
+            self.live.put({**self.live.rows[1], "message": 3, "outcome": "failed", "matches": []})
+            first = await (await self.client.get("/api/state?after=0", headers=HOST)).json()
+        self.assertEqual([row["message"] for row in first["rows"]], [1, 2, 3])
+
+    async def test_state_sends_only_rows_changed_since_the_last_look(self):
+        first = await (await self.client.get("/api/state?after=0", headers=HOST)).json()
+        self.assertEqual(len(first["rows"]), 1)
+        later = await (await self.client.get(f"/api/state?after={first['seq']}", headers=HOST)).json()
+        self.assertEqual(later["rows"], [])
+
+
+class Progress(unittest.TestCase):
+    def counted(self, position, newer):
+        live = FakeLive()
+
+        class Client:
+            async def __call__(self, request):
+                live.asked = request
+                return mock.Mock(count=19233, offset_id_offset=newer, messages=[])
+
+        live.client = Client()
+        with mock.patch.object(favs, "read_position", return_value=position):
+            asyncio.run(live.refresh_progress())
+        return live
+
+    def test_checked_counts_the_messages_up_to_the_saved_position(self):
+        live = self.counted(730338, newer=7000)
+        self.assertEqual((live.total, live.done), (19233, 12233))
+        self.assertEqual(live.asked.offset_id, 730339)
+
+    def test_nothing_is_checked_before_the_first_run(self):
+        self.assertEqual(self.counted(0, newer=None).done, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+{
+  "name": "tg-e621-favs-browser",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "install-electron"
+  },
+  "devDependencies": {
+    "electron": "44.9.3"
+  }
+}

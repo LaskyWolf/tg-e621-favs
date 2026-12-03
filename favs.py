@@ -1,0 +1,794 @@
+#!/usr/bin/env python3
+"""Favorite on e621 the images and links found in your Telegram Saved Messages.
+
+Only reports what it would do unless you pass --apply. Add --ui for the live page.
+"""
+import argparse
+import asyncio
+import io
+import ipaddress
+import json
+import mimetypes
+import os
+import re
+import sys
+import tempfile
+import time
+from collections import Counter, deque
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from PIL import Image
+from telethon import TelegramClient
+from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl, MessageMediaWebPage
+
+from furaffinity import Unavailable, fa_post_id
+
+HERE = Path(__file__).resolve().parent
+CONFIG = HERE / "config.json"
+SEEN = HERE / "seen.txt"
+POSITION = HERE / "position.txt"
+RESULTS = HERE / "results.jsonl"
+PREVIEWS = HERE / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
+SESSION = HERE / "telegram"
+
+FLUFFLE = "https://api.fluffle.xyz/exact-search-by-file"
+SAUCENAO = "https://saucenao.com/search.php"
+E621 = "https://e621.net"
+FXTWITTER = "https://api.fxtwitter.com"
+BSKY = "https://public.api.bsky.app"
+TWEET_HOSTS = ("x.com", "twitter.com", "fxtwitter.com", "fixupx.com", "vxtwitter.com", "fixvx.com")
+
+# Despite its name, Fluffle's "distance" grows toward 1 as an image gets closer to a copy: real
+# copies score about 0.93 and up, other images 0.55 and below. Below this score even an "exact"
+# label is only shown for a person to decide on.
+MIN_FLUFFLE_SCORE = 0.9
+# Results Fluffle returns across all its sites (8 to 32), so other sites' copies can't crowd out e621.
+FLUFFLE_LIMIT = 32
+MIN_SAUCENAO_SIMILARITY = 90.0
+PREVIEW_SIDE = 512
+MAX_IMAGE_BYTES = 50 * 1024 * 1024
+MAX_VIDEO_BYTES = 200 * 1024 * 1024  # bigger videos are searched by Telegram's preview picture only
+DEFAULT_WORKERS = 4
+# Seconds to wait each time Fluffle reports its limit, before giving up on this run.
+LIMIT_WAITS = (30, 60, 120, 300)
+# SauceNAO allows 4 searches every 30 seconds on a free account.
+SAUCE_SPACING = 8
+SAUCE_SHORT_WAIT = 30
+# Page runs favorite a match without asking when it is a near-copy (or a direct link) of a post that
+# people like: on e621 a score of at least AUTO_MIN_SCORE, on Fur Affinity favorites from at least
+# AUTO_FA_MIN_RATIO of its views. Below AUTO_FA_MIN_VIEWS views the ratio says too little, so it waits for you.
+AUTO_MIN_MATCH = 0.85
+AUTO_MIN_SCORE = 50
+AUTO_FA_MIN_RATIO = 0.02
+AUTO_FA_MIN_VIEWS = 100
+# e621 allows about 2 requests per second; requests start at least this many seconds apart.
+E621_PAUSE = 1
+REQUIRED = ("telegram_api_id", "telegram_api_hash", "e621_username", "e621_api_key")
+# Fluffle's platform names, as people write them.
+PLATFORM_NAMES = {"furAffinity": "Fur Affinity", "twitter": "Twitter", "bluesky": "Bluesky",
+                  "deviantArt": "DeviantArt", "inkbunny": "Inkbunny", "weasyl": "Weasyl",
+                  "furryNetwork": "Furry Network"}
+FAILURES = (httpx.HTTPError, OSError, Image.DecompressionBombError,
+            ValueError, TypeError, KeyError, AttributeError)
+
+
+class LimitReached(Exception):
+    """A service keeps refusing requests, so later messages would fail too and the run stops."""
+
+
+class TweetUnavailable(Exception):
+    """X refused the tweet: it is private, age-restricted or needs a login."""
+
+
+def e621_post_id(url):
+    if not isinstance(url, str):
+        return None
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or parts.hostname not in ("e621.net", "www.e621.net"):
+        return None
+    found = re.fullmatch(r"/posts/(\d+)/?", parts.path)
+    return found[1] if found else None
+
+
+def bsky_post(url):
+    """(account, post key) of a bsky.app post link, or None. The account is a handle or a DID."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or parts.hostname not in ("bsky.app", "www.bsky.app"):
+        return None
+    found = re.fullmatch(r"/profile/([^/]+)/post/([\w.~-]+)/?", parts.path)
+    return (found[1], found[2]) if found else None
+
+
+def tweet_id(url):
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not any(
+        host == known or host.endswith(f".{known}") for known in TWEET_HOSTS
+    ):
+        return None
+    found = re.search(r"/status(?:es)?/(\d+)", parts.path)
+    return found[1] if found else None
+
+
+def links(message):
+    """Every link Telegram detected in the message, including ones hidden behind text."""
+    found = []
+    for entity, text in message.get_entities_text():
+        if isinstance(entity, MessageEntityTextUrl):
+            found.append(entity.url)
+        elif isinstance(entity, MessageEntityUrl):
+            found.append(text if "://" in text else f"https://{text}")
+    return found
+
+
+def match(post, via, score, trusted=True, site="e621"):
+    found = {"post": post, "via": via, "score": score, "trusted": trusted}
+    if site != "e621":
+        found["site"] = site
+    return found
+
+
+def auto_match(found):
+    """Whether a match is close enough to favorite without asking; how well liked its post is is checked after.
+
+    Only the similarity counts, so Fluffle matches between AUTO_MIN_MATCH and MIN_FLUFFLE_SCORE qualify too.
+    """
+    if found["via"] == "link":
+        return True
+    return found["score"] >= AUTO_MIN_MATCH * (100 if found["via"] == "saucenao" else 1)
+
+
+def fa_liked(views, favorites):
+    return views >= AUTO_FA_MIN_VIEWS and favorites >= AUTO_FA_MIN_RATIO * views
+
+
+def fa_match(row):
+    """A Fur Affinity match from a Fluffle result."""
+    score = float(row["distance"])
+    found = match(fa_post_id(row["url"]), "fluffle", score, row["match"] == "exact" and score >= MIN_FLUFFLE_SCORE,
+                  "furaffinity")
+    found["thumb"] = (row.get("thumbnail") or {}).get("url")
+    return found
+
+
+def fluffle_result(body):
+    """(match or None, closest e621 candidate or None, likely results from other sites, best first).
+
+    The match is trusted, or untrusted when it is only close enough for a person to check.
+    """
+    candidates = []
+    elsewhere = []
+    for row in body["results"]:
+        score = float(row["distance"])
+        likely = row["match"] in ("exact", "probable")
+        post = e621_post_id(row["url"])
+        if not post:
+            if likely:
+                elsewhere.append(row)
+            continue
+        found = match(post, "fluffle", score, row["match"] == "exact" and score >= MIN_FLUFFLE_SCORE)
+        found["reviewable"] = likely
+        candidates.append(found)
+    candidates.sort(key=lambda found: (not found["trusted"], not found["reviewable"], -found["score"]))
+    best = candidates[0] if candidates else None
+    picked = best if best and best.pop("reviewable") else None
+    for found in candidates[1:]:
+        found.pop("reviewable")
+    elsewhere.sort(key=lambda row: -float(row["distance"]))
+    return picked, best, elsewhere
+
+
+def saucenao_result(body):
+    """(trusted match or None, closest e621 candidate or None, tweets) from a SauceNAO answer.
+
+    Tweets come in Fluffle's result shape, and only at a trusted similarity.
+    """
+    if body["header"]["status"] < 0:
+        raise ValueError("SauceNAO could not search this image")
+    best = None
+    tweets = []
+    for row in body.get("results") or []:
+        score = float(row["header"]["similarity"])
+        data = row["data"]
+        tweet = next(filter(tweet_id, data.get("ext_urls") or []), None)
+        if tweet and score >= MIN_SAUCENAO_SIMILARITY:
+            tweets.append({"platform": "twitter", "url": tweet, "match": "exact", "distance": score / 100,
+                           "via": "saucenao", "thumbnail": {"url": row["header"].get("thumbnail")}})
+        post = str(data.get("e621_id") or "")
+        if not post.isdigit():
+            post = next(filter(None, (e621_post_id(url) for url in data.get("ext_urls") or [])), None)
+        if post and (best is None or score > best["score"]):
+            best = match(post, "saucenao", score, score >= MIN_SAUCENAO_SIMILARITY)
+    return (best if best and best["trusted"] else None), best, tweets
+
+
+def preview(image, side=PREVIEW_SIDE, kind="PNG"):
+    """A small copy of the image: a PNG for the search services, a JPEG thumbnail for the page."""
+    with Image.open(io.BytesIO(image)) as picture:
+        picture.thumbnail((side, side))
+        out = io.BytesIO()
+        picture.convert("RGB").save(out, kind)
+    return out.getvalue()
+
+
+class SauceNAO:
+    """Searches spaced to the free account's limits; switches off for the run at the daily limit."""
+
+    def __init__(self, key, spacing=SAUCE_SPACING, short_wait=SAUCE_SHORT_WAIT):
+        self.key = key or None
+        self.off = None if self.key else "no API key in config.json"
+        self.remaining = None
+        self.spacing = spacing
+        self.short_wait = short_wait
+        self.turn = asyncio.Lock()
+        self.last = 0.0
+
+    async def search(self, http, png):
+        if self.off:
+            return None, None, []
+        async with self.turn:
+            for attempt in range(2):
+                await asyncio.sleep(max(0.0, self.last + self.spacing - time.monotonic()))
+                self.last = time.monotonic()
+                fields = {"output_type": "2", "numres": "6", "db": "999", "dedupe": "2", "api_key": self.key}
+                response = await http.post(SAUCENAO, files={"file": ("image.png", png, "image/png")}, data=fields)
+                if response.status_code != 429:
+                    break
+                message = response.json().get("header", {}).get("message") or ""
+                if "Daily" in message or attempt:
+                    self.off = "daily limit reached, back tomorrow"
+                    return None, None, []
+                await asyncio.sleep(self.short_wait)
+            if response.status_code in (401, 403):
+                self.off = "SauceNAO refused the API key"
+                return None, None, []
+            response.raise_for_status()
+            body = response.json()
+            remaining = body["header"].get("long_remaining")
+            if remaining is not None:
+                self.remaining = int(remaining)
+            return saucenao_result(body)
+
+
+class E621Account:
+    """Every e621 request goes through here, one at a time and spaced to its limit."""
+
+    def __init__(self, http, config, pause=E621_PAUSE):
+        self.http = http
+        self.user = config["e621_username"]
+        self.auth = (self.user, config["e621_api_key"])
+        # e621 asks every client to identify itself and its user.
+        self.headers = {"User-Agent": f"tg-e621-favs/1.0 (by {self.user} on e621)"}
+        self.pause = pause
+        self.turn = asyncio.Lock()
+        self.last = 0.0
+
+    async def request(self, method, path, **options):
+        async with self.turn:
+            # Counted from the previous start, so the time e621 takes to answer is part of the pause.
+            await asyncio.sleep(max(0.0, self.last + self.pause - time.monotonic()))
+            self.last = time.monotonic()
+            response = await self.http.request(method, f"{E621}{path}", auth=self.auth,
+                                               headers=self.headers, **options)
+        if response.status_code == 429:
+            raise LimitReached("e621 reports its request limit")
+        return response
+
+    async def is_favorite(self, post):
+        response = await self.request("GET", "/posts.json", params={"tags": f"id:{post} fav:{self.user}"})
+        response.raise_for_status()
+        return bool(response.json())
+
+    async def posts(self, posts):
+        """{post: {"favorited", "score", "preview", "large"}} for up to 100 posts. Deleted posts are missing.
+
+        "preview" and "large" are image URLs; either can be None, e.g. for a deleted file.
+        """
+        response = await self.request("GET", "/posts.json", params={"tags": f"id:{','.join(posts)}", "limit": 100})
+        response.raise_for_status()
+        return {str(found["id"]): {"favorited": found["stats"]["is_favorited"], "score": found["stats"]["score"]["total"],
+                                   "preview": found["files"]["preview"]["jpg"],
+                                   "large": found["files"]["sample"]["jpg"] or found["files"]["original"]["url"]
+                                   or found["files"]["preview"]["jpg"]}
+                for found in response.json()}
+
+    async def favorite(self, post):
+        """True when this added the favorite, False when it was already there."""
+        response = await self.request("POST", "/favorites.json", data={"post_id": post})
+        # e621 answers 422 for a post that is already a favorite, and for other refusals.
+        if response.status_code == 422 and await self.is_favorite(post):
+            return False
+        response.raise_for_status()
+        return True
+
+    async def unfavorite(self, post):
+        response = await self.request("DELETE", f"/favorites/{post}.json")
+        if response.status_code != 404:
+            response.raise_for_status()
+
+
+async def fluffle(http, png):
+    for wait in LIMIT_WAITS:
+        response = await http.post(
+            FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
+        )
+        if response.status_code != 429:
+            response.raise_for_status()
+            return fluffle_result(response.json())
+        print(f"Fluffle reports its limit, waiting {wait} seconds", file=sys.stderr)
+        await asyncio.sleep(wait)
+    raise LimitReached("Fluffle keeps reporting its request limit")
+
+
+async def find_post(http, sauce, png):
+    """(match or None, closest candidate or None, other sites that have the image, best first).
+
+    SauceNAO only searches images without a trusted Fluffle match; a trusted SauceNAO match wins
+    over an untrusted Fluffle one.
+    """
+    found, closest, elsewhere = await fluffle(http, png)
+    if found and found["trusted"]:
+        return found, None, []
+    sauce_found, sauce_closest, sauce_tweets = await sauce.search(http, png)
+    if sauce_found:
+        return sauce_found, None, []
+    if found:
+        return found, None, []
+    return None, closest or sauce_closest, elsewhere + sauce_tweets
+
+
+async def tweet_photos(http, tweet, size=None):
+    """URLs and contents of a tweet's photos. Empty when it has none or no longer exists.
+
+    `size` is X's name for a photo size, such as "orig"; without it X sends its default size.
+    """
+    response = await http.get(f"{FXTWITTER}/status/{tweet}")
+    if response.status_code == 429:
+        raise LimitReached("FxTwitter reports its request limit")
+    if response.status_code == 404:
+        return []
+    if response.status_code in (401, 403):
+        raise TweetUnavailable(tweet)
+    response.raise_for_status()
+    body = response.json()
+    if body["code"] == 404:
+        return []
+    if body["code"] in (401, 403):
+        raise TweetUnavailable(tweet)
+    if body["code"] != 200:
+        raise ValueError(f"FxTwitter answered {body['code']} for tweet {tweet}")
+    photos = []
+    for photo in (body["tweet"].get("media") or {}).get("photos") or []:
+        parts = urlsplit(photo["url"])
+        if parts.scheme != "https" or parts.hostname != "pbs.twimg.com":
+            raise ValueError(f"FxTwitter gave a photo on another host: {parts.hostname}")
+        url = f"{photo['url'].split('?')[0]}?name={size}" if size else photo["url"]
+        image = await http.get(url)
+        if image.status_code in (401, 403):
+            raise TweetUnavailable(tweet)
+        image.raise_for_status()
+        if len(image.content) > MAX_IMAGE_BYTES:
+            raise ValueError(f"A photo of tweet {tweet} is too large")
+        photos.append((url, image.content))
+    return photos
+
+
+async def bsky_photos(http, post):
+    """(file extension, content) of each picture of a Bluesky post, as the artist uploaded it.
+    Empty when the post has none or no longer exists.
+
+    The originals live on the artist's own server (PDS), which the account's DID document names.
+    """
+    account, key = post
+    did = account
+    if not did.startswith("did:"):
+        response = await http.get(f"{BSKY}/xrpc/com.atproto.identity.resolveHandle", params={"handle": account})
+        if response.status_code == 400:
+            return []  # the handle no longer exists
+        response.raise_for_status()
+        did = response.json()["did"]
+    if did.startswith("did:plc:"):
+        document = await http.get(f"https://plc.directory/{did}")
+    elif did.startswith("did:web:"):
+        document = await http.get(f"https://{did.removeprefix('did:web:')}/.well-known/did.json")
+    else:
+        raise ValueError(f"Bluesky account {did} is of an unknown kind")
+    if document.status_code in (404, 410):
+        return []  # the account is deleted
+    document.raise_for_status()
+    pds = next(service["serviceEndpoint"] for service in document.json()["service"]
+               if service["id"].endswith("#atproto_pds"))
+    host = urlsplit(pds).hostname or ""
+    try:
+        ipaddress.ip_address(host)
+        literal = True
+    except ValueError:
+        literal = False
+    # The DID document is written by the account owner, so its server must be a public https name.
+    if urlsplit(pds).scheme != "https" or literal or host == "localhost" or host.endswith(".localhost"):
+        raise ValueError(f"Bluesky account {did} names an unusual server: {pds}")
+    record = await http.get(f"{pds}/xrpc/com.atproto.repo.getRecord",
+                            params={"repo": did, "collection": "app.bsky.feed.post", "rkey": key})
+    if record.status_code == 400:
+        return []  # the post is deleted
+    record.raise_for_status()
+    embed = record.json()["value"].get("embed") or {}
+    photos = []
+    for picture in (embed.get("media") or embed).get("images") or []:
+        image = await http.get(f"{pds}/xrpc/com.atproto.sync.getBlob",
+                               params={"did": did, "cid": picture["image"]["ref"]["$link"]})
+        image.raise_for_status()
+        if len(image.content) > MAX_IMAGE_BYTES:
+            raise ValueError(f"A picture of Bluesky post {key} is too large")
+        photos.append((mimetypes.guess_extension(picture["image"].get("mimeType", "")) or ".jpg", image.content))
+    return photos
+
+
+def source_of(message, posts, tweets, fa_posts=()):
+    if tweets:
+        return "tweet"
+    if posts:
+        return "e621 link"
+    if fa_posts:
+        return "furaffinity link"
+    if isinstance(message.media, MessageMediaWebPage):
+        return "link preview"
+    if is_video(message):
+        return "video"
+    return "photo" if getattr(message, "photo", None) else "image file"
+
+
+def is_video(message):
+    """A video or GIF saved in Telegram (Telegram keeps GIFs as silent videos)."""
+    file = message.file
+    return bool(file and (file.mime_type or "").startswith("video/")
+                and not isinstance(message.media, MessageMediaWebPage))
+
+
+async def video_frame(message):
+    """JPEG bytes of the frame in the middle of a video; None when it is too big or ffmpeg can't read it."""
+    if (message.file.size or 0) > MAX_VIDEO_BYTES:
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        path = await message.download_media(f"{folder}/video")
+        middle = (message.file.duration or 0) / 2
+        try:
+            ffmpeg = await asyncio.create_subprocess_exec(
+                "ffmpeg", "-v", "error", "-ss", f"{middle:.2f}", "-i", path, "-frames:v", "1",
+                "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        except FileNotFoundError:
+            return None
+        frame, _ = await ffmpeg.communicate()
+    return frame if ffmpeg.returncode == 0 and frame else None
+
+
+async def look_up(message, http, sauce, thumbs):
+    """What a message leads to, or None when it has neither an image nor a link we understand.
+
+    Returns {source, images, matches, closest, missed, notes}. `thumbs` receives a small JPEG of
+    each Telegram image so the page can show it without downloading it again.
+    """
+    urls = links(message)
+    posts = list(dict.fromkeys(post for url in urls if (post := e621_post_id(url))))
+    fa_posts = list(dict.fromkeys(post for url in urls if (post := fa_post_id(url))))
+    tweets = list(dict.fromkeys(tweet for url in urls if (tweet := tweet_id(url))))
+    photos = []  # (url the page shows, image bytes)
+    notes = []
+    refused = False
+    missed = 0
+    for tweet in tweets:
+        try:
+            found = await tweet_photos(http, tweet)
+        except TweetUnavailable:
+            refused = True
+            notes.append("X refused the tweet (private or age-restricted)")
+            continue
+        photos += [(f"{url.split('?')[0]}?name=small", content) for url, content in found]
+        missed += not found
+    file = message.file
+    has_image = (file and (file.mime_type or "").startswith("image/")
+                 and (file.size or 0) <= MAX_IMAGE_BYTES)
+    is_preview = isinstance(message.media, MessageMediaWebPage)
+    # The preview of a link we already understand adds nothing, and can be a collage of its photos.
+    # When X refuses the tweet, Telegram's preview is the only copy of its image we can get.
+    if has_image and (refused or not (is_preview and (posts or tweets))):
+        image = await message.download_media(bytes)
+        thumbs[message.id] = preview(image, 240, "JPEG")
+        photos.append((f"/thumb/{message.id}", image))
+        if refused:
+            notes.append("used Telegram's preview instead")
+    elif refused:
+        missed += 1
+    still = None  # a video's preview picture, searched after the photos
+    if is_video(message) and not (posts or fa_posts or tweets):
+        still = await message.download_media(bytes, thumb=-1)
+        if still:
+            thumbs[message.id] = preview(still, 240, "JPEG")
+    if not (posts or fa_posts or tweets or photos or still):
+        return None
+    matches = [match(post, "link", None) for post in posts]
+    matches += [match(post, "link", None, False, "furaffinity") for post in fa_posts]
+    closest = None
+    tweets_found = {}  # tweet number or Bluesky post → where the image is, for images found nowhere else
+
+    async def search(image, last=True):
+        """Searches one image; True when it led to a match. A miss is only counted when it is the `last` try."""
+        nonlocal missed, closest
+        found, near, elsewhere = await find_post(http, sauce, preview(image))
+        fa = next((row for row in elsewhere if fa_post_id(row["url"])), None)
+        if found:
+            matches.append(found)
+            return True
+        if fa and not posts and not fa_posts:
+            # Not on e621: Fur Affinity is the next place to favorite it. A linked submission is already
+            # a match, and the preview of a link Fur Affinity hides from guests is its logo.
+            matches.append(fa_match(fa))
+            return True
+        if last:
+            missed += 1
+            closest = closest or near
+            if elsewhere:
+                sites = dict.fromkeys(PLATFORM_NAMES.get(row["platform"], row["platform"]) for row in elsewhere)
+                notes.append(f"Found on {', '.join(sites)}, not on e621")
+            for row in elsewhere:
+                if (tweet := tweet_id(row["url"]) or bsky_post(row["url"])) and tweet not in tweets_found:
+                    score = float(row["distance"])
+                    tweets_found[tweet] = {"url": row["url"], "via": row.get("via", "fluffle"), "score": score,
+                                           "trusted": row["match"] == "exact" and score >= MIN_FLUFFLE_SCORE,
+                                           "thumb": (row.get("thumbnail") or {}).get("url")}
+        return False
+
+    for _, image in photos:
+        await search(image)
+    if still and not await search(still, last=False):
+        # The preview is often a title card or a blurred first frame; the middle of the video is likelier
+        # to look like the post's own preview.
+        frame = await video_frame(message)
+        if frame:
+            await search(frame)
+        else:
+            missed += 1
+            notes.append("the video itself could not be searched (too big, or ffmpeg is missing)")
+    if missed and sauce.off:
+        notes.append(f"SauceNAO not used: {sauce.off}")
+    unique = list({(found.get("site"), found["post"]): found for found in matches}.values())
+    images = [url for url, _ in photos] + ([f"/thumb/{message.id}"] if still else [])
+    return {"source": source_of(message, posts, tweets, fa_posts), "images": images,
+            "matches": unique, "closest": closest, "missed": missed, "notes": notes,
+            "tweets": list(tweets_found.values())}
+
+
+def in_e621_favorites(matches):
+    return any(not found.get("site") and found.get("state") in ("favorited", "already") for found in matches)
+
+
+def waits(found, matches):
+    """Whether a match needs a choice. A Fur Affinity copy doesn't once the picture is in your e621 favorites."""
+    return found["state"] == "would_favorite" and not (found.get("site") == "furaffinity"
+                                                       and in_e621_favorites(matches))
+
+
+def outcome_of(matches, tweets=()):
+    """The row's outcome: its most important match state, or "twitter" when only X or Bluesky has the image."""
+    states = {found["state"] for found in matches if found["state"] != "would_favorite" or waits(found, matches)}
+    for state in ("favorited", "would_favorite", "already", "skipped", "undone"):
+        if state in states:
+            return state
+    return "twitter" if tweets else "no_match"
+
+
+def print_result(result):
+    number = result["message"]
+    if result["outcome"] == "failed":
+        print(f"message {number}: failed, will retry next run ({result['error']})", file=sys.stderr)
+        return
+    words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites"}
+    for found in result["matches"]:
+        probable = "" if found["trusted"] else " (probable, check it)"
+        print(f"message {number}: {words[found['state']]} {E621}/posts/{found['post']}{probable}")
+    if result["missed"]:
+        print(f"message {number}: {result['missed']} without a trusted e621 match")
+    for note in result["notes"]:
+        print(f"message {number}: {note}")
+
+
+async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSITION,
+              workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
+              results_path=RESULTS, thumbs=None, notice=lambda text: print(text, file=sys.stderr),
+              remember=None, auto=False, fa=None, refused=None):
+    """Handles messages given oldest first and returns (matched, unmatched, failed).
+
+    Without `apply`, matches are only marked "would_favorite" for someone to decide on later, except
+    that `auto` favorites the ones auto_match allows when their post is liked enough: an e621 score of
+    at least AUTO_MIN_SCORE, or on Fur Affinity (through the `fa` account) fa_liked views and favorites.
+    Progress is recorded when `remember` is true (default: same as `apply`), so a terminal dry run
+    stays a preview. The position stops before a message that failed, so the next run returns to
+    it; seen_path keeps later finished messages from being searched again. With seen_path None,
+    every message given is searched. `refused` maps (site, post) to "skipped" or "undone" for posts
+    turned down in another message; a new find of one of them takes that state instead of being decided.
+    Every finished message is passed to `report` and appended to results_path.
+    """
+    remember = apply if remember is None else remember
+    seen = set(seen_path.read_text().split()) if seen_path and seen_path.exists() else set()
+    e621 = e621 or E621Account(http, config)
+    sauce = sauce or SauceNAO(config.get("saucenao_api_key"))
+    thumbs = {} if thumbs is None else thumbs
+    counts = Counter()
+    slots = asyncio.Semaphore(workers)
+    waiting = deque()
+    finished = set()
+
+    def finish(message_id):
+        # Messages finish out of order, so the position only moves over an unbroken run of them.
+        if not remember:
+            return
+        finished.add(message_id)
+        last = None
+        while waiting and waiting[0] in finished:
+            last = waiting.popleft()
+            finished.remove(last)
+        if last is not None:
+            temporary = position_path.with_suffix(".tmp")
+            temporary.write_text(f"{last}\n")
+            os.replace(temporary, position_path)  # a crash mid-write can't damage the position
+
+    def record(message, result):
+        result = {"message": message.id, "date": message.date.isoformat() if message.date else None,
+                  "apply": apply, **result}
+        report(result)
+        if results_path:
+            with results_path.open("a") as out:
+                out.write(json.dumps(result) + "\n")
+
+    asked = {}  # (site, post) → the task deciding it, so a post saved in several messages is asked about once
+
+    async def decide(item):
+        nonlocal fa
+        if state := (refused or {}).get((item.get("site"), item["post"])):
+            item["state"] = state
+            return item
+        if item.get("site") == "furaffinity":
+            item["state"] = "would_favorite"
+            if auto and fa and auto_match(item):
+                try:
+                    item["state"], shown = await fa.favorite_if_liked(item["post"], fa_liked)
+                except Unavailable as error:
+                    notice(f"Fur Affinity matches wait for you for the rest of this check: {error}")
+                    fa = None
+                else:
+                    if shown:
+                        item["views"], item["faves"] = shown
+                    if item["state"] == "favorited":
+                        item["auto"] = True
+        elif apply and item["trusted"]:
+            item["state"] = "favorited" if await e621.favorite(item["post"]) else "already"
+        elif auto and auto_match(item):
+            post = (await e621.posts([item["post"]])).get(item["post"])
+            item["state"] = "would_favorite"
+            if post:
+                item["post_score"] = post["score"]
+                if post["favorited"]:
+                    item["state"] = "already"
+                elif post["score"] >= AUTO_MIN_SCORE:
+                    item["state"] = "favorited" if await e621.favorite(item["post"]) else "already"
+                    item["auto"] = True
+        else:
+            item["state"] = "already" if await e621.is_favorite(item["post"]) else "would_favorite"
+        return item
+
+    async def handle(message):
+        try:
+            found = await look_up(message, http, sauce, thumbs)
+            if found is None:
+                finish(message.id)
+                return
+            # e621 first: a Fur Affinity copy of a picture already in your e621 favorites is left alone
+            for item in sorted(found["matches"], key=lambda item: item.get("site") == "furaffinity"):
+                if item.get("site") == "furaffinity" and in_e621_favorites(found["matches"]):
+                    item["state"] = "would_favorite"
+                    continue
+                key = (item.get("site"), item["post"])
+                if key not in asked:
+                    asked[key] = asyncio.ensure_future(decide(item))
+                    await asked[key]
+                    continue
+                first = await asked[key]
+                item.update({name: first[name] for name in ("post_score", "views", "faves") if name in first})
+                item["state"] = "already" if first["state"] in ("favorited", "already") else first["state"]
+        except FAILURES as error:
+            counts["failed"] += 1
+            record(message, {"outcome": "failed", "error": str(error), "source": None, "images": [],
+                             "matches": [], "closest": None, "missed": 0, "notes": []})
+            return
+        finally:
+            slots.release()
+        counts["matched"] += len(found["matches"])
+        counts["unmatched"] += found["missed"]
+        record(message, {"outcome": outcome_of(found["matches"], found["tweets"]), **found})
+        if remember:
+            with seen_path.open("a") as out:
+                out.write(f"{message.id}\n")
+        finish(message.id)
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            async for message in messages:
+                waiting.append(message.id)
+                if str(message.id) in seen:
+                    finish(message.id)
+                    continue
+                await slots.acquire()
+                group.create_task(handle(message))
+    except* LimitReached as limits:
+        notice(f"Stopped: {limits.exceptions[0]}. Run again later to continue.")
+    return counts["matched"], counts["unmatched"], counts["failed"]
+
+
+def read_position(path=POSITION):
+    """The newest message with everything up to it finished, or 0 to start from the oldest."""
+    if not path.exists():
+        return 0
+    try:
+        return int(path.read_text())
+    except ValueError:
+        sys.exit(f"{path.name} should hold one message number. Delete it to start from the oldest message.")
+
+
+def load_config():
+    try:
+        config = json.loads(CONFIG.read_text())
+    except FileNotFoundError:
+        sys.exit("config.json is missing. Copy config.example.json to config.json and fill it in.")
+    except ValueError as error:
+        sys.exit(f"config.json is not valid JSON: {error}")
+    missing = [key for key in REQUIRED if not config.get(key)]
+    if missing:
+        sys.exit(f"config.json needs a value for: {', '.join(missing)}")
+    return config
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="really favorite on e621")
+    parser.add_argument("--limit", type=int, help="look at only the next N messages")
+    parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
+                        help=f"messages to handle at once (default {DEFAULT_WORKERS})")
+    parser.add_argument("--ui", action="store_true", help="open the live page instead of running here")
+    args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+
+    config = load_config()
+    os.chmod(CONFIG, 0o600)
+    client = TelegramClient(str(SESSION), int(config["telegram_api_id"]), config["telegram_api_hash"],
+                            flood_sleep_threshold=3600,  # wait out Telegram's limits instead of crashing
+                            request_retries=10, retry_delay=3)  # and its short outages: ~30 s instead of ~5 s
+    async with client:
+        # The session file logs in as you, like your phone does.
+        os.chmod(f"{SESSION}.session", 0o600)
+        async with httpx.AsyncClient(headers={"User-Agent": "tg-e621-favs/1.0"}, timeout=60) as http:
+            if args.ui:
+                import server
+                await server.serve(client, http, config)
+                return
+            total = (await client.get_messages("me", limit=0)).total
+            print(f"{total} messages in Saved Messages")
+            position = read_position()
+            if position:
+                print(f"Continuing after message {position}")
+            # "me" = Saved Messages. Oldest first, so messages saved later simply come at the end.
+            messages = client.iter_messages("me", limit=args.limit, reverse=True, min_id=position)
+            matched, unmatched, failed = await run(messages, http, config, args.apply, workers=args.workers)
+    print(f"{matched} matched, {unmatched} without a match, {failed} failed")
+    if not args.apply:
+        print("Dry run: nothing was favorited. Add --apply to do it, or use --ui to choose each one.")
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("Stopped.")

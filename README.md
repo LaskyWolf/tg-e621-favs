@@ -1,0 +1,157 @@
+# tg-e621-favs
+
+Reads the images and links in your Telegram Saved Messages and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
+
+## What it understands
+
+| In the message | What happens |
+|---|---|
+| Image, photo or image file | Searched |
+| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Check videos** searches the videos and GIFs saved before this, once |
+| e621 post link | Favorited directly, with no search |
+| Fur Affinity submission link | Shown as a Fur Affinity card, with no search |
+| Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X refuses the tweet (private or age-restricted), Telegram's preview image is searched instead |
+| Any other link with a Telegram preview image | The preview image is searched |
+| Any other link without a preview, or plain text | Ignored |
+
+Videos and GIFs are ignored, including in tweets.
+
+## Setup
+
+You need Python 3.11 or newer and Node.js 22.12 or newer.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp config.example.json config.json
+cd web && npm install && npm run build && cd ..
+npm ci --prefix fa-browser
+```
+
+Fill in `config.json`:
+
+- `telegram_api_id` and `telegram_api_hash`: create an app at [my.telegram.org](https://my.telegram.org).
+- `e621_username` and `e621_api_key`: on e621, go to Account > Manage API Access.
+- `saucenao_api_key` (optional): from your SauceNAO account page. It searches the images Fluffle could not match.
+
+## Live page
+
+```bash
+.venv/bin/python favs.py --ui
+```
+
+The first time, the terminal asks for your phone number and the Telegram login code. Then the page opens at http://127.0.0.1:8621.
+
+- **Start checking** looks up your messages. It never favorites anything by itself.
+- New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
+- Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
+- On a card to review, **Favorite** adds the post to your e621 favorites and **Skip** leaves it out. A skipped card keeps its **Favorite** button in case you change your mind. The card changes at once and e621 is updated in the background, so in **To review** the next card's buttons land under your pointer. If e621 refuses, the card comes back and a message at the bottom says why.
+- **Undo** removes a favorite you made from the page.
+- A post you skip or undo is never favorited by a later check or by Auto-favorite, even when a new message finds it. It shows up as skipped or undone. Press **Favorite** on it to change your mind.
+- The **To review** filter shows only the cards waiting for you. They stay on the page after a restart.
+- Click the pictures on a card to see your image and the e621 one side by side, full size. Esc closes them.
+- A card marked "Probable, check it" is a likely match that Fluffle is not sure about. Compare the two pictures before you press Favorite.
+- A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
+- Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
+- A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
+- A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
+- **Check misses again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
+- **No match** has the same picking and **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **No match**.
+- **Stop** is always safe. Start again to continue from the same place.
+
+Keep the terminal open while you use the page. Press Ctrl+C there to quit.
+
+## Fur Affinity
+
+**Favorite on FA** and **Undo** open a Fur Affinity browser window. Complete the Cloudflare check if it appears. On your first use, sign in to Fur Affinity in that window. It keeps its own login for later. The card updates after the window confirms the change. Close the window to stop waiting.
+
+- Automatic favorites and previews still use your existing Fur Affinity login from Firefox, Zen, LibreWolf or Floorp. Use the same account in both windows if you use automatic favorites.
+- Fur Affinity asks bots to act only while fewer than 15,000 registered users are online. The program checks this before each action and tells you when to try again.
+- Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites). `--apply` never favorites on Fur Affinity.
+- A Fur Affinity link in a message becomes a Fur Affinity card without any search.
+- To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Did it on FA** on the card to record it locally.
+- To skip the +Fav clicks, open http://127.0.0.1:8621/fa-autofav.user.js while the program runs, and confirm the install in Violentmonkey or Tampermonkey (the file is [fa-autofav.user.js](fa-autofav.user.js)). It acts only on the tabs that button opened: it checks that fewer than 15,000 users are online, presses +Fav after a few seconds, and tells the program, which moves the card to **Already favorited**. It runs in your own logged-in browser, and Fur Affinity's rules on automation still apply to you.
+
+## Twitter downloads
+
+The **Twitter & Bluesky only** tab lists the pictures that are on Twitter or Bluesky but not on e621 or Fur Affinity.
+
+- Click a card's paper to leave it out of the download: it turns grey and says so. Click it again, or press **Put back**, to pick it again. **Select all** and **Deselect all** change every card at once. The page remembers your choice after a reload.
+- **Download as zip** saves one `twitter.zip` with the original-size pictures of each picked post, named `artist_post_picture.jpg`. A post with several pictures gives all of them. Bluesky originals come from the artist's own Bluesky server, as uploaded.
+- When a post is deleted, private or out of reach, the zip holds your Telegram copy instead (`telegram_<message>.jpg`) and lists why in `not downloaded.txt`.
+- The zip is made while it downloads, so a long list takes a while: X and Bluesky are asked for one post at a time.
+- Older misses only have a note such as "Found on Bluesky, not on e621". Press **Check misses again** to move them here: it checks those misses first, so you can press **Stop** once they have moved.
+
+## Without the page
+
+This favorites every trusted match without asking. Probable matches are only listed. Check what it would do:
+
+```bash
+.venv/bin/python favs.py --limit 5
+```
+
+Favorite for real:
+
+```bash
+.venv/bin/python favs.py --apply
+```
+
+## Stopping and continuing
+
+Messages are handled from oldest to newest. The next check on the page, or the next `--apply` run, continues from where the last one stopped, then picks up anything you saved since. A terminal run without `--apply` is only a preview and moves nothing forward.
+
+- `position.txt` holds the message to continue after. It stops before a message that failed, so the next run retries it.
+- `seen.txt` lists finished messages, so nothing is searched twice.
+- `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs.
+- `--limit 5` means the next 5 messages after the position.
+- To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.
+- **Show in Telegram** in the large view replies to the saved message from Saved Messages itself. Open Saved Messages and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.
+
+## Speed and limits
+
+It handles 4 messages at once. Change that on the page, or with `--workers` without it.
+
+- Fluffle is searched first. When it reports its limit, the program waits and tries again, up to 4 times, then stops.
+- SauceNAO only searches images Fluffle could not match. A free account allows 100 searches a day and 4 every 30 seconds. When the daily limit runs out, SauceNAO switches off until you restart the program, and the page says so.
+- e621 gets one request at a time, 1 second apart.
+- Telegram's own waits can take up to an hour and are not errors.
+
+## Matching rules
+
+- Fluffle, trusted: labeled `exact` and at least 90% similar.
+- Fluffle, probable: any other result labeled `exact` or `probable`. Shown for you to check, never favorited by itself.
+- SauceNAO, trusted: similarity of at least 90%.
+
+All of them must point to an e621 post. Fluffle returns up to 32 results from all the sites it knows, so copies on other sites don't hide the e621 one.
+
+### Automatic favorites
+
+Checks started from the page favorite a match without asking when both are true:
+
+- it is at least 85% similar (Fluffle or SauceNAO), or the message links the post directly;
+- people like the post:
+  - on e621, its score is at least 50 (upvotes minus downvotes);
+  - on Fur Affinity, at least 2% of its views became favorites, and it has at least 100 views. Below 100 views the share says too little.
+
+Fluffle calls a match under 90% only probable, so a near-copy from 85% to 90% may be a different version of the picture. Check **Favorited** after a run and use **Undo** on the wrong ones.
+
+Everything else waits in **To review**. **Auto-favorite waiting** applies the same rule to the matches already waiting. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start checking** or **Check misses again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button. A terminal run without `--apply` never favorites. Change `AUTO_MIN_MATCH`, `AUTO_MIN_SCORE`, `AUTO_FA_MIN_RATIO` and `AUTO_FA_MIN_VIEWS` in `favs.py` to use other numbers.
+
+**Nuke review** (the red button) skips the rule and favorites every match waiting in **To review**, after a confirmation. Use it only when you accept the matches you haven't looked at; each card keeps its **Undo**.
+
+## Keep private
+
+`config.json` and `telegram.session` give access to your accounts. `telegram.session` logs in as you with full access to your Telegram account. Never share or commit them. To cut off access, end the session in Telegram under Settings > Devices.
+
+The page only answers this computer, and only accepts commands from itself.
+
+## Tests
+
+```bash
+.venv/bin/python -m unittest
+cd web && npm test
+```
+
+## Changing the page
+
+Run `.venv/bin/python favs.py --ui` in one terminal and `cd web && npm run dev` in another, then open the address Vite prints. Run `npm run build` when you are done; the program serves `web/dist`.
