@@ -58,9 +58,10 @@ The first time, the terminal asks for your phone number and the Telegram login c
 - The **To review** filter shows only the cards waiting for you. They stay on the page after a restart.
 - Click the pictures on a card to see your image and the e621 one side by side, full size. Esc closes them.
 - Under each picture, a small line says where it comes from: Telegram, e621, Fur Affinity, Twitter or Bluesky, and "Fluffle preview" when the picture is Fluffle's copy of it. When a Fur Affinity picture can't load, the card shows the e621 post of the same picture and says so.
+- A spinner stands in for a picture while it loads. A picture that fails is asked for once more after 3 seconds. When no picture can be shown, the card says why: "Deleted from e621", "Fur Affinity isn't answering…", "Telegram didn't send this picture." After Fur Affinity fails one picture, the page's other Fur Affinity pictures say so at once for 5 minutes instead of each waiting to fail.
 - A card marked "Probable, check it" is a likely match that Fluffle is not sure about. Compare the two pictures before you press Favorite.
 - A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
-- Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
+- Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
 - A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
 - A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
 - **Check misses again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
@@ -68,6 +69,19 @@ The first time, the terminal asks for your phone number and the Telegram login c
 - **Stop** is always safe. Start again to continue from the same place.
 
 Keep the terminal open while you use the page. Press Ctrl+C there to quit.
+
+## Duplicates
+
+The same picture is often saved in more than one message. A check keeps, for each picture from Telegram, the number Telegram gives its file and a small fingerprint of how it looks: 64 points telling where a grey 9×8 copy of it gets lighter or darker. A later message is a duplicate of the oldest earlier one that has:
+
+- **the same file**: it was forwarded or sent again. The card says "Same file as #N".
+- **the same look**: at most 3 of the 64 points differ. A smaller or recompressed copy differs by 0 to 2 points, another picture by about 30. The card says "Looks like #N: compare them, it may be another version", because two versions of a drawing with other colors can look the same this way.
+
+The card shows the older message's picture beside its number. Click the number to open that card. **Delete from Telegram** deletes the duplicate after asking, and keeps its picture in `kept/` like any deleted message. Nothing is deleted on its own.
+
+In the zip tabs, a duplicate of the same file is not downloaded again, and neither is a duplicate you deleted. A look-alike stays in the zip: **Leave out look-alikes** leaves them all out at once, and **Put back** picks again the ones that are another version.
+
+Cards checked before duplicates were looked for get their fingerprint once, in the background, when the program starts: from Telegram, or from the copy in `kept/` for a message already deleted. Each one is saved as it is done, so stopping the program loses nothing. Pictures that only came from X or Bluesky are compared only in new checks.
 
 ## Deleting favorited messages
 

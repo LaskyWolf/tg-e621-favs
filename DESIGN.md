@@ -223,8 +223,14 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 - **Choice buttons** (`.pen`): 28px tall, hairline border, ink label on paper. Favorite is filled Sticker Red with a white label. Undo uses a Bid-Pen Red label.
 
 ### Twitter tab
-- A bar above the grid: "N of M picked", **Select all**, **Deselect all**, and **Download N as zip** (primary, pushed to the right).
+- A bar above the grid: "N of M picked", **Select all**, **Deselect all**, **Leave out look-alikes (N)** when some sheets look like an older message's, and **Download N as zip** (primary, pushed to the right).
 - Clicking a sheet's paper leaves it out: 45% opacity and greyscale, 70% on hover, plus the line "Left out of the download". The footer's **Leave out** / **Put back** pen button does the same from the keyboard.
+- A duplicate of the same file can't be picked: it has no Leave out button, and its duplicate line ends with "Not downloaded again".
+
+### Duplicate line
+- On a sheet whose picture an older message holds, a line in Bid-Pen Red: a 44px square of the older picture (cover, 1px hairline #c8c2b4), then "Same file as #N" or "Looks like #N: compare them, it may be another version". It spans two ruled lines.
+- The number is a text button (`button.link`): no fill or border, weight 600, underlined 3px below, Ink on hover. It opens that message's sheet.
+- The footer gets a **Delete from Telegram** pen button with a Bid-Pen Red label, which turns its border red on hover, like Undo. It asks before deleting.
 
 ### Sticker (signature)
 - **Solid stickers** (favorited, already, Twitter only, no match, failed): 34px circles that overhang the sheet's top-right corner by 9px. The Twitter-only sticker is Ink with a 3px Sheet Paper ring, so its edge shows on the dark wall.
