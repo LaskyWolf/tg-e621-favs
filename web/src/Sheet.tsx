@@ -93,20 +93,51 @@ function dateOf(row: Row): string {
   return new Date(row.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** An image that tries each of `pics` in turn until one loads; `wrap` places it next to the one it shows. */
-function Fallback({ pics, alt, className, wrap }: {
+const RETRY_AFTER = 3000; // a picture that fails is asked once more after this many milliseconds
+
+/** Why the server couldn't give the picture at `src`, from its answer's text. */
+async function whyMissing(src: string): Promise<string | null> {
+  try {
+    const response = await fetch(src, { redirect: "manual" }); // a redirect means it was there after all
+    return response.status >= 400 ? (await response.text()).trim().slice(0, 120) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An image that tries each of `pics` in turn until one loads, each one twice, as a busy server or a slow
+ * Telegram can fail a picture once; `wrap` places it next to the one it shows. With none left it says why. */
+export function Fallback({ pics, alt, className, wrap }: {
   pics: Pic[];
   alt: string;
   className?: string;
   wrap: (image: ReactNode, shown: Pic | undefined) => ReactNode;
 }) {
-  const [tried, setTried] = useState(0);
-  const pic = pics[tried];
+  const [tried, setTried] = useState(0); // twice the pictures given up on, plus one during a picture's retry
+  const [why, setWhy] = useState<string | null>(null);
+  const pic = pics[Math.floor(tried / 2)];
+  const retrying = tried % 2 === 1;
+  const waiting = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(waiting.current), []);
+  useEffect(() => {
+    const last = pics[pics.length - 1];
+    if (!pic && last && !why) void whyMissing(last.src).then(setWhy);
+  }, [pic, pics, why]);
+  const failed = () => {
+    if (retrying) setTried((count) => count + 1);
+    else waiting.current = window.setTimeout(() => setTried((count) => count + 1), RETRY_AFTER);
+  };
+  const src = pic && (retrying ? `${pic.src}${pic.src.includes("?") ? "&" : "?"}retry=1` : pic.src);
+  const [loaded, setLoaded] = useState<string | undefined>(undefined); // the src that finished loading
+  // Until its picture arrives the image stays hidden behind a spinner, so the browser's broken-image icon and
+  // alt text never show while a picture loads or waits for its retry.
   const image = pic ? (
-    <img key={pic.src} className={className} src={pic.src} alt={alt} loading="lazy"
-         onError={() => setTried((count) => count + 1)} />
+    <span className={`pic-frame${loaded === src ? "" : " pic-loading"}`}>
+      <img key={src} className={className} src={src} alt={alt} loading="lazy" onError={failed}
+           onLoad={() => setLoaded(src)} />
+    </span>
   ) : (
-    <span className={`${className ?? ""} pic-missing`}>Image unavailable</span>
+    <span className={`${className ?? ""} pic-missing`} title={why ?? undefined}>{why ?? "Image unavailable"}</span>
   );
   return wrap(image, pic);
 }

@@ -523,6 +523,41 @@ a.primary:hover {
   background: #e2ddd2;
 }
 
+/* Holds a picture while it loads: the picture stays hidden and a spinner turns in its place. */
+.pic-frame {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.pic-loading > img {
+  visibility: hidden;
+}
+
+.pic-slot .pic-loading {
+  border-radius: 2px;
+  background: #e2ddd2;
+}
+
+.pic-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 20px;
+  height: 20px;
+  margin: auto;
+  border: 2px solid #c9c3b6;
+  border-top-color: var(--ink-muted);
+  border-radius: 50%;
+  animation: spin 800ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .pic-slot {
   display: flex;
   flex-direction: column;
@@ -743,6 +778,14 @@ a.primary:hover {
   .track i {
     transition: none;
   }
+
+  .pic-loading::after {
+    width: 8px;
+    height: 8px;
+    border: none;
+    background: var(--ink-muted);
+    animation: none;
+  }
 }
 
 button.pics {
@@ -826,6 +869,12 @@ button.pics:disabled {
   gap: var(--space-2);
   min-height: 0;
   margin: 0;
+}
+
+.viewer .pic-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
 
 .viewer img,

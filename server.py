@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import signal
+import time
 import webbrowser
 import zipfile
 from pathlib import PurePosixPath
@@ -40,6 +41,10 @@ def lost_telegram(error):
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
 THUMB_CACHE = 3000
 FULL_CACHE = 20
+# After Fur Affinity fails to give a picture, the page's other Fur Affinity pictures fail at once for this
+# long instead of each waiting its turn to fail the same way.
+FA_IMAGE_PAUSE = 300
+FA_IMAGE_DOWN = "Fur Affinity isn't answering. Reload in a few minutes, or log in there again and restart."
 FULL_SIDE = 1600
 
 
@@ -77,6 +82,8 @@ class LimitedDict(dict):
 class Live:
     """Everything the page can see. Each row change gets a new sequence number, so the page only
     asks for what changed since its last look."""
+
+    fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
 
     chat, chat_name, delete_after = "me", "Saved Messages", False
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
@@ -544,6 +551,7 @@ class Live:
 def make_app(live, token):
     allowed_hosts = {f"{HOST}:{PORT}", f"localhost:{PORT}"}
     fa_choice = asyncio.Lock()
+    fa_image_turn = asyncio.Lock()
 
     @web.middleware
     async def guard(request, handler):
@@ -733,7 +741,7 @@ def make_app(live, token):
                     raise web.HTTPNotFound()
                 cache[message] = await favs.preview_later(image, side, "JPEG")
         except favs.FAILURES:  # Telegram refused it, or the picture is damaged
-            raise web.HTTPNotFound()
+            raise web.HTTPNotFound(text="Telegram didn't send this picture.")
         return web.Response(body=cache[message], content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
@@ -912,11 +920,13 @@ def make_app(live, token):
             try:
                 live.remember_previews([post], await live.e621.posts([post]))
             except (favs.LimitReached, *favs.FAILURES):
-                raise web.HTTPServiceUnavailable()
+                raise web.HTTPServiceUnavailable(text="e621 isn't answering. Reload the page later.")
         urls = live.previews[post]
-        url = urls and urls["large" if request.query.get("size") == "large" else "preview"]
+        if not urls:  # e621 leaves deleted posts out of its search
+            raise web.HTTPNotFound(text="Deleted from e621")
+        url = urls["large" if request.query.get("size") == "large" else "preview"]
         if not url:
-            raise web.HTTPNotFound()
+            raise web.HTTPNotFound(text="e621 has no picture for this post")
         raise web.HTTPFound(url)
 
     async def fluffle_thumb(request):
@@ -936,15 +946,22 @@ def make_app(live, token):
 
     async def fa_image(request):
         post = request.match_info["post"]
-        if not post.isdigit() or not live.fa:
+        if not post.isdigit():
             raise web.HTTPNotFound()
+        if not live.fa:
+            raise web.HTTPNotFound(text="No Fur Affinity login. Log in there, then restart this program.")
         if post not in live.fa_images:
-            try:
-                live.fa_images[post] = await live.fa.image_url(post)
-            except (furaffinity.Unavailable, *favs.FAILURES):
-                raise web.HTTPServiceUnavailable()
+            async with fa_image_turn:  # one page at a time; those waiting see a failure at once
+                if time.monotonic() < live.fa_images_down_until:
+                    raise web.HTTPServiceUnavailable(text=FA_IMAGE_DOWN)
+                if post not in live.fa_images:
+                    try:
+                        live.fa_images[post] = await live.fa.image_url(post)
+                    except (furaffinity.Unavailable, *favs.FAILURES):
+                        live.fa_images_down_until = time.monotonic() + FA_IMAGE_PAUSE
+                        raise web.HTTPServiceUnavailable(text=FA_IMAGE_DOWN)
         if not live.fa_images[post]:
-            raise web.HTTPNotFound()
+            raise web.HTTPNotFound(text="Fur Affinity has no picture for this submission")
         raise web.HTTPFound(live.fa_images[post])
 
     app = web.Application(middlewares=[guard])

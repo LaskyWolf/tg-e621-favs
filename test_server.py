@@ -411,6 +411,23 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/fa/9", headers=HOST, allow_redirects=False)
         self.assertEqual(response.headers["Location"], "https://d.furaffinity.net/art/someone/9.png")
 
+    async def test_a_deleted_e621_post_says_so_instead_of_showing_a_picture(self):
+        response = await self.client.get("/e621/404", headers=HOST, allow_redirects=False)
+        self.assertEqual(response.status, 404)
+        self.assertEqual(await response.text(), "Deleted from e621")
+
+    async def test_after_fur_affinity_fails_a_picture_the_others_fail_at_once_for_a_while(self):
+        refused = mock.AsyncMock(side_effect=server.furaffinity.Unavailable("logged out"))
+        with mock.patch.object(self.live.fa, "image_url", refused):
+            for post in ("9", "10"):
+                response = await self.client.get(f"/fa/{post}", headers=HOST, allow_redirects=False)
+                self.assertEqual(response.status, 503)
+                self.assertEqual(await response.text(), server.FA_IMAGE_DOWN)
+        refused.assert_awaited_once_with("9")
+        self.live.fa_images_down_until = 0.0  # the pause is over
+        response = await self.client.get("/fa/10", headers=HOST, allow_redirects=False)
+        self.assertEqual(response.headers["Location"], "https://d.furaffinity.net/art/someone/10.png")
+
     async def test_without_a_fur_affinity_login_the_browser_can_open_and_cancel_without_saving(self):
         self.live.put_fa_match()
         self.live.fa, self.live.fa_off = None, "Log in to furaffinity.net in Firefox or Zen."

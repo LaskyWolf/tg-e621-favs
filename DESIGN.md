@@ -115,7 +115,7 @@ The page is a convention art-show wall. A dark pegboard holds the run. Every che
 
 The page is an operating surface for one owner. A dark bar at the top holds the controls. Below it sit counters, a progress track, filter chips and the grid of sheets. The wall stays dark and quiet so the paper sheets and their stickers carry the information. Type is one system sans with tabular figures.
 
-Motion is limited to the stickers. A sticker presses onto its sheet when its outcome arrives, and an undone favorite's sticker peels to a grey ring.
+Motion is limited to the stickers and to pictures that are still loading. A sticker presses onto its sheet when its outcome arrives, and an undone favorite's sticker peels to a grey ring. A picture that is still loading shows a small spinner in its place.
 
 **Key Characteristics:**
 - Dark pegboard ground with a regular hole pattern; paper sheets on top.
@@ -231,7 +231,10 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 - **Ring marks** (to review: 3px dashed red; skipped or undone: 3px solid grey): pen marks, so they stay inside the paper, 6px from the corner, with a 2px paper-coloured outline.
 - **Press:** a sticker presses on (scale 1.5 and -14deg to rest, 380ms, overshoot easing `--ease-press`) only when an outcome arrives after page load. Each message and outcome pair presses once per tab, so filtering, "Show older" or "Show more" does not replay it.
 - **Peel:** on a fresh undo the mark turns from a red, rotated ring to the grey ring (380ms, `--ease-out`).
-- **Reduced motion:** press and peel are off, and the progress bar does not animate.
+- **Reduced motion:** press and peel are off, the progress bar does not animate, and a loading picture shows a still dot instead of the spinner.
+
+### Loading picture
+A picture stays hidden until it has loaded, so the browser's broken-image icon and alt text never show. In its place sits a box in the picture background (#e2ddd2) with a 20px spinner at the centre: a 2px ring (#c9c3b6) whose top quarter is Ink Muted, turning once every 800ms. The spinner stays while a failed picture waits for its retry. When no picture loads, the box says why.
 
 ### Status lamp
 An 8px circle in the bar. Grey when stopped. Green (#6fc58a) with a soft halo while running. The status text beside it always states the mode.
