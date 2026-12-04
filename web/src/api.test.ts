@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copies, hasNumber, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
+import { copies, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -153,5 +153,13 @@ describe("percent", () => {
     expect(percent(0.92499)).toBe(92.4);
     expect(percent(0.925)).toBe(92.5);
     expect(percent(0.29)).toBe(29);
+  });
+});
+
+describe("kindOf", () => {
+  it("groups each card by what its message holds", () => {
+    const sources = ["photo", "image file", "gif", "video", "tweet", "e621 link", "link preview", null];
+    expect(sources.map((source) => kindOf({ ...row(1, 1), source })))
+      .toEqual(["image", "image", "gif", "video", "other", "other", "other", "other"]);
   });
 });

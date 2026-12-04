@@ -48,6 +48,8 @@ export interface Row {
   /** Only on rows whose image only X has; best first. */
   tweets?: Tweet[];
   error?: string;
+  /** The message was deleted from Telegram after favoriting; only a still picture of it was kept. */
+  deleted?: boolean;
 }
 
 export type Counts = Record<Outcome, number>;
@@ -191,6 +193,15 @@ export function rowsFor(rows: Row[], filter: "all" | Outcome): Row[] {
   if (filter === "favorited") picked.sort((a, b) => b.seq - a.seq);
   const shown = new Set<string>();
   return picked.filter((row) => !shown.has(findOf(row)) && Boolean(shown.add(findOf(row))));
+}
+
+/** What a message holds: "other" is a link, a tweet or a failed check. */
+export type Kind = "all" | "image" | "gif" | "video" | "other";
+
+export function kindOf(row: Row): Exclude<Kind, "all"> {
+  if (row.source === "photo" || row.source === "image file") return "image";
+  if (row.source === "gif" || row.source === "video") return row.source;
+  return "other";
 }
 
 /** "usual": a tab's own order. The others put the best first; cards without the number go last. */

@@ -483,7 +483,7 @@ def source_of(message, posts, tweets, fa_posts=()):
     if isinstance(message.media, MessageMediaWebPage):
         return "link preview"
     if is_video(message):
-        return "video"
+        return "gif" if getattr(message, "gif", None) else "video"
     return "photo" if getattr(message, "photo", None) else "image file"
 
 
@@ -667,6 +667,13 @@ def tell(text):
 def record_deleted(number):
     with RESULTS.open("a", encoding="utf-8") as out:
         out.write(json.dumps({"message": number, "deleted": True}) + "\n")
+
+
+def record_gifs(numbers):
+    """Marks checked messages as GIFs, which older checks saved as videos, and notes that the marking is done."""
+    with RESULTS.open("a", encoding="utf-8") as out:
+        out.writelines(json.dumps({"message": number, "gif": True}) + "\n" for number in numbers)
+        out.write(json.dumps({"gifs_marked": True}) + "\n")
 
 
 def in_e621_favorites(matches):

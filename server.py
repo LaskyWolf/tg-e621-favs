@@ -66,6 +66,7 @@ class Live:
     asks for what changed since its last look."""
 
     chat, chat_name, delete_after = "me", "Saved Messages", False
+    gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
 
     def __init__(self, client, http, config, chat="me", chat_name="Saved Messages"):
         self.client = client
@@ -136,6 +137,10 @@ class Live:
                 self.set_downloaded(row["message"])
             elif row.get("deleted") and "matches" not in row:  # a whole card can carry "deleted" too
                 self.set_deleted(row["message"])
+            elif row.get("gifs_marked"):
+                self.gifs_marked = True
+            elif row.get("gif") and "matches" not in row:
+                self.set_gif(row["message"])
             else:
                 self.put(row)
 
@@ -180,6 +185,25 @@ class Live:
             row["deleted"] = True
             row["notes"] = [*row["notes"], DELETED_NOTE]
             self.put(row)
+
+    def set_gif(self, message):
+        row = self.rows.get(message)
+        if row and row.get("source") == "video":
+            row["source"] = "gif"
+            self.put(row)
+
+    async def mark_gifs(self):
+        """Once per chat: the cards older checks saved as videos that Telegram lists as GIFs become GIFs.
+        Messages already deleted from Telegram can't be asked about, so they stay videos."""
+        try:
+            found = [message.id async for message in self.client.iter_messages(self.chat, filter=InputMessagesFilterGif())
+                     if self.rows.get(message.id, {}).get("source") == "video"]
+            favs.record_gifs(found)
+            for message in found:
+                self.set_gif(message)
+            self.gifs_marked = True
+        except favs.FAILURES as error:
+            self.notice(f"Could not tell the GIFs from the videos yet; the next start tries again: {error}")
 
     async def delete_message(self, message):
         """Deletes a message from Telegram; its card keeps a copy of the picture."""
@@ -924,6 +948,8 @@ async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
     POINTER = favs.RESULTS.with_name(POINTER.name)  # the chat's own folder, or this one for Saved Messages
     live = Live(client, http, config, chat, chat_name)
     await live.refresh_progress()
+    # Runs beside the page, which shows the GIFs as they are marked.
+    marking = None if live.gifs_marked else asyncio.create_task(live.mark_gifs())
     requests = set()
 
     @web.middleware
@@ -957,7 +983,7 @@ async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
     finally:
         # Cancelled here before aiohttp's own shutdown: aiohttp 3.14 crashes when a request ends right
         # as that shutdown's wait runs out.
-        tasks = [*requests, *(task for task in (live.task, live.auto_task) if task)]
+        tasks = [*requests, *(task for task in (live.task, live.auto_task, marking) if task)]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

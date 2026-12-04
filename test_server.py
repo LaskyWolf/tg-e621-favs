@@ -701,6 +701,39 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted.load_history()
         self.assertEqual(restarted.rows[1]["outcome"], "skipped")
 
+    async def test_gifs_saved_as_videos_are_marked_once_and_stay_marked_after_a_restart(self):
+        for message in (2, 3, 4):
+            self.live.put({**self.live.rows[1], "message": message, "source": "video"})
+
+        class Client:
+            async def iter_messages(self, chat, filter):
+                assert isinstance(filter, server.InputMessagesFilterGif)
+                for number in (1, 2, 4, 99):  # 1 is a photo card, 99 has no card
+                    yield SimpleNamespace(id=number)
+
+        self.live.client = Client()
+        await self.live.mark_gifs()
+        self.assertEqual([self.live.rows[m]["source"] for m in (1, 2, 3, 4)], ["photo", "gif", "video", "gif"])
+        self.assertTrue(self.live.gifs_marked)
+        restarted = FakeLive()
+        for message in (2, 3, 4):
+            restarted.put({**restarted.rows[1], "message": message, "source": "video"})
+        restarted.load_history()
+        self.assertTrue(restarted.gifs_marked)
+        self.assertEqual([restarted.rows[m]["source"] for m in (2, 3, 4)], ["gif", "video", "gif"])
+
+    async def test_gifs_are_marked_again_at_the_next_start_when_telegram_failed(self):
+        class Client:
+            async def iter_messages(self, chat, filter):
+                raise OSError("offline")
+                yield
+
+        self.live.client = Client()
+        await self.live.mark_gifs()
+        self.assertFalse(self.live.gifs_marked)
+        self.assertIn("next start tries again", self.live.notices[-1])
+        self.assertFalse(favs.RESULTS.exists())
+
     async def test_a_choice_changes_only_the_match_on_its_site_when_e621_and_fa_share_a_number(self):
         e621_seven = self.live.rows[1]["matches"][0]
         self.live.rows[1]["matches"].append({**e621_seven, "site": "furaffinity"})

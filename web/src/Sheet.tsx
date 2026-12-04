@@ -21,7 +21,8 @@ const sourceLabel: Record<string, string> = {
   "e621 link": "e621 link",
   "link preview": "Link preview",
   "furaffinity link": "Fur Affinity link",
-  video: "Video or GIF",
+  video: "Video",
+  gif: "GIF",
 };
 
 const onFa = (m: Match) => m.site === "furaffinity";
@@ -151,12 +152,50 @@ interface ViewerProps {
   matches?: Match[];
   /** The message number when yours is a video, which then plays instead of its preview picture. */
   video?: number;
+  /** A video deleted from Telegram: only its still picture is left, so there is nothing to play. */
+  gone?: boolean;
   /** The saved message this card is about. */
   message: number;
   onClose: () => void;
 }
 
-function Viewer({ mine, match, matches = [], video, message, onClose }: ViewerProps) {
+/** How long a video may show nothing before the player says Telegram isn't answering. */
+const VIDEO_WAIT_MS = 30_000;
+
+/** Plays a saved video from Telegram, and says so when it can't instead of loading forever. */
+function VideoPlayer({ message, poster }: { message: number; poster: string }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (started) return;
+    const timer = setTimeout(
+      () => setProblem("Telegram hasn't sent the video yet. A running check can slow it down; close this and try again later."),
+      VIDEO_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [started]);
+  return (
+    <figure>
+      <video
+        src={`/video/${message}`}
+        poster={poster}
+        controls
+        autoPlay
+        loop
+        aria-label="Your video"
+        onLoadedData={() => {
+          setStarted(true);
+          setProblem(null);
+        }}
+        onError={() =>
+          setProblem("The video can't be played: Telegram no longer has the message, or didn't answer.")}
+      />
+      <figcaption>{problem ? <span role="alert">{problem}</span> : "Your video · from Telegram"}</figcaption>
+    </figure>
+  );
+}
+
+function Viewer({ mine, match, matches = [], video, gone = false, message, onClose }: ViewerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [shown, setShown] = useState<string | null>(null);
   const show = () => {
@@ -186,14 +225,13 @@ function Viewer({ mine, match, matches = [], video, message, onClose }: ViewerPr
       </p>
       <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
         {mine && video !== undefined ? (
-          <figure>
-            <video src={`/video/${video}`} poster={large(mine)} controls autoPlay loop aria-label="Your video" />
-            <figcaption>Your video · from Telegram</figcaption>
-          </figure>
+          <VideoPlayer message={video} poster={large(mine)} />
         ) : mine && (
           <figure>
-            <img src={large(mine)} alt="Your image, larger" />
-            <figcaption>Your image · from Telegram</figcaption>
+            <img src={large(mine)} alt={gone ? "A still of your video, larger" : "Your image, larger"} />
+            <figcaption>
+              {gone ? "Video deleted from Telegram: only this still was kept" : "Your image · from Telegram"}
+            </figcaption>
           </figure>
         )}
         {match && (
@@ -320,7 +358,8 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
           mine={mine}
           match={main}
           matches={matches}
-          video={row.source === "video" ? row.message : undefined}
+          video={(row.source === "video" || row.source === "gif") && !row.deleted ? row.message : undefined}
+          gone={(row.source === "video" || row.source === "gif") && row.deleted}
           message={row.message}
           onClose={() => setViewing(false)}
         />

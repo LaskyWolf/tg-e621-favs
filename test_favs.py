@@ -333,6 +333,11 @@ class Flow(unittest.TestCase):
         self.assertEqual((self.rows[0]["source"], self.outcomes()), ("video", ["would_favorite"]))
         self.assertEqual(self.rows[0]["images"], ["/thumb/1"])
 
+    def test_a_gif_is_told_apart_from_a_video(self):
+        gif = SimpleNamespace(media=None, gif=object(), file=SimpleNamespace(mime_type="video/mp4"))
+        video = SimpleNamespace(media=None, gif=None, file=SimpleNamespace(mime_type="video/mp4"))
+        self.assertEqual([favs.source_of(m, [], []) for m in (gif, video)], ["gif", "video"])
+
     def test_the_middle_frame_of_a_real_video(self):
         with tempfile.TemporaryDirectory() as folder:
             clip = Path(folder) / "clip.mp4"

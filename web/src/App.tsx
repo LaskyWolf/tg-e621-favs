@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Match, type Outcome, type Sort, type State, type Row } from "./api";
+import { choose, copies, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -39,6 +39,24 @@ function savedSort(): Sort {
   }
 }
 
+const KIND_KEY = "kind";
+const kinds: [Kind, string][] = [
+  ["all", "All types"],
+  ["image", "Images"],
+  ["gif", "GIFs"],
+  ["video", "Videos"],
+  ["other", "Other (links, tweets)"],
+];
+
+function savedKind(): Kind {
+  try {
+    const saved = localStorage.getItem(KIND_KEY);
+    return kinds.find(([value]) => value === saved)?.[0] ?? "all";
+  } catch {
+    return "all";
+  }
+}
+
 const number = new Intl.NumberFormat();
 
 export default function App() {
@@ -52,6 +70,7 @@ export default function App() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [faPending, setFaPending] = useState(false);
   const [sort, setSort] = useState<Sort>(savedSort);
+  const [kind, setKind] = useState<Kind>(savedKind);
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState(savedLeftOut);
@@ -166,8 +185,10 @@ export default function App() {
 
   const copiesOf = useMemo(() => copies(rows), [rows]);
   const visible = useMemo(
-    () => sortRows(searched ? rows.filter((row) => hasNumber(row, searched)) : rowsFor(rows, filter), sort, copiesOf),
-    [rows, filter, searched, sort, copiesOf],
+    // A search finds its message whatever the type.
+    () => sortRows(searched ? rows.filter((row) => hasNumber(row, searched))
+      : rowsFor(kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind), filter), sort, copiesOf),
+    [rows, filter, searched, sort, kind, copiesOf],
   );
 
   const keepLeftOut = useCallback((next: Set<number>) => {
@@ -408,6 +429,29 @@ export default function App() {
             }}
           >
             {sorts.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="sort">
+          Type
+          <select
+            value={kind}
+            onChange={(event) => {
+              const next = event.target.value as Kind;
+              setKind(next);
+              setShown(PAGE);
+              setFirstShown(null);
+              try {
+                localStorage.setItem(KIND_KEY, next);
+              } catch (problem) {
+                console.warn("Could not remember the type after a reload.", problem);
+              }
+            }}
+          >
+            {kinds.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>
