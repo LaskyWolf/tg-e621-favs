@@ -215,8 +215,9 @@ class Flow(unittest.TestCase):
             deleted.append(number)
 
         self.go(self.found, [message(1), message(2)], delete=delete)
-        self.assertEqual([row["matches"][0]["state"] for row in self.rows], ["favorited", "already"])
-        self.assertEqual(deleted, [1, 2])
+        # Messages finish in any order; whichever asks e621 first favorites it, the other finds it there.
+        self.assertEqual(sorted(row["matches"][0]["state"] for row in self.rows), ["already", "favorited"])
+        self.assertEqual(sorted(deleted), [1, 2])
 
     def test_a_message_whose_picture_was_already_in_your_favorites_is_deleted(self):
         deleted = []
@@ -460,7 +461,7 @@ class Flow(unittest.TestCase):
         messages = [message(1), message(2, data=b"not an image"), message(3)]
         self.assertEqual(self.go(self.found, messages), (2, 0, 1))
         self.assertEqual(favs.read_position(self.position), 1)
-        self.assertEqual(self.seen.read_text().split(), ["1", "3"])
+        self.assertEqual(sorted(self.seen.read_text().split()), ["1", "3"])
 
     def test_position_never_passes_a_slower_older_message(self):
         release = asyncio.Event()
@@ -860,6 +861,87 @@ class Flow(unittest.TestCase):
         body = tweet("https://evil.example/a.jpg")
         self.assertEqual(self.go(self.tweets(body), [message(1, None, urls=urls)]), (0, 0, 1))
         self.assertNotIn("evil.example", [r.url.host for r in self.requests])
+
+
+class Retries(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(favs, "RETRY_WAITS", (0, 0, 0))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ask(self, answers):
+        """Sends one GET whose answers come from `answers` in turn; returns (response or error, tries)."""
+        tries = []
+
+        def handler(request):
+            tries.append(request)
+            answer = answers[min(len(tries), len(answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer)
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                try:
+                    return await favs.patiently(http.get, "https://example.org/")
+                except httpx.HTTPError as error:
+                    return error
+
+        return asyncio.run(main()), len(tries)
+
+    def test_a_server_error_or_dropped_connection_is_tried_again(self):
+        response, tries = self.ask([503, httpx.ConnectError("down"), 200])
+        self.assertEqual((response.status_code, tries), (200, 3))
+
+    def test_after_the_last_try_the_error_is_kept(self):
+        response, tries = self.ask([500])
+        self.assertEqual((response.status_code, tries), (500, 4))
+        error, tries = self.ask([httpx.ReadTimeout("slow")])
+        self.assertEqual((type(error), tries), (httpx.ReadTimeout, 4))
+
+    def test_other_answers_are_not_tried_again(self):
+        for status in (200, 401, 404, 429):
+            response, tries = self.ask([status])
+            self.assertEqual((response.status_code, tries), (status, 1))
+
+    def test_e621_requests_are_tried_again(self):
+        answers = iter([httpx.Response(502), httpx.Response(200, json=[e621_post(7)])])
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: next(answers))) as http:
+                return await favs.E621Account(http, CONFIG, pause=0).posts(["7"])
+
+        self.assertIn("7", asyncio.run(main()))
+
+
+class Keeping(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(favs, "KEPT", Path(folder.name) / "kept")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.deleted = []
+
+    def clear(self, found):
+        client = SimpleNamespace(get_messages=mock.AsyncMock(return_value=found),
+                                 delete_messages=mock.AsyncMock(side_effect=lambda _, ids: self.deleted.extend(ids)))
+        return asyncio.run(favs.clear_message(client, "chat", 5))
+
+    def test_an_image_keeps_its_original_and_a_copy_for_the_card(self):
+        original = jpeg()
+        self.assertTrue(self.clear(message(5, data=original)))
+        self.assertEqual((favs.KEPT / "originals" / "5.jpg").read_bytes(), original)
+        with Image.open(favs.KEPT / "5.jpg") as card:
+            self.assertEqual(card.size, (1000, 800))
+        self.assertEqual(self.deleted, [5])
+
+    def test_a_message_stays_when_its_original_cannot_be_kept(self):
+        (favs.KEPT / "originals").parent.mkdir()
+        (favs.KEPT / "originals").write_text("a file where the folder should be")
+        with self.assertRaises(OSError):
+            self.clear(message(5))
+        self.assertEqual(self.deleted, [])
 
 
 if __name__ == "__main__":

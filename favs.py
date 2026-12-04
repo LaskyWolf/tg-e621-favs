@@ -58,6 +58,9 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024  # bigger videos are searched by Telegram's 
 DEFAULT_WORKERS = 4
 # Seconds to wait each time Fluffle reports its limit, before giving up on this run.
 LIMIT_WAITS = (30, 60, 120, 300)
+# Seconds to wait before each new try after a timeout, a dropped connection or a server error.
+RETRY_WAITS = (2, 5, 10)
+TEMPORARY = {500, 502, 503, 504}
 # SauceNAO allows 4 searches every 30 seconds on a free account.
 SAUCE_SPACING = 8
 SAUCE_SHORT_WAIT = 30
@@ -210,6 +213,26 @@ def saucenao_result(body):
     return (best if best and best["trusted"] else None), best, tweets
 
 
+async def patiently(send, *args, **options):
+    """`await send(*args, **options)`, tried again after RETRY_WAITS when the answer is a timeout, a
+    dropped connection or a server error (500, 502, 503, 504). The last try's answer or error is kept."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            response = await send(*args, **options)
+        except httpx.TransportError:
+            if wait is None:
+                raise
+        else:
+            if response.status_code not in TEMPORARY or wait is None:
+                return response
+        await asyncio.sleep(wait)
+
+
+async def preview_later(image, side=PREVIEW_SIDE, kind="PNG"):
+    """preview() in another thread, so a large image doesn't hold up the page and the other searches."""
+    return await asyncio.to_thread(preview, image, side, kind)
+
+
 def preview(image, side=PREVIEW_SIDE, kind="PNG"):
     """A small copy of the image: a PNG for the search services, a JPEG thumbnail for the page."""
     with Image.open(io.BytesIO(image)) as picture:
@@ -239,7 +262,8 @@ class SauceNAO:
                 await asyncio.sleep(max(0.0, self.last + self.spacing - time.monotonic()))
                 self.last = time.monotonic()
                 fields = {"output_type": "2", "numres": "6", "db": "999", "dedupe": "2", "api_key": self.key}
-                response = await http.post(SAUCENAO, files={"file": ("image.png", png, "image/png")}, data=fields)
+                response = await patiently(http.post, SAUCENAO, files={"file": ("image.png", png, "image/png")},
+                                           data=fields)
                 if response.status_code != 429:
                     break
                 message = response.json().get("header", {}).get("message") or ""
@@ -272,15 +296,18 @@ class E621Account:
         self.last = 0.0
 
     async def request(self, method, path, **options):
+        response = await patiently(self.send, method, path, **options)
+        if response.status_code == 429:
+            raise LimitReached("e621 reports its request limit")
+        return response
+
+    async def send(self, method, path, **options):
         async with self.turn:
             # Counted from the previous start, so the time e621 takes to answer is part of the pause.
             await asyncio.sleep(max(0.0, self.last + self.pause - time.monotonic()))
             self.last = time.monotonic()
-            response = await self.http.request(method, f"{E621}{path}", auth=self.auth,
-                                               headers=self.headers, **options)
-        if response.status_code == 429:
-            raise LimitReached("e621 reports its request limit")
-        return response
+            return await self.http.request(method, f"{E621}{path}", auth=self.auth,
+                                           headers=self.headers, **options)
 
     async def is_favorite(self, post):
         response = await self.request("GET", "/posts.json", params={"tags": f"id:{post} fav:{self.user}"})
@@ -317,8 +344,8 @@ class E621Account:
 
 async def fluffle(http, png):
     for wait in LIMIT_WAITS:
-        response = await http.post(
-            FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
+        response = await patiently(
+            http.post, FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
         )
         if response.status_code != 429:
             response.raise_for_status()
@@ -350,7 +377,7 @@ async def tweet_photos(http, tweet, size=None):
 
     `size` is X's name for a photo size, such as "orig"; without it X sends its default size.
     """
-    response = await http.get(f"{FXTWITTER}/status/{tweet}")
+    response = await patiently(http.get, f"{FXTWITTER}/status/{tweet}")
     if response.status_code == 429:
         raise LimitReached("FxTwitter reports its request limit")
     if response.status_code == 404:
@@ -371,7 +398,7 @@ async def tweet_photos(http, tweet, size=None):
         if parts.scheme != "https" or parts.hostname != "pbs.twimg.com":
             raise ValueError(f"FxTwitter gave a photo on another host: {parts.hostname}")
         url = f"{photo['url'].split('?')[0]}?name={size}" if size else photo["url"]
-        image = await http.get(url)
+        image = await patiently(http.get, url)
         if image.status_code in (401, 403):
             raise TweetUnavailable(tweet)
         image.raise_for_status()
@@ -390,15 +417,15 @@ async def bsky_photos(http, post):
     account, key = post
     did = account
     if not did.startswith("did:"):
-        response = await http.get(f"{BSKY}/xrpc/com.atproto.identity.resolveHandle", params={"handle": account})
+        response = await patiently(http.get, f"{BSKY}/xrpc/com.atproto.identity.resolveHandle", params={"handle": account})
         if response.status_code == 400:
             return []  # the handle no longer exists
         response.raise_for_status()
         did = response.json()["did"]
     if did.startswith("did:plc:"):
-        document = await http.get(f"https://plc.directory/{did}")
+        document = await patiently(http.get, f"https://plc.directory/{did}")
     elif did.startswith("did:web:"):
-        document = await http.get(f"https://{did.removeprefix('did:web:')}/.well-known/did.json")
+        document = await patiently(http.get, f"https://{did.removeprefix('did:web:')}/.well-known/did.json")
     else:
         raise ValueError(f"Bluesky account {did} is of an unknown kind")
     if document.status_code in (404, 410):
@@ -415,16 +442,16 @@ async def bsky_photos(http, post):
     # The DID document is written by the account owner, so its server must be a public https name.
     if urlsplit(pds).scheme != "https" or literal or host == "localhost" or host.endswith(".localhost"):
         raise ValueError(f"Bluesky account {did} names an unusual server: {pds}")
-    record = await http.get(f"{pds}/xrpc/com.atproto.repo.getRecord",
-                            params={"repo": did, "collection": "app.bsky.feed.post", "rkey": key})
+    record = await patiently(http.get, f"{pds}/xrpc/com.atproto.repo.getRecord",
+                             params={"repo": did, "collection": "app.bsky.feed.post", "rkey": key})
     if record.status_code == 400:
         return []  # the post is deleted
     record.raise_for_status()
     embed = record.json()["value"].get("embed") or {}
     photos = []
     for picture in (embed.get("media") or embed).get("images") or []:
-        image = await http.get(f"{pds}/xrpc/com.atproto.sync.getBlob",
-                               params={"did": did, "cid": picture["image"]["ref"]["$link"]})
+        image = await patiently(http.get, f"{pds}/xrpc/com.atproto.sync.getBlob",
+                                params={"did": did, "cid": picture["image"]["ref"]["$link"]})
         image.raise_for_status()
         if len(image.content) > MAX_IMAGE_BYTES:
             raise ValueError(f"A picture of Bluesky post {key} is too large")
@@ -502,7 +529,7 @@ async def look_up(message, http, sauce, thumbs):
     # When X refuses the tweet, Telegram's preview is the only copy of its image we can get.
     if has_image and (refused or not (is_preview and (posts or tweets))):
         image = await message.download_media(bytes)
-        thumbs[message.id] = preview(image, 240, "JPEG")
+        thumbs[message.id] = await preview_later(image, 240, "JPEG")
         photos.append((f"/thumb/{message.id}", image))
         if refused:
             notes.append("used Telegram's preview instead")
@@ -512,7 +539,7 @@ async def look_up(message, http, sauce, thumbs):
     if is_video(message) and not (posts or fa_posts or tweets):
         still = await message.download_media(bytes, thumb=-1)
         if still:
-            thumbs[message.id] = preview(still, 240, "JPEG")
+            thumbs[message.id] = await preview_later(still, 240, "JPEG")
     if not (posts or fa_posts or tweets or photos or still):
         return None
     matches = [match(post, "link", None) for post in posts]
@@ -523,7 +550,7 @@ async def look_up(message, http, sauce, thumbs):
     async def search(image, last=True):
         """Searches one image; True when it led to a match. A miss is only counted when it is the `last` try."""
         nonlocal missed, closest
-        found, near, elsewhere = await find_post(http, sauce, preview(image))
+        found, near, elsewhere = await find_post(http, sauce, await preview_later(image))
         fa = next((row for row in elsewhere if fa_post_id(row["url"])), None)
         if found:
             matches.append(found)
@@ -576,20 +603,27 @@ def done_with(matches, missed):
 
 
 async def clear_message(client, chat, number):
-    """Deletes a message from Telegram, first keeping a copy of its picture in KEPT for its card.
-    False when Telegram no longer had it."""
+    """Deletes a message from Telegram, first keeping a copy of its picture in KEPT for its card and,
+    for an image, the original file in KEPT/originals. If a copy can't be kept, the error is raised and the
+    message stays. False when Telegram no longer had it."""
     message = await client.get_messages(chat, ids=number)
     if not message:
         return False
     picture = None
+    original = None  # the file extension of an image kept as it was sent
     if is_video(message):
         picture = await message.download_media(bytes, thumb=-1)
     elif (message.file and (message.file.mime_type or "").startswith("image/")
           and (message.file.size or 0) <= MAX_IMAGE_BYTES):
         picture = await message.download_media(bytes)
+        original = (getattr(message.file, "ext", None) or mimetypes.guess_extension(message.file.mime_type)
+                    or ".bin")
     if picture:
+        if original:
+            (KEPT / "originals").mkdir(parents=True, exist_ok=True)
+            (KEPT / "originals" / f"{number}{original}").write_bytes(picture)
         KEPT.mkdir(parents=True, exist_ok=True)
-        (KEPT / f"{number}.jpg").write_bytes(preview(picture, KEEP_SIDE, "JPEG"))
+        (KEPT / f"{number}.jpg").write_bytes(await preview_later(picture, KEEP_SIDE, "JPEG"))
     await client.delete_messages(chat, [number])
     return True
 

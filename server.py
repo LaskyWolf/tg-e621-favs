@@ -645,7 +645,7 @@ def make_app(live, token):
             raise web.HTTPNotFound()
         kept = favs.KEPT / f"{message}.jpg"
         if message not in cache and kept.exists():  # the message was deleted from Telegram after favoriting
-            cache[message] = favs.preview(kept.read_bytes(), side, "JPEG")
+            cache[message] = await favs.preview_later(kept.read_bytes(), side, "JPEG")
         if message not in cache:
             found = await live.client.get_messages(live.chat, ids=message)
             video = bool(found) and favs.is_video(found)
@@ -656,7 +656,7 @@ def make_app(live, token):
                 image = await found.download_media(bytes, thumb=-1) if video else await found.download_media(bytes)
                 if not image:
                     raise web.HTTPNotFound()
-                cache[message] = favs.preview(image, side, "JPEG")
+                cache[message] = await favs.preview_later(image, side, "JPEG")
             except favs.FAILURES:
                 raise web.HTTPNotFound()
         return web.Response(body=cache[message], content_type="image/jpeg",
