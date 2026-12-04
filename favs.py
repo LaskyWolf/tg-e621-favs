@@ -75,7 +75,8 @@ REQUIRED = ("telegram_api_id", "telegram_api_hash", "e621_username", "e621_api_k
 PLATFORM_NAMES = {"furAffinity": "Fur Affinity", "twitter": "Twitter", "bluesky": "Bluesky",
                   "deviantArt": "DeviantArt", "inkbunny": "Inkbunny", "weasyl": "Weasyl",
                   "furryNetwork": "Furry Network"}
-FAILURES = (httpx.HTTPError, OSError, Image.DecompressionBombError,
+# RPCError: Telegram refused one request, such as a download whose file reference expired; only that message fails.
+FAILURES = (httpx.HTTPError, OSError, Image.DecompressionBombError, RPCError,
             ValueError, TypeError, KeyError, AttributeError)
 
 
@@ -622,7 +623,8 @@ def print_result(result):
     if result["outcome"] == "failed":
         print(f"message {number}: failed, will retry next run ({result['error']})", file=sys.stderr)
         return
-    words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites"}
+    words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites",
+             "skipped": "skipped before, left alone", "undone": "undone before, left alone"}
     for found in result["matches"]:
         probable = "" if found["trusted"] else " (probable, check it)"
         print(f"message {number}: {words[found['state']]} {E621}/posts/{found['post']}{probable}")
@@ -630,6 +632,33 @@ def print_result(result):
         print(f"message {number}: {result['missed']} without a trusted e621 match")
     for note in result["notes"]:
         print(f"message {number}: {note}")
+
+
+def refused_posts(results_path=DEFAULT):
+    """(site, post) → "skipped" or "undone" for the posts last turned down on the page, read from results_path,
+    so a terminal --apply doesn't favorite them when another message finds them again."""
+    results_path = RESULTS if results_path is DEFAULT else results_path
+    refused = {}
+    if not results_path.exists():
+        return refused
+    sites = {}  # message → {post: site}, from the rows checked
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            if "undo" in row:  # older files wrote undos this way
+                row = {"message": row["message"], "post": row["undo"], "state": "undone"}
+            if "state" in row:
+                for post, site in sites.get(row["message"], {}).items():
+                    if post == row["post"]:
+                        if row["state"] in ("skipped", "undone"):
+                            refused[site, post] = row["state"]
+                        else:
+                            refused.pop((site, post), None)
+            elif row.get("matches"):
+                sites[row["message"]] = {found["post"]: found.get("site") for found in row["matches"]}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a damaged line; the page reports these
+    return refused
 
 
 async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
@@ -752,7 +781,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
         if delete and done_with(found["matches"], found["missed"]):
             try:
                 await delete(message.id)
-            except (RPCError, *FAILURES) as error:
+            except FAILURES as error:
                 notice(f"Message {message.id} stays in Telegram: {error}")
         if remember:
             with seen_path.open("a") as out:
@@ -868,7 +897,7 @@ async def main():
             # Oldest first, so messages saved later simply come at the end.
             messages = client.iter_messages(chat, limit=args.limit, reverse=True, min_id=position)
             matched, unmatched, failed = await run(
-                messages, http, config, args.apply, workers=args.workers,
+                messages, http, config, args.apply, workers=args.workers, refused=refused_posts(),
                 delete=delete if args.apply and config.get("delete_after_favorite") else None)
     print(f"{matched} matched, {unmatched} without a match, {failed} failed")
     if not args.apply:

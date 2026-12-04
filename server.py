@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 import favs
 import furaffinity
 from aiohttp import web
-from telethon.errors import RPCError
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
 
@@ -194,7 +193,7 @@ class Live:
                 continue
             try:
                 await self.delete_message(message)
-            except (RPCError, *favs.FAILURES) as error:
+            except favs.FAILURES as error:
                 self.notice(f"Message #{message} stays in Telegram: {error}")
 
     def leftover(self):

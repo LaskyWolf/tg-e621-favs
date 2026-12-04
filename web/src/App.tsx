@@ -61,8 +61,9 @@ export default function App() {
   const synced = useRef(false);
   const [baseline, setBaseline] = useState<number | null>(null);
 
+  // Only polling moves `seq`: an action's answer carries just the row it changed, so jumping to its
+  // number would skip the rows that changed meanwhile (new checks, copies, deletions).
   const take = useCallback((next: State) => {
-    seq.current = Math.max(seq.current, next.seq);
     setRows((current) => mergeRows(current, next.rows));
     setState(next);
     if (!synced.current) {
@@ -79,6 +80,7 @@ export default function App() {
       try {
         const next = await fetchState(seq.current);
         if (cancelled) return;
+        seq.current = Math.max(seq.current, next.seq);
         take(next);
         setOffline(false);
       } catch {

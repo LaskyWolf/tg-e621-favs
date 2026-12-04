@@ -134,7 +134,8 @@ export function mergeRows(current: Row[], changed: Row[]): Row[] {
   const kept = current.map((row) => {
     const update = updates.get(row.message);
     updates.delete(row.message);
-    return update ?? row;
+    // An answer that left before a newer one arrived carries an older copy of the row.
+    return update && update.seq >= row.seq ? update : row;
   });
   const fresh = [...updates.values()].sort((a, b) => a.seq - b.seq);
   return [...kept, ...fresh];

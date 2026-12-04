@@ -16,5 +16,6 @@ telegram-pointer.txt
 web/tsconfig.tsbuildinfo
 .impeccable/
 chats/
+chats-backup-*/
 kept/
 HANDOFF.md

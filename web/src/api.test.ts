@@ -14,6 +14,11 @@ describe("mergeRows", () => {
     expect(merged[0].outcome).toBe("undone");
   });
 
+  it("ignores an older copy of a row that arrived late", () => {
+    const current = [row(1, 6, "favorited")];
+    expect(mergeRows(current, [row(1, 4, "would_favorite")])[0].outcome).toBe("favorited");
+  });
+
   it("keeps the same array when nothing changed", () => {
     const current = [row(1, 1)];
     expect(mergeRows(current, [])).toBe(current);

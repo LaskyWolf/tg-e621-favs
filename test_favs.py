@@ -572,6 +572,37 @@ class Flow(unittest.TestCase):
         self.assertEqual(result, (1, 0, 1))
         self.assertEqual(self.seen.read_text(), "2\n")
 
+    def test_a_telegram_refusal_fails_only_its_message(self):
+        from telethon.errors import FileReferenceExpiredError
+        expired = message(1)
+
+        async def refuse(_):
+            raise FileReferenceExpiredError(request=None)
+
+        expired.download_media = refuse
+        result = self.go(self.found, [expired, message(2)])
+        self.assertEqual(result, (1, 0, 1))
+        self.assertEqual(self.outcomes().count("failed"), 1)
+        self.assertEqual(self.seen.read_text(), "2\n")
+
+    def test_refused_posts_reads_the_last_choice_on_each_post_from_the_results(self):
+        lines = [{"message": 1, "matches": [{"post": "7"}, {"post": "8", "site": "furaffinity"}]},
+                 {"message": 2, "matches": [{"post": "9"}]},
+                 {"message": 1, "post": "7", "state": "skipped"},
+                 {"message": 1, "post": "8", "state": "skipped"},
+                 {"message": 1, "post": "8", "state": "favorited"},
+                 {"message": 2, "undo": "9"},
+                 {"message": 3, "post": "5", "state": "skipped"}]  # a row the file doesn't have
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\nnot json\n", encoding="utf-8")
+        self.assertEqual(favs.refused_posts(self.results), {(None, "7"): "skipped", (None, "9"): "undone"})
+        self.assertEqual(favs.refused_posts(self.results.with_name("missing.jsonl")), {})
+
+    def test_the_terminal_names_a_post_turned_down_before(self):
+        self.go(self.scored(500), [message(1)], apply=True, remember=False, refused={(None, "7"): "skipped"})
+        with mock.patch("builtins.print") as printed:
+            favs.print_result(self.rows[0])
+        self.assertIn("skipped before", printed.call_args_list[0].args[0])
+
     def test_saucenao_searches_only_what_fluffle_missed(self):
         def handler(request):
             if request.url.host == "api.fluffle.xyz":
