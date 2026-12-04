@@ -253,6 +253,40 @@ def preview(image, side=PREVIEW_SIDE, kind="PNG"):
     return out.getvalue()
 
 
+# Two pictures whose looks differ in at most this many of their 64 points are shown as the same picture.
+# Resizing and Telegram's recompression change a few points at most; another picture changes about half.
+SAME_LOOK = 3
+
+
+def look(image):
+    """The picture's look as 16 hex digits: on a 9×8 grey copy, whether each point is brighter than the one on
+    its right. None when the picture can't be read."""
+    try:
+        with Image.open(io.BytesIO(image)) as picture:
+            points = picture.convert("L").resize((9, 8), Image.Resampling.LANCZOS).tobytes()
+    except FAILURES:
+        return None
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = bits << 1 | (points[y * 9 + x] > points[y * 9 + x + 1])
+    return f"{bits:016x}"
+
+
+async def look_later(image):
+    return await asyncio.to_thread(look, image)
+
+
+def file_key(message):
+    """Telegram's number for the message's photo or file, the same in every message that forwards it or sends
+    it again; None without one."""
+    if photo := getattr(message, "photo", None):
+        return f"photo:{photo.id}"
+    if document := getattr(message, "document", None):
+        return f"file:{document.id}"
+    return None
+
+
 class SauceNAO:
     """Searches spaced to the free account's limits; switches off for the run at the daily limit."""
 
@@ -603,9 +637,13 @@ async def look_up(message, http, sauce, thumbs):
         notes.append(f"SauceNAO not used: {sauce.off}")
     unique = list({(found.get("site"), found["post"]): found for found in matches}.values())
     images = [url for url, _ in photos] + ([f"/thumb/{message.id}"] if still else [])
+    # What tells a message holding a picture already saved in another one; see Live.alike in server.py.
+    looks = [found for image in [image for _, image in photos] + ([still] if still else [])
+             if (found := await look_later(image))]
     return {"source": source_of(message, posts, tweets, fa_posts), "images": images,
             "matches": unique, "closest": closest, "missed": missed, "notes": notes,
-            "tweets": list(tweets_found.values())}
+            "tweets": list(tweets_found.values()),
+            "file": file_key(message) if f"/thumb/{message.id}" in images else None, "looks": looks}
 
 
 def done_with(matches, missed):

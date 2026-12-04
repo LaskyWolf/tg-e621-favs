@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copies, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
+import { copies, downloadedElsewhere, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -138,6 +138,15 @@ describe("hasNumber", () => {
     expect(hasNumber(card, "12")).toBe(true);
     expect(hasNumber(card, "7")).toBe(true);
     expect(hasNumber(card, "1")).toBe(false);
+  });
+});
+
+describe("downloadedElsewhere", () => {
+  it("leaves out of a zip the same file saved before, and a deleted look-alike, but not a live look-alike", () => {
+    expect(downloadedElsewhere(row(1, 1))).toBe(false);
+    expect(downloadedElsewhere({ ...row(2, 2), duplicate: { of: 1, same: true } })).toBe(true);
+    expect(downloadedElsewhere({ ...row(3, 3), duplicate: { of: 1, same: false } })).toBe(false);
+    expect(downloadedElsewhere({ ...row(4, 4), duplicate: { of: 1, same: false }, deleted: true })).toBe(true);
   });
 });
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { e621First, percent, showInTelegram, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
+import { downloadedElsewhere, e621First, percent, showInTelegram, zipped, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
 
 export const outcomeLabel: Record<Outcome, string> = {
   favorited: "Favorited",
@@ -285,6 +285,31 @@ function Viewer({ mine, match, matches = [], video, gone = false, message, onClo
   );
 }
 
+/** The line on a duplicate's card: the older message's picture and number, to compare the two. `zip`: the card
+ * is in a tab that downloads as a zip. */
+function DuplicateLine({ row, original, same, zip, onFind }: {
+  row: Row;
+  original: number;
+  same: boolean;
+  zip: boolean;
+  onFind?: (message: number) => void;
+}) {
+  const number = onFind ? (
+    <button className="link" onClick={() => onFind(original)}>#{original}</button>
+  ) : (
+    `#${original}`
+  );
+  return (
+    <p className="duplicate">
+      <img src={`/thumb/${original}`} alt={`The picture of message ${original}`} loading="lazy" />
+      <span>
+        {same ? <>Same file as {number}</> : <>Looks like {number}: compare them, it may be another version</>}
+        {zip && downloadedElsewhere(row) && ". Not downloaded again"}
+      </span>
+    </p>
+  );
+}
+
 interface Props {
   row: Row;
   baseline: number;
@@ -295,6 +320,10 @@ interface Props {
   leftOut?: boolean;
   /** Other messages that found the same post; this card stands for them, and a choice applies to all. */
   alsoIn?: number[];
+  /** Shows the card of another message, such as the one a duplicate copies. */
+  onFind?: (message: number) => void;
+  /** Deletes a duplicate from Telegram, after asking. */
+  onDelete?: (message: number, original: number) => void;
 }
 
 const choicesFor: Partial<Record<Outcome, Choice[]>> = {
@@ -319,7 +348,8 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
   return texts[action];
 }
 
-export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [] }: Props) {
+export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [],
+                                onFind, onDelete }: Props) {
   const [viewing, setViewing] = useState(false);
   const matches = e621First(row.matches);
   const main = matches[0];
@@ -425,6 +455,8 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
             Also saved in {alsoIn.length === 1 ? "message" : "messages"} {alsoIn.map((m) => `#${m}`).join(", ")}
           </p>
         )}
+        {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
+                                         zip={row.outcome in zipped} onFind={onFind} />}
         {leftOut && <p>Left out of the download</p>}
         {matches.slice(1).map((m) => (
           <p key={m.post} className="muted">
@@ -456,6 +488,12 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
           </a>
         ) : (
           <span />
+        )}
+        {row.duplicate && !row.deleted && onDelete && (
+          <button className="pen pen-delete" title="Deletes this message from Telegram; the card keeps a copy of the picture"
+                  onClick={() => onDelete(row.message, row.duplicate!.of)}>
+            Delete from Telegram
+          </button>
         )}
         {onToggle && (
           <button className="pen" onClick={() => onToggle(row.message)}>

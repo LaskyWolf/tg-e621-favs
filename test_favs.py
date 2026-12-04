@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import random
 import tempfile
 import time
 import unittest
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 from telethon.tl.custom.message import Message
 from telethon.tl.types import (
     MessageEntityTextUrl,
@@ -1066,6 +1067,58 @@ class Keeping(unittest.TestCase):
         with self.assertRaises(OSError):
             self.clear(message(5))
         self.assertEqual(self.deleted, [])
+
+
+
+def drawing(seed=0, side=600, quality=95):
+    """A JPEG of rectangles in many shades, the same for the same `seed`; another seed draws another picture."""
+    shapes = random.Random(seed)
+    picture = Image.new("RGB", (600, 600), "white")
+    pen = ImageDraw.Draw(picture)
+    for _ in range(30):
+        x, y = shapes.randrange(500), shapes.randrange(500)
+        pen.rectangle((x, y, x + shapes.randrange(40, 200), y + shapes.randrange(40, 200)),
+                      fill=tuple(shapes.randrange(256) for _ in range(3)))
+    out = io.BytesIO()
+    picture.resize((side, side)).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+class Duplicates(unittest.TestCase):
+    def test_a_smaller_recompressed_copy_looks_the_same_and_another_picture_does_not(self):
+        def apart(other):
+            return (int(favs.look(drawing()), 16) ^ int(favs.look(other), 16)).bit_count()
+
+        self.assertLessEqual(apart(drawing(side=100, quality=30)), favs.SAME_LOOK)
+        self.assertGreater(apart(drawing(seed=1)), 10)
+        self.assertIsNone(favs.look(b"not a picture"))
+
+    def test_the_file_number_names_a_photo_or_a_file(self):
+        self.assertEqual(favs.file_key(SimpleNamespace(photo=SimpleNamespace(id=5), document=None)), "photo:5")
+        self.assertEqual(favs.file_key(SimpleNamespace(photo=None, document=SimpleNamespace(id=6))), "file:6")
+        self.assertIsNone(favs.file_key(SimpleNamespace()))
+
+    def test_a_check_keeps_the_look_and_file_number_of_a_telegram_picture(self):
+        def missing(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": []})
+            return httpx.Response(200, json=[])
+
+        found = {}
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(missing)) as http:
+                photo = message(1, data=drawing())
+                photo.photo = SimpleNamespace(id=55)
+                found["photo"] = await favs.look_up(photo, http, favs.SauceNAO(None), {})
+                link = message(2, mime=None, urls=["https://e621.net/posts/7"])
+                link.photo = SimpleNamespace(id=56)  # a link's preview isn't searched, so it isn't kept
+                found["link"] = await favs.look_up(link, http, favs.SauceNAO(None), {})
+
+        asyncio.run(main())
+        self.assertEqual(found["photo"]["file"], "photo:55")
+        self.assertEqual(found["photo"]["looks"], [favs.look(drawing())])
+        self.assertEqual((found["link"]["file"], found["link"]["looks"]), (None, []))
 
 
 if __name__ == "__main__":

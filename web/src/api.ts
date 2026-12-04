@@ -50,6 +50,9 @@ export interface Row {
   error?: string;
   /** The message was deleted from Telegram after favoriting; only a still picture of it was kept. */
   deleted?: boolean;
+  /** The oldest earlier message with the same picture. `same`: the same Telegram file; otherwise it only looks
+   * the same, and can be another version of it. */
+  duplicate?: { of: number; same: boolean };
 }
 
 export type Counts = Record<Outcome, number>;
@@ -125,6 +128,8 @@ export const start = (
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
+/** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
+export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
@@ -151,6 +156,9 @@ export const percent = (fraction: number) => Math.floor(fraction * 1000 + 1e-6) 
 
 /** The tabs whose pictures download as one zip. */
 export const zipped = { twitter: "/twitter.zip", no_match: "/no-match.zip" } as const;
+
+/** A duplicate the zips leave out, as the program does: the same file is in an older message, or it was deleted. */
+export const downloadedElsewhere = (row: Row) => Boolean(row.duplicate && (row.duplicate.same || row.deleted));
 
 /** Which messages stay out of a download goes to the program first: thousands of numbers don't fit in an address. */
 export async function zipSelection(leftOut: number[]): Promise<string> {

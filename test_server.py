@@ -14,6 +14,7 @@ from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, 
 
 import favs
 import server
+import test_favs
 
 TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}
@@ -24,6 +25,7 @@ class FakeLive(server.Live):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
+        self.forget_duplicates()
         self.total, self.done = 10, 0
         self.e621_posts = {}
         self.fa_pages = {}
@@ -835,6 +837,113 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(first["rows"]), 1)
         later = await (await self.client.get(f"/api/state?after={first['seq']}", headers=HOST)).json()
         self.assertEqual(later["rows"], [])
+
+    def put_miss(self, message, file=None, looks=(), images=None):
+        row = {"message": message, "date": None, "apply": False, "outcome": "no_match", "source": "photo",
+               "images": [f"/thumb/{message}"] if images is None else images, "matches": [], "closest": None,
+               "missed": 1, "notes": []}
+        if looks is not None:
+            row["file"], row["looks"] = file, list(looks)
+        self.live.put(row)
+
+    async def test_a_later_message_with_the_same_picture_is_marked_a_duplicate_of_the_oldest(self):
+        self.put_miss(30, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(31, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(32, "photo:2", ["f0f0f0f0f0f0f0f3"])  # 2 points apart: looks the same
+        self.put_miss(33, "photo:3", ["f0f0f0f0f0f0f00f"])  # 4 points apart: another picture
+        self.put_miss(34, "photo:4", ["0f0f0f0f0f0f0f0f"])
+        duplicates = {m: self.live.rows[m].get("duplicate") for m in range(30, 35)}
+        self.assertEqual(duplicates, {30: None, 31: {"of": 30, "same": True}, 32: {"of": 30, "same": False},
+                                      33: None, 34: None})
+
+    async def test_an_older_message_found_later_becomes_the_original_and_the_page_hears_of_it(self):
+        self.put_miss(41, "photo:1", [])
+        seq = self.live.rows[41]["seq"]
+        self.assertNotIn("duplicate", self.live.rows[41])
+        self.put_miss(40, "photo:1", [])
+        self.assertEqual(self.live.rows[41]["duplicate"], {"of": 40, "same": True})
+        self.assertGreater(self.live.rows[41]["seq"], seq)
+
+    async def test_a_duplicate_of_the_same_file_is_not_downloaded_again_but_a_look_alike_is(self):
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            async def download_media(self, _):
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message()
+
+        self.live.client = Client()
+        self.put_miss(50, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(51, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(52, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        selection = (await (await self.post("/api/zip-selection", {"skip": []})).json())["selection"]
+        response = await self.client.get(f"/no-match.zip?selection={selection}", headers=HOST)
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["telegram_50.jpg", "telegram_52.jpg"])
+
+    async def test_only_a_duplicate_still_in_telegram_can_be_deleted_from_the_page(self):
+        self.live.client = SimpleNamespace(is_connected=lambda: True)
+        self.put_miss(60, "photo:1", [])
+        self.put_miss(61, "photo:1", [])
+        with mock.patch.object(favs, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 60})).status, 400)
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": True})).status, 400)
+            state = await (await self.post("/api/delete-duplicate", {"message": 61})).json()
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 61})).status, 400)
+        clear.assert_awaited_once_with(self.live.client, self.live.chat, 61)
+        self.assertTrue(self.live.rows[61]["deleted"])
+        self.assertEqual([row["message"] for row in state["rows"]], [61])
+
+    async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
+        picture = test_favs.drawing()
+
+        class Message:
+            file = SimpleNamespace(mime_type="image/jpeg", size=10)
+            photo, media = SimpleNamespace(id=9), None
+
+            async def download_media(self, _, thumb=None):
+                return picture
+
+        asked = []
+
+        class Client:
+            def is_connected(self):
+                return True
+
+            async def get_messages(self, chat, ids):
+                asked.append(ids)
+                return [Message() if number == 70 else None for number in ids]
+
+        self.live.client = Client()
+        self.put_miss(70, looks=None)
+        self.put_miss(71, looks=None)  # deleted from Telegram, with a copy kept
+        self.put_miss(72, looks=None)  # deleted, without a copy
+        self.put_miss(73, looks=None, images=["https://pbs.twimg.com/media/a.jpg?name=small"])
+        self.put_miss(74, "photo:9", [favs.look(picture)])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            (Path(folder) / "71.jpg").write_bytes(picture)
+            await self.live.fill_looks()
+            await self.live.fill_looks()  # nothing left to do
+        self.assertEqual(asked, [[70, 71, 72]])
+        found = {m: (self.live.rows[m].get("file"), self.live.rows[m].get("looks")) for m in (70, 71, 72, 73)}
+        self.assertEqual(found, {70: ("photo:9", [favs.look(picture)]), 71: (None, [favs.look(picture)]),
+                                 72: (None, []), 73: (None, None)})
+        self.assertEqual(self.live.rows[74]["duplicate"], {"of": 70, "same": True})
+        self.assertEqual(self.live.rows[71]["duplicate"], {"of": 70, "same": False})
+        again = FakeLive()  # the next start reads what was found from results.jsonl
+        again.rows = {}
+        for m in (70, 71, 72, 73, 74):
+            again.put({key: value for key, value in self.live.rows[m].items()
+                       if key not in ("file", "looks", "duplicate") or m == 74})
+        again.load_history()
+        self.assertEqual(again.without_looks(), [])
+        self.assertEqual(again.rows[74]["duplicate"], {"of": 70, "same": True})
 
 
 class Progress(unittest.TestCase):

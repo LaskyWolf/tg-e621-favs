@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
+import { choose, copies, deleteDuplicate, downloadedElsewhere, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -158,6 +158,16 @@ export default function App() {
     }
   }, []);
 
+  const onDeleteDuplicate = (message: number, original: number) => {
+    if (
+      window.confirm(
+        `Delete message #${message} from Telegram? Message #${original} has the same picture. The card keeps a ` +
+          "copy, but the message doesn't come back.",
+      )
+    )
+      void act(() => deleteDuplicate(message));
+  };
+
   const onOpenOnFa = useCallback(async () => {
     setActionError(null);
     try {
@@ -220,7 +230,9 @@ export default function App() {
   const page = newestFirst ? visible.slice(0, shown) : visible.slice(older);
 
   const zipTab = filter in zipped ? (filter as keyof typeof zipped) : null;
-  const pickRows = zipTab ? visible : [];
+  // A duplicate of the same file isn't downloaded again, so it can't be picked.
+  const pickRows = zipTab ? visible.filter((row) => !downloadedElsewhere(row)) : [];
+  const lookAlikes = pickRows.filter((row) => row.duplicate && !leftOut.has(row.message));
   const leftOutRows = pickRows.filter((row) => leftOut.has(row.message));
   // A left-out card also leaves out the other messages it stands for.
   const skipped = leftOutRows.flatMap((row) => [row.message, ...(copiesOf.get(row.message) ?? [])]);
@@ -530,6 +542,14 @@ export default function App() {
                 <button onClick={() => keepLeftOut(new Set())} disabled={leftOutRows.length === 0}>
                   Select all
                 </button>
+                {lookAlikes.length > 0 && (
+                  <button
+                    title="Leaves out the sheets whose picture looks like an older message's. Put back the ones that are another version."
+                    onClick={() => keepLeftOut(new Set([...leftOut, ...lookAlikes.map((row) => row.message)]))}
+                  >
+                    Leave out look-alikes ({number.format(lookAlikes.length)})
+                  </button>
+                )}
                 <button
                   onClick={() => keepLeftOut(new Set([...leftOut, ...pickRows.map((row) => row.message)]))}
                   disabled={picked === 0}
@@ -560,9 +580,14 @@ export default function App() {
                   baseline={baseline ?? Infinity}
                   onChoose={onChoose}
                   faPending={faPending}
-                  onToggle={zipTab ? onToggle : undefined}
+                  onToggle={zipTab && !downloadedElsewhere(row) ? onToggle : undefined}
                   leftOut={Boolean(zipTab) && leftOut.has(row.message)}
                   alsoIn={copiesOf.get(row.message) ?? []}
+                  onFind={(message) => {
+                    setQuery(`#${message}`);
+                    void onSearch(`#${message}`);
+                  }}
+                  onDelete={onDeleteDuplicate}
                 />
               ))}
             </div>

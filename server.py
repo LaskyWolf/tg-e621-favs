@@ -107,6 +107,7 @@ class Live:
         self.previews = {}
         self.load_previews()
         self.rows = {}
+        self.forget_duplicates()
         self.opened = set()  # Fur Affinity posts already opened in the browser, so the next press opens new ones
         self.refused = {}  # (site, post) → "skipped" or "undone", so a later find of it isn't favorited
         self.seq = 0
@@ -161,6 +162,8 @@ class Live:
                 self.gifs_marked = True
             elif row.get("gif") and "matches" not in row:
                 self.set_gif(row["message"])
+            elif "looks" in row and "matches" not in row:
+                self.set_looks(row["message"], row.get("file"), row["looks"])
             else:
                 self.put(row)
 
@@ -174,6 +177,63 @@ class Live:
         if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
             row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
         self.rows[row["message"]] = row
+        self.link_duplicates(row)
+
+    def forget_duplicates(self):
+        self.by_file = {}  # Telegram file number → the messages holding it
+        # (which quarter, its 16 bits) → (message, look as a number) for the looks that have them. Two looks at
+        # most SAME_LOOK (under 4) points apart share at least one quarter, so these are the only ones to compare.
+        self.by_quarter = {}
+        self.linked = {}  # message → (file, looks) as last linked, so a row put again for a choice costs nothing
+        self.originals = {}  # message → (not the same file, the message it copies), the smaller the better
+
+    def link_duplicates(self, row):
+        """Notes in the row the oldest earlier message with the same picture, preferring the same file to a
+        look-alike, and this message in the later ones with the same picture when it is a better original than
+        theirs. A message's file and look don't change when it is checked again, so what was linked stays."""
+        message = row["message"]
+        known = (row.get("file"), tuple(row.get("looks", ())))
+        if self.linked.get(message) != known:
+            self.linked[message] = known
+            if row.get("file"):
+                self.by_file.setdefault(row["file"], set()).add(message)
+            for look in row.get("looks", ()):
+                bits = int(look, 16)
+                for quarter in range(4):
+                    self.by_quarter.setdefault((quarter, bits >> 16 * quarter & 0xFFFF), set()).add((message, bits))
+            alike = self.alike(row)
+            earlier = [(not same, other) for other, same in alike.items() if other < message]
+            self.originals[message] = min(earlier) if earlier else None
+            for other, same in alike.items():
+                if other > message and (not self.originals.get(other) or (not same, message) < self.originals[other]):
+                    self.originals[other] = (not same, message)
+                    if later := self.rows.get(other):
+                        later["duplicate"] = {"of": message, "same": same}
+                        self.seq += 1
+                        later["seq"] = self.seq
+        if original := self.originals.get(message):
+            row["duplicate"] = {"of": original[1], "same": not original[0]}
+        else:
+            row.pop("duplicate", None)
+
+    def alike(self, row):
+        """The other messages with the same picture → True for the same Telegram file, False for one that
+        only looks the same (it can also be a version of it, with other colors for example)."""
+        found = dict.fromkeys(self.by_file.get(row.get("file"), ()), True)
+        for look in row.get("looks", ()):
+            bits = int(look, 16)
+            for quarter in range(4):
+                for other, theirs in self.by_quarter.get((quarter, bits >> 16 * quarter & 0xFFFF), ()):
+                    if other not in found and (bits ^ theirs).bit_count() <= favs.SAME_LOOK:
+                        found[other] = False
+        found.pop(row["message"], None)
+        return found
+
+    def set_looks(self, message, file, looks):
+        row = self.rows.get(message)
+        if row and "looks" not in row:
+            row["file"], row["looks"] = file, looks
+            self.put(row)
 
     def set_state(self, message, post, state, auto=False, site=ANY_SITE):
         row = self.rows.get(message)
@@ -224,6 +284,45 @@ class Live:
             self.gifs_marked = True
         except favs.FAILURES as error:
             self.notice(f"Could not tell the GIFs from the videos yet; the next start tries again: {error}")
+
+    def without_looks(self):
+        """Cards checked before duplicates were looked for whose picture came from Telegram, oldest first."""
+        return sorted(message for message, row in self.rows.items()
+                      if "looks" not in row and f"/thumb/{message}" in row.get("images", ()))
+
+    async def fill_looks(self):
+        """Gives the cards checked before duplicates were looked for their look and Telegram file number, so
+        they can be told apart from the new ones. A deleted message's look comes from its copy in KEPT. Each
+        card is saved as it is done, so the next start goes on with the rest."""
+        missing = self.without_looks()
+        if not missing:
+            return
+        self.notice(f"Looking for duplicates among {len(missing)} cards checked before; this runs once.")
+        try:
+            for first in range(0, len(missing), 100):
+                batch = missing[first:first + 100]
+                await self.reconnect()
+                messages = await self.client.get_messages(self.chat, ids=batch)
+                for number, message in zip(batch, messages, strict=True):
+                    file, picture = None, None
+                    kept = favs.KEPT / f"{number}.jpg"
+                    if message and message.file:
+                        file = favs.file_key(message)
+                        if favs.is_video(message):
+                            picture = await message.download_media(bytes, thumb=-1)
+                        elif ((message.file.mime_type or "").startswith("image/")
+                              and (message.file.size or 0) <= favs.MAX_IMAGE_BYTES):
+                            picture = await message.download_media(bytes)
+                    elif kept.exists():
+                        picture = kept.read_bytes()
+                    looks = [found] if picture and (found := await favs.look_later(picture)) else []
+                    with favs.RESULTS.open("a", encoding="utf-8") as out:
+                        out.write(json.dumps({"message": number, "file": file, "looks": looks}) + "\n")
+                    self.set_looks(number, file, looks)
+            duplicates = sum(1 for row in self.rows.values() if row.get("duplicate"))
+            self.notice(f"Duplicates found: {duplicates} cards hold a picture saved in an older message.")
+        except favs.FAILURES as error:
+            self.notice(f"Stopped looking for duplicates among the older cards; the next start goes on: {error}")
 
     async def delete_message(self, message):
         """Deletes a message from Telegram; its card keeps a copy of the picture."""
@@ -668,6 +767,20 @@ def make_app(live, token):
         live.notice(f"Open {live.chat_name} in Telegram and tap the quote in the newest message.")
         return web.json_response(live.state(live.seq))
 
+    async def delete_duplicate(request):
+        """Deletes from Telegram a message whose picture an older message holds; its card keeps a copy."""
+        message = (await body(request)).get("message")
+        row = live.rows.get(message) if isinstance(message, int) and not isinstance(message, bool) else None
+        if not row or not row.get("duplicate") or row.get("deleted"):
+            raise web.HTTPBadRequest(text="Only a duplicate still in Telegram can be deleted here. Reload the page.")
+        try:
+            await live.reconnect()
+            await live.delete_message(message)
+        except favs.FAILURES as error:
+            raise web.HTTPBadGateway(text=f"Telegram didn't delete it: {error}")
+        live.notice(f"Deleted message #{message} from Telegram, a duplicate of #{row['duplicate']['of']}.")
+        return web.json_response(live.state(live.seq - 1))
+
     async def fa_done(request):
         post = (await body(request)).get("post")
         if not isinstance(post, str) or not post.isdigit():
@@ -858,6 +971,10 @@ def make_app(live, token):
             problems.append("the check had no picture to search")
         return files, "; ".join(problems) or None
 
+    def downloaded_elsewhere(row):
+        """A duplicate isn't downloaded: the same file is in an older message, or you deleted it from Telegram."""
+        return bool(row.get("duplicate") and (row["duplicate"]["same"] or row.get("deleted")))
+
     selections = LimitedDict(20)  # id → the messages left out of a download; a list that long can't go in an address
 
     async def zip_selection(request):
@@ -879,7 +996,7 @@ def make_app(live, token):
             if skip is None:
                 raise web.HTTPBadRequest(text="This selection is gone. Press Download again on the page.")
             rows = [row for message, row in sorted(live.rows.items())
-                    if row["outcome"] == outcome and message not in skip]
+                    if row["outcome"] == outcome and message not in skip and not downloaded_elsewhere(row)]
             response = web.StreamResponse(headers={"Content-Type": "application/zip",
                                                    "Content-Disposition": f'attachment; filename="{name}"'})
             await response.prepare(request)
@@ -975,6 +1092,7 @@ def make_app(live, token):
     app.router.add_post("/api/open-fa", open_fa)
     app.router.add_post("/api/zip-selection", zip_selection)
     app.router.add_post("/api/fa-done", fa_done)
+    app.router.add_post("/api/delete-duplicate", delete_duplicate)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)
     app.router.add_get(r"/thumb/{message}", thumb)
     app.router.add_get(r"/full/{message}", full)
@@ -997,6 +1115,7 @@ async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
     await live.refresh_progress()
     # Runs beside the page, which shows the GIFs as they are marked.
     marking = None if live.gifs_marked else asyncio.create_task(live.mark_gifs())
+    looking = asyncio.create_task(live.fill_looks())  # the page shows the duplicates as they are found
     requests = set()
 
     @web.middleware
@@ -1030,7 +1149,7 @@ async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
     finally:
         # Cancelled here before aiohttp's own shutdown: aiohttp 3.14 crashes when a request ends right
         # as that shutdown's wait runs out.
-        tasks = [*requests, *(task for task in (live.task, live.auto_task, marking) if task)]
+        tasks = [*requests, *(task for task in (live.task, live.auto_task, marking, looking) if task)]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

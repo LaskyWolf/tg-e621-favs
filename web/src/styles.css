@@ -622,6 +622,49 @@ a.primary:hover {
   color: var(--ink-muted);
 }
 
+/* A duplicate's line: the older message's picture beside its number, two ruled lines high. */
+.duplicate {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--red-ink);
+}
+
+.duplicate img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 2px 0;
+  object-fit: cover;
+  border: 1px solid #c8c2b4;
+}
+
+button.link {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  color: var(--ink);
+}
+
+.pen-delete {
+  color: var(--red-ink);
+}
+
+.pen-delete:hover:not(:disabled) {
+  border-color: var(--red-ink);
+}
+
 .foot {
   display: flex;
   justify-content: space-between;
