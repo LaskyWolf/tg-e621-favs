@@ -609,9 +609,10 @@ async def look_up(message, http, sauce, thumbs):
 
 
 def done_with(matches, missed):
-    """Whether every picture of a message is in your favorites, so its Telegram copy is no longer needed."""
-    return not missed and any(found["state"] in ("favorited", "already") for found in matches) and all(
-        found["state"] in ("favorited", "already", "gone")
+    """Whether every picture of a message is in your favorites or skipped, so its Telegram copy is no longer
+    needed."""
+    return not missed and any(found["state"] in ("favorited", "already", "skipped") for found in matches) and all(
+        found["state"] in ("favorited", "already", "skipped", "gone")
         or (found["state"] == "would_favorite" and not waits(found, matches))
         for found in matches)
 

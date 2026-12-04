@@ -296,6 +296,23 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get("/thumb/1", headers=HOST)
             self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
 
+    async def test_skipping_deletes_the_message_from_telegram_too(self):
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids, media=None, file=None)
+
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(deleted, [[1]])
+            self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
+
     async def test_nothing_is_deleted_unless_config_asks(self):
         class Client:
             async def get_messages(self, chat, ids):

@@ -281,7 +281,7 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
     favorite: onFa(m)
       ? { label: `Favorite on FA${which} ↗`, title: "Opens the Fur Affinity window and adds this submission to your FA favorites" }
       : { label: `Favorite on e621${which}`, title: "Adds this post to your e621 favorites" },
-    skip: { label: `Skip ${site}${which}`, title: `Leaves this ${site} match out: it is never favorited, and the message stays in Telegram` },
+    skip: { label: `Skip ${site}${which}`, title: `Leaves this ${site} match out: it is never favorited, and the message is deleted from Telegram like a favorited one` },
     undo: { label: `Undo ${site} favorite${which}`, title: `Removes it from your ${site} favorites. A deleted message does not come back` },
     done: { label: `Did it on FA${which}`, title: "Records it as already in your FA favorites without opening anything, after you pressed +Fav on the site yourself" },
   };

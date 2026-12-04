@@ -69,13 +69,13 @@ Keep the terminal open while you use the page. Press Ctrl+C there to quit.
 
 ## Deleting favorited messages
 
-With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. A tweet with one picture still waiting or without a match stays.
+With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
-Messages checked before this was on, or before it covered posts already in your favorites, stay until you press **Delete favorited from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
+Messages checked before this was on, or before it covered posts already in your favorites or skipped ones, stay until you press **Delete favorited and skipped from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
 
-Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
+Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting or skipping". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
 
 What is kept of a deleted message:
 

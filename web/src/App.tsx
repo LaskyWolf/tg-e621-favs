@@ -259,14 +259,15 @@ export default function App() {
                 if (
                   window.confirm(
                     `Delete from Telegram the ${number.format(state.to_clear)} checked messages whose pictures are all ` +
-                      "in your favorites? Their cards keep a copy of the picture, but the messages don't come back.",
+                      "in your favorites or skipped? Their cards keep a copy of the picture, but the messages don't " +
+                      "come back.",
                   )
                 )
                   act(() => start(workers, "clear"));
               }}
               disabled={running || offline}
             >
-              Delete favorited from Telegram ({number.format(state.to_clear)})
+              Delete favorited and skipped from Telegram ({number.format(state.to_clear)})
             </button>
           )}
           {autoRunning ? (

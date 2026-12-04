@@ -304,7 +304,12 @@ class Flow(unittest.TestCase):
         self.assertFalse(favs.done_with([fa_copy], 0))  # only on Fur Affinity, and not favorited there yet
         self.assertTrue(favs.done_with([e621, {**fa_copy, "state": "favorited"}], 0))
         self.assertFalse(favs.done_with([e621], 1))  # another picture of the message found nothing
-        self.assertFalse(favs.done_with([e621, {"post": "8", "state": "skipped"}], 0))
+        skipped = {"post": "8", "state": "skipped"}  # turned down: deleted just like a favorite
+        self.assertTrue(favs.done_with([e621, skipped], 0))
+        self.assertTrue(favs.done_with([skipped], 0))
+        self.assertFalse(favs.done_with([skipped], 1))  # another picture of the message found nothing
+        self.assertFalse(favs.done_with([skipped, fa_copy], 0))  # its Fur Affinity copy still waits
+        self.assertFalse(favs.done_with([e621, {"post": "8", "state": "undone"}], 0))
         self.assertFalse(favs.done_with([], 0))
         gone = {**fa_copy, "state": "gone"}  # deleted from Fur Affinity: nothing left to favorite there
         self.assertTrue(favs.done_with([e621, gone], 0))

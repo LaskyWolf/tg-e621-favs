@@ -23,7 +23,7 @@ TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when i
 # A choice saved before choices named their site (None for e621): it applies to the post on any site.
 ANY_SITE = object()
 POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
-DELETED_NOTE = "Deleted from Telegram after favoriting"
+DELETED_NOTE = "Deleted from Telegram after favoriting or skipping"
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
 THUMB_CACHE = 3000
 FULL_CACHE = 20
@@ -212,7 +212,8 @@ class Live:
         self.set_deleted(message)
 
     async def clear_done(self, messages):
-        """Deletes from Telegram the messages whose pictures are now all in your favorites, when config.json asks."""
+        """Deletes from Telegram the messages whose pictures are now all in your favorites or skipped, when
+        config.json asks."""
         if not self.delete_after:
             return
         for message in messages:
@@ -232,7 +233,7 @@ class Live:
                 if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0))]
 
     async def clear_leftover(self, limit=None):
-        """Deletes from Telegram the messages checked before, whose pictures are all in your favorites;
+        """Deletes from Telegram the messages checked before, whose pictures are all in your favorites or skipped;
         only the oldest `limit` of them when given."""
         messages = sorted(self.leftover())[:limit]
         self.total, self.done = len(messages), 0
@@ -575,7 +576,7 @@ def make_app(live, token):
             if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
                 raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
             count = min(len(live.leftover()), limit or len(live.leftover()))
-            live.notice(f"Deleting {count} favorited messages from Telegram.")
+            live.notice(f"Deleting {count} favorited or skipped messages from Telegram.")
             live.task = asyncio.create_task(live.clear_leftover(limit))
         elif data.get("videos") is True:
             live.notice(f"Checking the saved videos with {workers} at once.")
@@ -679,7 +680,7 @@ def make_app(live, token):
         copies = live.copies(message, post, site)
         for copy in copies:  # the page shows them all as one card
             live.record_choice(copy, post, state, site=site)
-        if action in ("favorite", "done"):
+        if action in ("favorite", "done", "skip"):
             await live.clear_done(copies)
         return web.json_response(live.state(live.seq - 1))
 
