@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import favs
 import furaffinity
-from aiohttp import web
+from aiohttp import hdrs, web
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
 
@@ -685,7 +685,8 @@ def make_app(live, token):
         return await telegram_image(request, live.thumbs, 240)
 
     async def video(request):
-        """A saved video or GIF, streamed from Telegram so the page can play it."""
+        """A saved video or GIF, streamed from Telegram so the page can play it. A Range request gets only
+        the part asked for, so the player can jump ahead."""
         try:
             number = int(request.match_info["message"])
         except ValueError:
@@ -696,12 +697,26 @@ def make_app(live, token):
             raise web.HTTPNotFound()
         if not found or not favs.is_video(found):
             raise web.HTTPNotFound()
-        response = web.StreamResponse(headers={"Content-Type": found.file.mime_type or "video/mp4",
-                                               "Content-Length": str(found.file.size)})
-        await response.prepare(request)
+        size = found.file.size
+        headers = {"Content-Type": found.file.mime_type or "video/mp4", "Accept-Ranges": "bytes"}
         try:
-            async for chunk in live.client.iter_download(found.document):
-                await response.write(chunk)
+            start, stop, _ = request.http_range.indices(size)  # the whole file without a Range header
+        except ValueError:
+            start = stop = size  # a Range this program doesn't understand, such as several ranges
+        if hdrs.RANGE in request.headers:
+            if start >= stop:
+                raise web.HTTPRequestRangeNotSatisfiable(headers={"Content-Range": f"bytes */{size}"})
+            headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
+        headers["Content-Length"] = str(stop - start)
+        response = web.StreamResponse(status=206 if "Content-Range" in headers else 200, headers=headers)
+        await response.prepare(request)
+        left = stop - start
+        try:
+            async for chunk in live.client.iter_download(found.document, offset=start, file_size=size):
+                await response.write(chunk[:left])
+                left -= len(chunk[:left])
+                if not left:
+                    break
         except favs.FAILURES:  # Telegram stopped sending, or the player was closed: the video just ends
             if request.transport:  # closed, or the player would wait forever for the size it was promised
                 request.transport.close()

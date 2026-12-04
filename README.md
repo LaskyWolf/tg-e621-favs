@@ -161,6 +161,8 @@ Everything else waits in **To review**. **Auto-favorite waiting** applies the sa
 
 `config.json` and `telegram.session` give access to your accounts. `telegram.session` logs in as you with full access to your Telegram account. Never share or commit them. To cut off access, end the session in Telegram under Settings > Devices.
 
+On Windows the program doesn't restrict who can open these two files: depending on the folder's permissions, other accounts on the same computer may be able to read them. Keep the project in a folder only you can open, or be careful who uses your computer. Restricting them automatically (with `icacls`) is a possible future improvement.
+
 The page only answers this computer, and only accepts commands from itself.
 
 ## Tests

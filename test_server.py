@@ -147,23 +147,45 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.live.total, self.live.done), (3, 3))
         self.assertEqual(self.live.notices[-1], "Checked the saved videos.")
 
-    async def test_a_saved_video_plays_from_telegram_and_a_photo_does_not(self):
-        video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
+    def video_client(self, content=b"abcdefghij"):
+        video = SimpleNamespace(id=9, media=None, document="doc",
+                                file=SimpleNamespace(mime_type="video/mp4", size=len(content)))
         photo = SimpleNamespace(id=8, media=None, file=SimpleNamespace(mime_type="image/jpeg", size=6))
+        asked = []
 
         class Client:
             async def get_messages(self, chat, ids):
                 return {9: video, 8: photo}.get(ids)
 
-            async def iter_download(self, document):
-                assert document == "doc"
-                for chunk in (b"abc", b"def"):
-                    yield chunk
+            async def iter_download(self, document, offset=0, file_size=None):
+                assert document == "doc" and file_size == len(content)
+                asked.append(offset)
+                for at in range(offset, len(content), 3):  # Telegram sends the file in pieces
+                    yield content[at:at + 3]
 
         self.live.client = Client()
+        return asked
+
+    async def test_a_saved_video_plays_from_telegram_and_a_photo_does_not(self):
+        self.video_client()
         response = await self.client.get("/video/9", headers=HOST)
-        self.assertEqual((response.status, response.content_type, await response.read()), (200, "video/mp4", b"abcdef"))
+        self.assertEqual((response.status, response.content_type, await response.read()),
+                         (200, "video/mp4", b"abcdefghij"))
+        self.assertEqual(response.headers["Accept-Ranges"], "bytes")
         self.assertEqual((await self.client.get("/video/8", headers=HOST)).status, 404)
+
+    async def test_the_player_can_jump_ahead_in_a_video(self):
+        asked = self.video_client()
+        for wanted, part, shown in (("bytes=4-", b"efghij", "4-9"), ("bytes=2-5", b"cdef", "2-5"),
+                                    ("bytes=-3", b"hij", "7-9"), ("bytes=8-99", b"ij", "8-9")):
+            response = await self.client.get("/video/9", headers={**HOST, "Range": wanted})
+            self.assertEqual((response.status, await response.read()), (206, part), wanted)
+            self.assertEqual(response.headers["Content-Range"], f"bytes {shown}/10", wanted)
+        self.assertEqual(asked, [4, 2, 7, 8])  # Telegram is asked only from where the player wants
+        for wanted in ("bytes=10-", "bytes=0-1,4-5", "pages=1"):
+            response = await self.client.get("/video/9", headers={**HOST, "Range": wanted})
+            self.assertEqual(response.status, 416, wanted)
+            self.assertEqual(response.headers["Content-Range"], "bytes */10", wanted)
 
     async def test_show_in_telegram_replies_to_the_message_and_removes_the_previous_reply(self):
         calls = []
@@ -233,7 +255,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             async def get_messages(self, chat, ids):
                 return video
 
-            async def iter_download(self, document):
+            async def iter_download(self, document, offset=0, file_size=None):
                 yield b"abc"
                 raise FileReferenceExpiredError(request=None)
 
