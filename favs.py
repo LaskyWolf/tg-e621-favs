@@ -214,18 +214,27 @@ def saucenao_result(body):
     return (best if best and best["trusted"] else None), best, tweets
 
 
-async def patiently(send, *args, **options):
+async def patiently(send, *args, lost_answers=True, failed=None, **options):
     """`await send(*args, **options)`, tried again after RETRY_WAITS when the answer is a timeout, a
-    dropped connection or a server error (500, 502, 503, 504). The last try's answer or error is kept."""
+    dropped connection or a server error (500, 502, 503, 504). The last try's answer or error is kept.
+
+    With `lost_answers=False`, a request that may have reached the service but whose answer never came
+    is not sent again: SauceNAO counts such a search. Each failed try is added to `failed`, a list, when given.
+    """
     for wait in (*RETRY_WAITS, None):
         try:
             response = await send(*args, **options)
-        except httpx.TransportError:
-            if wait is None:
+        except httpx.TransportError as error:
+            never_sent = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout))
+            if wait is None or not (lost_answers or never_sent):
                 raise
+            problem = error
         else:
             if response.status_code not in TEMPORARY or wait is None:
                 return response
+            problem = response.status_code
+        if failed is not None:
+            failed.append(problem)
         await asyncio.sleep(wait)
 
 
@@ -263,8 +272,9 @@ class SauceNAO:
                 await asyncio.sleep(max(0.0, self.last + self.spacing - time.monotonic()))
                 self.last = time.monotonic()
                 fields = {"output_type": "2", "numres": "6", "db": "999", "dedupe": "2", "api_key": self.key}
+                # A search whose answer was lost still counts toward the daily limit, so it isn't sent again.
                 response = await patiently(http.post, SAUCENAO, files={"file": ("image.png", png, "image/png")},
-                                           data=fields)
+                                           data=fields, lost_answers=False)
                 if response.status_code != 429:
                     break
                 message = response.json().get("header", {}).get("message") or ""
@@ -296,8 +306,8 @@ class E621Account:
         self.turn = asyncio.Lock()
         self.last = 0.0
 
-    async def request(self, method, path, **options):
-        response = await patiently(self.send, method, path, **options)
+    async def request(self, method, path, failed=None, **options):
+        response = await patiently(self.send, method, path, failed=failed, **options)
         if response.status_code == 429:
             raise LimitReached("e621 reports its request limit")
         return response
@@ -330,10 +340,12 @@ class E621Account:
 
     async def favorite(self, post):
         """True when this added the favorite, False when it was already there."""
-        response = await self.request("POST", "/favorites.json", data={"post_id": post})
+        failed = []
+        response = await self.request("POST", "/favorites.json", data={"post_id": post}, failed=failed)
         # e621 answers 422 for a post that is already a favorite, and for other refusals.
         if response.status_code == 422 and await self.is_favorite(post):
-            return False
+            # After a try whose answer was lost, the favorite is almost surely that try's own.
+            return bool(failed)
         response.raise_for_status()
         return True
 

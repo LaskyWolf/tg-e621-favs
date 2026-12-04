@@ -968,6 +968,53 @@ class Retries(unittest.TestCase):
 
         self.assertIn("7", asyncio.run(main()))
 
+    def favorite(self, answers):
+        """What E621Account.favorite says when e621 answers `answers` in turn (an exception is raised)."""
+        answers = iter(answers)
+
+        def handler(request):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                return await favs.E621Account(http, CONFIG, pause=0).favorite("7")
+
+        return asyncio.run(main())
+
+    def test_a_favorite_whose_answer_was_lost_still_counts_as_added_by_this_program(self):
+        already = httpx.Response(200, json=[e621_post(7)])  # the is_favorite check
+        self.assertTrue(self.favorite([httpx.ReadTimeout("slow"), httpx.Response(422), already]))
+        self.assertTrue(self.favorite([httpx.Response(502), httpx.Response(422), already]))
+        self.assertFalse(self.favorite([httpx.Response(422), already]))  # it was there before
+
+    def test_saucenao_never_repeats_a_search_whose_answer_was_lost(self):
+        def search(answers):
+            tries = []
+
+            def handler(request):
+                tries.append(request)
+                answer = answers[len(tries) - 1]
+                if isinstance(answer, Exception):
+                    raise answer
+                return httpx.Response(answer, json=sauce())
+
+            async def main():
+                async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                    try:
+                        return await favs.SauceNAO("key", spacing=0, short_wait=0).search(http, b"png")
+                    except httpx.HTTPError as error:
+                        return error
+
+            return asyncio.run(main()), len(tries)
+
+        result, tries = search([httpx.ReadTimeout("slow")])
+        self.assertEqual((type(result), tries), (httpx.ReadTimeout, 1))  # it may have counted: not sent again
+        result, tries = search([httpx.ConnectError("down"), 503, 200])
+        self.assertEqual(tries, 3)  # never reached SauceNAO, or SauceNAO failed: tried again
+
 
 class Keeping(unittest.TestCase):
     def setUp(self):
