@@ -67,6 +67,8 @@ export interface State {
   seq: number;
   rows: Row[];
   history: number;
+  /** Checked messages whose pictures are all in your favorites, still in Telegram; 0 unless config.json deletes. */
+  to_clear: number;
   /** Page runs favorite a match on their own at this Fluffle closeness (0 to 1) and e621 score. */
   auto_rule: { match: number; score: number; fa_ratio: number; fa_views: number };
 }
@@ -109,10 +111,15 @@ export async function findRows(wanted: string): Promise<Row[]> {
 
 export type Choice = "favorite" | "skip" | "undo" | "done";
 
-/** `misses`: search the earlier misses again instead of continuing with new messages. */
-export const start = (workers: number, job: "messages" | "misses" | "auto" | "nuke" | "videos" = "messages") =>
+/** `misses`: search the earlier misses again instead of continuing with new messages. `clear`: delete from
+ * Telegram the checked messages whose pictures are all in your favorites. */
+export const start = (
+  workers: number,
+  job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" = "messages",
+) =>
   send("/api/start", {
     workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
+    clear: job === "clear",
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
@@ -183,6 +190,33 @@ export function rowsFor(rows: Row[], filter: "all" | Outcome): Row[] {
   if (filter === "favorited") picked.sort((a, b) => b.seq - a.seq);
   const shown = new Set<string>();
   return picked.filter((row) => !shown.has(findOf(row)) && Boolean(shown.add(findOf(row))));
+}
+
+/** "usual": a tab's own order. The others put the best first; cards without the number go last. */
+export type Sort = "usual" | "newest" | "oldest" | "score" | "similar" | "copies";
+
+/** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
+const closeness = (match: Match) =>
+  match.via === "link" ? 1 : match.via === "saucenao" ? (match.score ?? 0) / 100 : (match.score ?? 0);
+
+const best = (values: number[]) => (values.length ? Math.max(...values) : null);
+
+/** The cards in `sort` order, ties keeping their order. `copiesOf` maps a message to its other messages. */
+export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]>): Row[] {
+  if (sort === "usual") return rows;
+  const key = (row: Row): number | null => {
+    if (sort === "newest" || sort === "oldest") {
+      const time = row.date ? Date.parse(row.date) : NaN;
+      const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
+      return sort === "newest" ? when : -when;
+    }
+    if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
+    if (sort === "similar") return best(row.matches.map(closeness));
+    return 1 + (copiesOf.get(row.message)?.length ?? 0);
+  };
+  const keyed = rows.map((row) => ({ row, key: key(row) }));
+  keyed.sort((a, b) => (a.key === null ? (b.key === null ? 0 : 1) : b.key === null ? -1 : b.key - a.key));
+  return keyed.map(({ row }) => row);
 }
 
 const outcomeOrder: MatchState[] = ["favorited", "would_favorite", "already", "skipped", "undone"];

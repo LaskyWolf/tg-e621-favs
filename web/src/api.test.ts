@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copies, hasNumber, mergeRows, percent, predict, rowsFor, searchNumber, zipOf, type Row } from "./api";
+import { copies, hasNumber, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -71,6 +71,42 @@ describe("duplicates", () => {
   it("tells each card which other messages it stands for", () => {
     const others = copies(wall);
     expect([others.get(1), others.get(3), others.get(2), others.get(4)]).toEqual([[3], [1], [], []]);
+  });
+});
+
+describe("sortRows", () => {
+  const card = (message: number, date: string | null, match?: Partial<Row["matches"][number]>): Row => ({
+    ...row(message, message, "would_favorite"), date,
+    matches: match ? [{ post: String(message), via: "fluffle", score: 0.9, trusted: true, ...match }] : [],
+  });
+  const wall = [
+    card(1, "2024-01-01T00:00:00", { post_score: 50, score: 0.95 }),
+    card(2, "2025-06-01T00:00:00", { via: "saucenao", score: 97 }),
+    card(3, null),
+    card(4, "2023-03-01T00:00:00", { post_score: 300, via: "link", score: null }),
+  ];
+  const order = (sort: Sort, copiesOf = new Map<number, number[]>()) =>
+    sortRows(wall, sort, copiesOf).map((r) => r.message);
+
+  it("keeps a tab's own order unless asked", () => {
+    expect(order("usual")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("orders by when the message was saved, with its number when the date is missing", () => {
+    expect(order("newest")).toEqual([2, 1, 4, 3]);
+    expect(order("oldest")).toEqual([3, 4, 1, 2]);
+  });
+
+  it("puts the best e621 score first and cards without one last", () => {
+    expect(order("score")).toEqual([4, 1, 2, 3]);
+  });
+
+  it("compares Fluffle and SauceNAO closeness on one scale, a link being the post itself", () => {
+    expect(order("similar")).toEqual([4, 2, 1, 3]);
+  });
+
+  it("puts the pictures saved most often first", () => {
+    expect(order("copies", new Map([[3, [7, 8]], [2, [9]]]))).toEqual([3, 2, 1, 4]);
   });
 });
 

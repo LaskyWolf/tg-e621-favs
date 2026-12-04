@@ -320,10 +320,27 @@ select:disabled {
   font-weight: 600;
 }
 
+.sort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.sort select {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--bar);
+  color: var(--text);
+  font: inherit;
+}
+
 .find {
   display: flex;
   gap: var(--space-2);
-  margin-left: auto;
 }
 
 .find input {

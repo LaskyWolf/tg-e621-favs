@@ -48,6 +48,7 @@ The first time, the terminal asks for your phone number and the Telegram login c
 
 - **Start checking** looks up your messages. It never favorites anything by itself.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
+- **Sort** changes the order of every tab: newest or oldest message, highest e621 score, most similar match, or the pictures saved most often in Telegram. Cards without that number go last. The page remembers your choice.
 - Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
 - On a card to review, **Favorite on e621** adds the post to your e621 favorites and **Skip e621** leaves it out. Each button names its site, and hovering it explains it. A skipped card keeps its **Favorite** button in case you change your mind. The card changes at once and e621 is updated in the background, so in **To review** the next card's buttons land under your pointer. If e621 refuses, the card comes back and a message at the bottom says why.
 - **Undo** removes a favorite you made from the page.
@@ -68,12 +69,11 @@ Keep the terminal open while you use the page. Press Ctrl+C there to quit.
 
 ## Deleting favorited messages
 
-With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram right after a favorite, when both are true:
+With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. A tweet with one picture still waiting or without a match stays.
 
-- the favorite was just added: by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`;
-- every picture of the message is now in your favorites. A tweet with one picture still waiting or without a match stays.
+Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
-Messages that hold the same post are deleted together. A message whose post was already in your favorites before is left alone. A terminal run without `--apply` never deletes.
+Messages checked before this was on, or before it covered posts already in your favorites, stay until you press **Delete favorited from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
 
 Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
 

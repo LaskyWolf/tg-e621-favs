@@ -197,6 +197,34 @@ class Live:
             except (RPCError, *favs.FAILURES) as error:
                 self.notice(f"Message #{message} stays in Telegram: {error}")
 
+    def leftover(self):
+        """Messages already checked whose pictures are all in your favorites but that are still in Telegram."""
+        if not self.delete_after:
+            return []
+        return [message for message, row in self.rows.items()
+                if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0))]
+
+    async def clear_leftover(self, limit=None):
+        """Deletes from Telegram the messages checked before, whose pictures are all in your favorites;
+        only the oldest `limit` of them when given."""
+        messages = sorted(self.leftover())[:limit]
+        self.total, self.done = len(messages), 0
+
+        def deleted():
+            count = sum(bool(self.rows[message].get("deleted")) for message in messages)
+            return f"{count} favorited {'message' if count == 1 else 'messages'}"
+
+        try:
+            for message in messages:
+                await self.clear_done([message])
+                self.done += 1
+            self.notice(f"Deleted {deleted()} from Telegram.")
+        except asyncio.CancelledError:
+            self.notice(f"Stopped after deleting {deleted()}.")
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.notice(f"Deleting stopped after {deleted()} with an error: {error}")
+            raise
+
     def record_downloaded(self, message):
         with favs.RESULTS.open("a") as out:
             out.write(json.dumps({"message": message, "downloaded": True}) + "\n")
@@ -226,14 +254,10 @@ class Live:
                 if favs.waits(found, row["matches"]) and (everything or favs.auto_match(found)):
                     (on_fa if found.get("site") == "furaffinity" else waiting).append((message, found["post"]))
         added = 0
-        favored = set()  # (site, post) favorited here, so its copies in other messages can leave Telegram too
 
-        async def chosen(message, post, state, site=None):
+        async def chosen(message, post, state):
             self.record_choice(message, post, state, auto=state == "favorited")
-            if state == "favorited":
-                favored.add((site, post))
-            if (site, post) in favored:
-                await self.clear_done([message])
+            await self.clear_done([message])
 
         try:
             for first in range(0, len(waiting), 100):
@@ -246,7 +270,7 @@ class Live:
                     if self.match_state(message, post) != "would_favorite":
                         continue  # chosen on the page while this ran
                     if found and found["favorited"]:
-                        self.record_choice(message, post, "already")
+                        await chosen(message, post, "already")
                     elif found and (everything or found["score"] >= favs.AUTO_MIN_SCORE):
                         new = await self.e621.favorite(post)
                         found["favorited"] = True  # the same post can wait in two messages
@@ -274,7 +298,7 @@ class Live:
                     break
                 if state != "would_favorite" and self.match_state(message, post) == "would_favorite":
                     added += state == "favorited"
-                    await chosen(message, post, state, "furaffinity")
+                    await chosen(message, post, state)
             self.notice(f"Auto-favorited {added} waiting {'match' if added == 1 else 'matches'}.")
         except asyncio.CancelledError:
             self.notice(f"Stopped auto-favoriting after {added}.")
@@ -444,7 +468,7 @@ class Live:
             "workers": self.workers,
             "total": self.total, "done": self.done, "position": favs.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
-            "counts": self.counts(), "notices": self.notices,
+            "counts": self.counts(), "notices": self.notices, "to_clear": len(self.leftover()),
             "auto_rule": {"match": favs.AUTO_MIN_MATCH, "score": favs.AUTO_MIN_SCORE,
                           "fa_ratio": favs.AUTO_FA_MIN_RATIO, "fa_views": favs.AUTO_FA_MIN_VIEWS},
             "seq": self.seq, "rows": changed, "history": len(self.rows),
@@ -496,8 +520,8 @@ def make_app(live, token):
         workers = data.get("workers", favs.DEFAULT_WORKERS)
         if not isinstance(workers, int) or isinstance(workers, bool) or not 1 <= workers <= 16:
             raise web.HTTPBadRequest(text="workers must be 1 to 16.")
-        if any(not isinstance(data.get(flag, False), bool) for flag in ("misses", "auto", "nuke", "videos")):
-            raise web.HTTPBadRequest(text="misses, auto, nuke and videos must be true or false.")
+        if any(not isinstance(data.get(flag, False), bool) for flag in ("misses", "auto", "nuke", "videos", "clear")):
+            raise web.HTTPBadRequest(text="misses, auto, nuke, videos and clear must be true or false.")
         if data.get("auto") is True or data.get("nuke") is True:
             if live.auto_task and not live.auto_task.done():
                 raise web.HTTPConflict(text="Auto-favoriting is already going.")
@@ -508,7 +532,16 @@ def make_app(live, token):
         if live.task and not live.task.done():
             raise web.HTTPConflict(text="A run is already going.")
         live.workers = workers
-        if data.get("videos") is True:
+        if data.get("clear") is True:
+            if not live.delete_after:
+                raise web.HTTPConflict(text='Set "delete_after_favorite": true in config.json first.')
+            limit = data.get("limit")
+            if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
+                raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
+            count = min(len(live.leftover()), limit or len(live.leftover()))
+            live.notice(f"Deleting {count} favorited messages from Telegram.")
+            live.task = asyncio.create_task(live.clear_leftover(limit))
+        elif data.get("videos") is True:
             live.notice(f"Checking the saved videos with {workers} at once.")
             live.task = asyncio.create_task(live.check_videos())
         elif data.get("misses") is True:

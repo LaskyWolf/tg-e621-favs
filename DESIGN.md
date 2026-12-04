@@ -211,6 +211,7 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 ### Chips
 - **Style:** Bar Black pills, 30px tall, muted text, no border.
 - **State:** the selected chip is Wall Text with Ink text, weight 600. Chips for outcomes with zero results are hidden, except the selected one.
+- **Sort:** a muted "Sort" label and a Bar Black pill select, 30px tall with a hairline border, pushed to the right of the chips beside the search.
 
 ### Counters
 - **Desktop:** Bar Black boxes, minimum 140px wide. A 12px muted label with a 10px dot, then the figure. The SauceNAO quota sits at the right end.

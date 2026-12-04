@@ -647,7 +647,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
     every message given is searched. `refused` maps (site, post) to "skipped" or "undone" for posts
     turned down in another message; a new find of one of them takes that state instead of being decided.
     Every finished message is passed to `report` and appended to results_path. `delete(message number)`, when
-    given, is awaited for each message whose pictures are all in your favorites after this run favorited one.
+    given, is awaited for each message whose pictures are all in your favorites, newly or from before.
     """
     seen_path = SEEN if seen_path is DEFAULT else seen_path
     position_path = POSITION if position_path is DEFAULT else position_path
@@ -685,7 +685,6 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
                 out.write(json.dumps(result) + "\n")
 
     asked = {}  # (site, post) → the task deciding it, so a post saved in several messages is asked about once
-    added = set()  # (site, post) favorited by this run
 
     async def decide(item):
         nonlocal fa
@@ -719,8 +718,6 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
                     item["auto"] = True
         else:
             item["state"] = "already" if await e621.is_favorite(item["post"]) else "would_favorite"
-        if item["state"] == "favorited":
-            added.add((item.get("site"), item["post"]))
         return item
 
     async def handle(message):
@@ -752,8 +749,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
         counts["matched"] += len(found["matches"])
         counts["unmatched"] += found["missed"]
         record(message, {"outcome": outcome_of(found["matches"], found["tweets"]), **found})
-        if delete and done_with(found["matches"], found["missed"]) and any(
-                (item.get("site"), item["post"]) in added for item in found["matches"]):
+        if delete and done_with(found["matches"], found["missed"]):
             try:
                 await delete(message.id)
             except (RPCError, *FAILURES) as error:

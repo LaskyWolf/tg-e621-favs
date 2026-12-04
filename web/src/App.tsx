@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, start, stop, zipOf, zipSelection, zipped, type Choice, type Outcome, type State, type Row } from "./api";
+import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -20,6 +20,25 @@ function savedLeftOut(): Set<number> {
   }
 }
 
+const SORT_KEY = "sort";
+const sorts: [Sort, string][] = [
+  ["usual", "Usual order"],
+  ["newest", "Newest message first"],
+  ["oldest", "Oldest message first"],
+  ["score", "Highest e621 score"],
+  ["similar", "Most similar match"],
+  ["copies", "Most copies in Telegram"],
+];
+
+function savedSort(): Sort {
+  try {
+    const saved = localStorage.getItem(SORT_KEY);
+    return sorts.find(([value]) => value === saved)?.[0] ?? "usual";
+  } catch {
+    return "usual";
+  }
+}
+
 const number = new Intl.NumberFormat();
 
 export default function App() {
@@ -32,6 +51,7 @@ export default function App() {
   const [firstShown, setFirstShown] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [faPending, setFaPending] = useState(false);
+  const [sort, setSort] = useState<Sort>(savedSort);
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState(savedLeftOut);
@@ -142,11 +162,11 @@ export default function App() {
     }
   }, []);
 
-  const visible = useMemo(
-    () => (searched ? rows.filter((row) => hasNumber(row, searched)) : rowsFor(rows, filter)),
-    [rows, filter, searched],
-  );
   const copiesOf = useMemo(() => copies(rows), [rows]);
+  const visible = useMemo(
+    () => sortRows(searched ? rows.filter((row) => hasNumber(row, searched)) : rowsFor(rows, filter), sort, copiesOf),
+    [rows, filter, searched, sort, copiesOf],
+  );
 
   const keepLeftOut = useCallback((next: Set<number>) => {
     setLeftOut(next);
@@ -167,8 +187,8 @@ export default function App() {
   );
 
   // New cards join at the bottom, so a tab opens on its last page and grows downward while a check runs.
-  // Favorited has its latest at the top instead, so it opens on its first page.
-  const newestFirst = filter === "favorited";
+  // Favorited has its latest at the top instead, so it opens on its first page, and so does a chosen order.
+  const newestFirst = filter === "favorited" || sort !== "usual";
   const lastPage = Math.max(0, visible.length - PAGE);
   useEffect(() => {
     if (!newestFirst && firstShown === null && visible.length > 0) setFirstShown(lastPage);
@@ -210,6 +230,22 @@ export default function App() {
           <button onClick={() => act(() => start(workers, "videos"))} disabled={running || !state || offline}>
             Check videos
           </button>
+          {state && state.to_clear > 0 && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Delete from Telegram the ${number.format(state.to_clear)} checked messages whose pictures are all ` +
+                      "in your favorites? Their cards keep a copy of the picture, but the messages don't come back.",
+                  )
+                )
+                  act(() => start(workers, "clear"));
+              }}
+              disabled={running || offline}
+            >
+              Delete favorited from Telegram ({number.format(state.to_clear)})
+            </button>
+          )}
           {autoRunning ? (
             <button onClick={() => act(() => stop(true))} disabled={offline}>
               Stop auto-favoriting
@@ -353,6 +389,29 @@ export default function App() {
               {f === "all" ? "All" : outcomeLabel[f]}
             </button>
           ))}
+        <label className="sort">
+          Sort
+          <select
+            value={sort}
+            onChange={(event) => {
+              const next = event.target.value as Sort;
+              setSort(next);
+              setShown(PAGE);
+              setFirstShown(null);
+              try {
+                localStorage.setItem(SORT_KEY, next);
+              } catch (problem) {
+                console.warn("Could not remember the order after a reload.", problem);
+              }
+            }}
+          >
+            {sorts.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <form
           className="find"
           role="search"

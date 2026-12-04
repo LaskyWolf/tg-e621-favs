@@ -218,6 +218,23 @@ class Flow(unittest.TestCase):
         self.assertEqual([row["matches"][0]["state"] for row in self.rows], ["favorited", "already"])
         self.assertEqual(deleted, [1, 2])
 
+    def test_a_message_whose_picture_was_already_in_your_favorites_is_deleted(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle())
+            if request.url.path == "/favorites.json":
+                return httpx.Response(422, json={})
+            return httpx.Response(200, json=[{"id": 7}])
+
+        self.go(handler, [message(1)], delete=delete)
+        self.assertEqual(self.outcomes(), ["already"])
+        self.assertEqual(deleted, [1])
+
     def test_a_dry_run_or_a_miss_deletes_nothing(self):
         deleted = []
 

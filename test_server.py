@@ -224,6 +224,32 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})).status, 200)
         self.assertNotIn("deleted", self.live.rows[1])
 
+    async def test_checked_messages_already_in_your_favorites_can_be_deleted_later(self):
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids, media=None, file=None)
+
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.put({"message": 2, "date": None, "apply": False, "outcome": "already", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "8", "via": "fluffle", "score": 0.01, "trusted": True, "state": "already"}]})
+        self.live.put({"message": 4, "date": None, "apply": False, "outcome": "already", "source": "photo",
+                       "images": [], "closest": None, "missed": 1, "notes": [],  # one picture found nothing
+                       "matches": [{"post": "5", "via": "fluffle", "score": 0.01, "trusted": True, "state": "already"}]})
+        self.assertEqual((await self.post("/api/start", {"clear": True})).status, 409)  # config.json says no
+        self.live.client, self.live.delete_after = Client(), True
+        self.assertEqual((await (await self.client.get("/api/state", headers=HOST)).json())["to_clear"], 1)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            await self.post("/api/start", {"clear": True})
+            await self.live.task
+        self.assertEqual(deleted, [[2]])
+        self.assertTrue(self.live.rows[2]["deleted"])
+        self.assertEqual(self.live.leftover(), [])
+
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
         self.assertEqual([row["message"] for row in found["rows"]], [1])
