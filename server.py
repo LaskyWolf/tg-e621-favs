@@ -9,11 +9,12 @@ import zipfile
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
-import favs
-import furaffinity
 from aiohttp import hdrs, web
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
+
+import favs
+import furaffinity
 
 HOST = "127.0.0.1"
 PORT = 8621
@@ -353,12 +354,13 @@ class Live:
 
     def notice(self, text):
         self.notices = (self.notices + [text])[-5:]
+        favs.log(text)
 
     def counts(self):
         counts = dict.fromkeys(("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone",
                                 "twitter", "downloaded", "gone"), 0)
         counted = set()  # a post saved in several messages is one card, so it counts once
-        for message, row in self.rows.items():
+        for row in self.rows.values():
             if row["outcome"] == "twitter" and row["tweets"][0]["url"] not in counted:
                 counted.add(row["tweets"][0]["url"])
                 counts["twitter"] += 1

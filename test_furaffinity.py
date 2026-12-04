@@ -104,12 +104,12 @@ class Favorites(unittest.TestCase):
                                    (page("42", views=1000, faves=0, favorite=True), "already", ["/view/42/"])):
             self.requests = []
 
-            async def main():
+            async def main(html):
                 async with httpx.AsyncClient(transport=httpx.MockTransport(
                         lambda request: self.requests.append(request) or httpx.Response(200, text=html))) as http:
                     return await fa.Account(http, {"a": "x", "b": "y"}, pause=0).favorite_if_liked("42", liked)
 
-            self.assertEqual(asyncio.run(main())[0], state)
+            self.assertEqual(asyncio.run(main(html))[0], state)
             self.assertEqual(self.paths(), paths)
 
     def test_a_deleted_submission_is_gone(self):

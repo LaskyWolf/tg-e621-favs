@@ -120,7 +120,8 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 
 - `position.txt` holds the message to continue after. It stops before a message that failed, so the next run retries it.
 - `seen.txt` lists finished messages, so nothing is searched twice.
-- `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs.
+- `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs. It only grows, and is read whole at each start: a few MB are read in a moment. Compacting it, with a backup first, is a possible future improvement for chats of tens of thousands of messages.
+- `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. Past 1 MB it becomes `log.old.txt`.
 - `--limit 5` means the next 5 messages after the position.
 - To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.
 - **Show in Telegram** in the large view replies to the saved message in its own chat. Open that chat and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.
@@ -168,10 +169,14 @@ The page only answers this computer, and only accepts commands from itself.
 ## Tests
 
 ```bash
+.venv/bin/pip install -r requirements-dev.txt   # once: adds ruff, the Python checker
+.venv/bin/python -m ruff check .
 .venv/bin/python -m unittest
 cd web && npm test
 node --test fa-browser/submission.test.cjs
 ```
+
+GitHub runs all of them on every push and pull request (`.github/workflows/tests.yml`), with made-up data only.
 
 ## Changing the page
 

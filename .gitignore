@@ -19,3 +19,5 @@ chats/
 chats-backup-*/
 kept/
 HANDOFF.md
+log.txt
+log.old.txt

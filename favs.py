@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 from collections import Counter, deque
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -628,6 +629,28 @@ async def clear_message(client, chat, number):
     return True
 
 
+LOG_LIMIT = 1024 * 1024  # past this size log.txt becomes log.old.txt, so the two never pass about 2 MB
+
+
+def log(text):
+    """Adds a dated line to log.txt beside results.jsonl, so notices outlive the page and a restart.
+    A log that can't be written is left alone: it must never stop the program."""
+    path = RESULTS.with_name("log.txt")
+    try:
+        if path.exists() and path.stat().st_size > LOG_LIMIT:
+            os.replace(path, path.with_name("log.old.txt"))
+        with path.open("a", encoding="utf-8") as out:
+            out.write(f"{datetime.now().isoformat(sep=' ', timespec='seconds')} {text}\n")
+    except OSError:
+        pass
+
+
+def tell(text):
+    """A notice in terminal mode: shown, and kept in the log."""
+    print(text, file=sys.stderr)
+    log(text)
+
+
 def record_deleted(number):
     with RESULTS.open("a", encoding="utf-8") as out:
         out.write(json.dumps({"message": number, "deleted": True}) + "\n")
@@ -698,7 +721,7 @@ def refused_posts(results_path=DEFAULT):
 
 async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
               workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
-              results_path=DEFAULT, thumbs=None, notice=lambda text: print(text, file=sys.stderr),
+              results_path=DEFAULT, thumbs=None, notice=tell,
               remember=None, auto=False, fa=None, refused=None, delete=None):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
 

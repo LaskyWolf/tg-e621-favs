@@ -4,6 +4,7 @@ import json
 import tempfile
 import time
 import unittest
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -11,8 +12,14 @@ from unittest import mock
 import httpx
 from PIL import Image
 from telethon.tl.custom.message import Message
-from telethon.tl.types import (MessageEntityTextUrl, MessageEntityUrl, MessageMediaPhoto,
-                               MessageMediaWebPage, Photo, WebPage)
+from telethon.tl.types import (
+    MessageEntityTextUrl,
+    MessageEntityUrl,
+    MessageMediaPhoto,
+    MessageMediaWebPage,
+    Photo,
+    WebPage,
+)
 
 import favs
 import furaffinity
@@ -173,6 +180,34 @@ class Config(unittest.TestCase):
                 self.assertEqual(favs.load_config()["telegram_chat"], "Preferiti àè 🦊")
 
 
+class Log(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(favs, "RESULTS", Path(folder.name) / "results.jsonl")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.log = Path(folder.name) / "log.txt"
+
+    def test_notices_are_kept_with_their_time_beside_the_results(self):
+        favs.log("Message 5 stays in Telegram: àè 🦊")
+        favs.log("Stopped.")
+        lines = self.log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line[20:] for line in lines], ["Message 5 stays in Telegram: àè 🦊", "Stopped."])
+        self.assertRegex(lines[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+    def test_a_full_log_moves_aside_so_it_never_grows_without_end(self):
+        with mock.patch.object(favs, "LOG_LIMIT", 10):
+            favs.log("first line, longer than the limit")
+            favs.log("second")
+        self.assertIn("first line", self.log.with_name("log.old.txt").read_text(encoding="utf-8"))
+        self.assertEqual(self.log.read_text(encoding="utf-8")[20:], "second\n")
+
+    def test_a_log_that_cannot_be_written_never_stops_the_program(self):
+        self.log.mkdir()  # a folder where the file should be
+        favs.log("still running")
+
+
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
            refused=None, delete=None):
@@ -254,8 +289,11 @@ class Flow(unittest.TestCase):
             deleted.append(number)
 
         self.go(self.found, [message(1)], apply=False, delete=delete)
-        missing = lambda request: (httpx.Response(200, json={"results": []}) if request.url.host == "api.fluffle.xyz"
-                                   else self.found(request))
+        def missing(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": []})
+            return self.found(request)
+
         self.go(missing, [message(2)], delete=delete)
         self.assertEqual(deleted, [])
 
@@ -370,7 +408,7 @@ class Flow(unittest.TestCase):
                     await e621.posts(["1"])
 
         asyncio.run(main())
-        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        gaps = [later - earlier for earlier, later in pairwise(starts)]
         self.assertTrue(all(0.29 < gap < 0.4 for gap in gaps), gaps)
 
     def test_auto_takes_a_match_exactly_at_the_limit(self):

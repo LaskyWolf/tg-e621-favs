@@ -1,13 +1,14 @@
 import asyncio
 import io
 import tempfile
-import zipfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import httpx
+from aiohttp import ClientPayloadError
 from aiohttp.test_utils import TestClient, TestServer
 from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, MessageDeleteForbiddenError
 
@@ -262,7 +263,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.live.client = Client()
         response = await self.client.get("/video/9", headers=HOST)
         self.assertEqual(response.status, 200)
-        with self.assertRaises(Exception):  # the player sees the video end early, the server stays up
+        with self.assertRaises(ClientPayloadError):  # the player sees the video end early, the server stays up
             await response.read()
         self.assertEqual((await self.client.get("/api/state", headers=HOST)).status, 200)
 

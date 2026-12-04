@@ -1,0 +1,10 @@
+# Python checks: `.venv/bin/python -m ruff check .` (install with `pip install -r requirements-dev.txt`).
+line-length = 120
+target-version = "py311"
+extend-exclude = ["web", "fa-browser", "chats", "chats-backup-*"]
+
+[lint]
+# Real mistakes (pyflakes and pycodestyle errors), likely bugs (bugbear) and import order.
+select = ["E4", "E7", "E9", "F", "B", "I"]
+# aiohttp handlers turn errors into HTTP answers on purpose; chaining them with `from` adds nothing.
+ignore = ["B904"]
