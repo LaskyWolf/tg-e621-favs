@@ -245,7 +245,7 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
       : { label: `Favorite on e621${which}`, title: "Adds this post to your e621 favorites" },
     skip: { label: `Skip ${site}${which}`, title: `Leaves this ${site} match out: it is never favorited, and the message stays in Telegram` },
     undo: { label: `Undo ${site} favorite${which}`, title: `Removes it from your ${site} favorites. A deleted message does not come back` },
-    done: { label: `I faved it on FA myself${which}`, title: "Marks it as done without opening anything, after you pressed +Fav on the site yourself" },
+    done: { label: `Did it on FA${which}`, title: "Records it as already in your FA favorites without opening anything, after you pressed +Fav on the site yourself" },
   };
   return texts[action];
 }
@@ -296,8 +296,9 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       </button>
       <span className="choices">
         {matches.flatMap((m) =>
-          // No "done" button: Favorite on FA finds a favorite you already made on the site and records it as already.
-          (choicesFor[m.state ?? "would_favorite"] ?? []).map((action) => {
+          [...(choicesFor[m.state ?? "would_favorite"] ?? []),
+           // A Fur Affinity favorite made on the site by hand is recorded with one click, without opening anything.
+           ...(onFa(m) && (m.state ?? "would_favorite") === "would_favorite" ? ["done" as const] : [])].map((action) => {
             const sameSite = matches.filter((other) => onFa(other) === onFa(m)).length > 1;
             const { label, title } = choiceText(action, m, sameSite);
             return (

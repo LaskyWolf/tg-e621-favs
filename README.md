@@ -87,7 +87,7 @@ Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<
 - Fur Affinity asks bots to act only while fewer than 15,000 registered users are online. The program checks this before each action and tells you when to try again.
 - Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites). `--apply` never favorites on Fur Affinity.
 - A Fur Affinity link in a message becomes a Fur Affinity card without any search.
-- To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Favorite on FA** on the card: it finds the favorite you made and records it as already in favorites.
+- To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Did it on FA** on the card to record it with one click. **Favorite on FA** works too: it opens the window, finds the favorite you made and records it as already in favorites.
 - To skip the +Fav clicks, open http://127.0.0.1:8621/fa-autofav.user.js while the program runs, and confirm the install in Violentmonkey or Tampermonkey (the file is [fa-autofav.user.js](fa-autofav.user.js)). It acts only on the tabs that button opened: it checks that fewer than 15,000 users are online, presses +Fav after a few seconds, and tells the program, which moves the card to **Already favorited**. It runs in your own logged-in browser, and Fur Affinity's rules on automation still apply to you.
 
 ## Twitter downloads
