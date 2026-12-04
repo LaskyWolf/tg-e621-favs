@@ -44,6 +44,8 @@ Fill in `config.json`:
 .venv/bin/python favs.py --ui
 ```
 
+On Windows, double-click `start.bat` instead. It builds the page if it is missing, and the window stays open on an error so you can read it.
+
 The first time, the terminal asks for your phone number and the Telegram login code. Then the page opens at http://127.0.0.1:8621.
 
 - **Start checking** looks up your messages. It never favorites anything by itself.
