@@ -219,7 +219,7 @@ function Viewer({ mine, match, matches = [], video, message, onClose }: ViewerPr
 interface Props {
   row: Row;
   baseline: number;
-  onChoose: (message: number, post: string, action: Choice) => void;
+  onChoose: (message: number, post: string, site: Match["site"], action: Choice) => void;
   faPending?: boolean;
   /** Given in the tabs that download as a zip: clicking the sheet's paper, or its footer button, leaves it out of the download. */
   onToggle?: (message: number) => void;
@@ -307,7 +307,7 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
                 className={`pen pen-${action}`}
                 disabled={faPending && onFa(m)}
                 title={title}
-                onClick={() => onChoose(row.message, m.post, action)}
+                onClick={() => onChoose(row.message, m.post, m.site, action)}
               >
                 {label}
               </button>

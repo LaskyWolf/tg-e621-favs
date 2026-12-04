@@ -598,6 +598,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(favs.refused_posts(self.results), {(None, "7"): "skipped", (None, "9"): "undone"})
         self.assertEqual(favs.refused_posts(self.results.with_name("missing.jsonl")), {})
 
+    def test_refused_posts_tells_apart_e621_and_fur_affinity_posts_with_the_same_number(self):
+        lines = [{"message": 1, "matches": [{"post": "7"}, {"post": "7", "site": "furaffinity"}]},
+                 {"message": 1, "post": "7", "site": "furaffinity", "state": "skipped"}]
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\n", encoding="utf-8")
+        self.assertEqual(favs.refused_posts(self.results), {("furaffinity", "7"): "skipped"})
+
     def test_the_terminal_names_a_post_turned_down_before(self):
         self.go(self.scored(500), [message(1)], apply=True, remember=False, refused={(None, "7"): "skipped"})
         with mock.patch("builtins.print") as printed:

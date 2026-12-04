@@ -675,21 +675,22 @@ def refused_posts(results_path=DEFAULT):
     refused = {}
     if not results_path.exists():
         return refused
-    sites = {}  # message → {post: site}, from the rows checked
+    found_in = {}  # message → the (site, post) of its matches, from the rows checked
     for line in results_path.read_text(encoding="utf-8").splitlines():
         try:
             row = json.loads(line)
             if "undo" in row:  # older files wrote undos this way
                 row = {"message": row["message"], "post": row["undo"], "state": "undone"}
             if "state" in row:
-                for post, site in sites.get(row["message"], {}).items():
-                    if post == row["post"]:
+                for site, post in found_in.get(row["message"], ()):
+                    # Older lines don't name the site, and apply to the post on any site.
+                    if post == row["post"] and ("site" not in row or row["site"] == site):
                         if row["state"] in ("skipped", "undone"):
                             refused[site, post] = row["state"]
                         else:
                             refused.pop((site, post), None)
             elif row.get("matches"):
-                sites[row["message"]] = {found["post"]: found.get("site") for found in row["matches"]}
+                found_in[row["message"]] = [(found.get("site"), found["post"]) for found in row["matches"]]
         except (ValueError, KeyError, TypeError, AttributeError):
             continue  # a damaged line; the page reports these
     return refused

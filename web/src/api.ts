@@ -124,8 +124,9 @@ export const start = (
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
-export const choose = (message: number, post: string, action: Choice) =>
-  send("/api/choose", { message, post, action });
+/** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
+export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
+  send("/api/choose", { message, post, site: site ?? null, action });
 
 /** New rows go at the bottom, oldest first. A changed row keeps its place, so nothing on screen jumps. */
 export function mergeRows(current: Row[], changed: Row[]): Row[] {
@@ -224,8 +225,9 @@ const outcomeOrder: MatchState[] = ["favorited", "would_favorite", "already", "s
 const stateAfter: Record<Choice, MatchState> = { favorite: "favorited", skip: "skipped", undo: "undone", done: "already" };
 
 /** The row as the server will return it after a successful choice; mirrors favs.outcome_of. */
-export function predict(row: Row, post: string, action: Choice): Row {
-  const matches = row.matches.map((m) => (m.post === post ? { ...m, state: stateAfter[action] } : m));
+export function predict(row: Row, post: string, site: Match["site"], action: Choice): Row {
+  const matches = row.matches.map((m) =>
+    m.post === post && (m.site ?? null) === (site ?? null) ? { ...m, state: stateAfter[action] } : m);
   const inFavorites = matches.some((m) => !m.site && (m.state === "favorited" || m.state === "already"));
   const counted = matches.filter((m) => !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites));
   const outcome = outcomeOrder.find((state) => counted.some((m) => m.state === state)) ?? "no_match";

@@ -32,8 +32,8 @@ describe("predict", () => {
 
   it("shows a choice before the server confirms it", () => {
     const waiting = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite")] };
-    expect(predict(waiting, "7", "favorite").outcome).toBe("favorited");
-    expect(predict(waiting, "7", "skip").outcome).toBe("skipped");
+    expect(predict(waiting, "7", undefined, "favorite").outcome).toBe("favorited");
+    expect(predict(waiting, "7", undefined, "skip").outcome).toBe("skipped");
     expect(waiting.outcome).toBe("would_favorite");
   });
 
@@ -41,12 +41,20 @@ describe("predict", () => {
     const card = { ...row(1, 1, "would_favorite"), matches: [
       { ...match("7", "would_favorite"), state: "already" as const }, match("6", "would_favorite"),
       { ...match("8", "would_favorite"), site: "furaffinity" as const }] };
-    expect(predict(card, "6", "skip").outcome).toBe("already");
+    expect(predict(card, "6", undefined, "skip").outcome).toBe("already");
   });
 
   it("keeps a row in review while another of its matches still waits", () => {
     const two = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite"), match("8", "would_favorite")] };
-    expect(predict(two, "7", "skip").outcome).toBe("would_favorite");
+    expect(predict(two, "7", undefined, "skip").outcome).toBe("would_favorite");
+  });
+
+  it("changes only the match on the chosen site when e621 and Fur Affinity share a number", () => {
+    const both = { ...row(1, 1, "would_favorite"), matches: [
+      match("7", "would_favorite"), { ...match("7", "would_favorite"), site: "furaffinity" as const }] };
+    const skipped = predict(both, "7", "furaffinity", "skip");
+    expect(skipped.matches.map((m) => m.state)).toEqual(["would_favorite", "skipped"]);
+    expect(skipped.outcome).toBe("would_favorite");
   });
 });
 

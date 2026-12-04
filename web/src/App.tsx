@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Outcome, type Sort, type State, type Row } from "./api";
+import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Match, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -107,21 +107,21 @@ export default function App() {
   // The choice shows at once, so in "To review" the next sheet slides under the pointer;
   // e621 is asked in the background and a refusal puts the sheet back.
   const onChoose = useCallback(
-    (message: number, post: string, action: Choice) => {
+    (message: number, post: string, site: Match["site"], action: Choice) => {
       const before = rowsRef.current.find((row) => row.message === message);
       if (!before) return;
       setActionError(null);
-      const onFa = before.matches.find((match) => match.post === post)?.site === "furaffinity";
+      const onFa = site === "furaffinity";
       if (onFa && (action === "favorite" || action === "undo")) {
         if (faPending) return;
         setFaPending(true);
-        choose(message, post, action)
+        choose(message, post, site, action)
           .then(take, (problem: unknown) => setActionError(problem instanceof Error ? problem.message : String(problem)))
           .finally(() => setFaPending(false));
         return;
       }
-      setRows((current) => current.map((row) => (row.message === message ? predict(row, post, action) : row)));
-      choose(message, post, action).then(take, (problem: unknown) => {
+      setRows((current) => current.map((row) => (row.message === message ? predict(row, post, site, action) : row)));
+      choose(message, post, site, action).then(take, (problem: unknown) => {
         setRows((current) => current.map((row) => (row.message === message ? before : row)));
         const reason = problem instanceof Error ? problem.message : String(problem);
         setActionError(`Message #${message} was put back: ${reason}`);

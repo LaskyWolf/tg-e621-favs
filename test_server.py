@@ -351,7 +351,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             browser.assert_awaited_once_with("9", "favorite")
         self.assertEqual(response.status, 503)
         self.assertIn("window closed", await response.text())
-        self.assertEqual(self.live.match_state(3, "9"), "would_favorite")
+        self.assertEqual(self.live.match_state(3, "9", "furaffinity"), "would_favorite")
         self.assertEqual((await self.choose("skip", 3, "9")).status, 200)
 
     def put_twitter_find(self, message, tweet):
@@ -641,7 +641,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.counts()["would_favorite"], 2)
         await self.choose("favorite", 20, "7")
         self.assertEqual(self.live.calls, [("favorite", "7")])
-        self.assertEqual([self.live.match_state(m, "7") for m in (1, 20, 21, 3)],
+        self.assertEqual([self.live.match_state(m, "7", site) for m, site in
+                          ((1, None), (20, None), (21, None), (3, "furaffinity"))],
                          ["favorited", "favorited", "favorited", "would_favorite"])
         self.assertEqual(self.live.counts()["favorited"], 1)
 
@@ -676,6 +677,25 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted = FakeLive()
         restarted.load_history()
         self.assertEqual(restarted.rows[1]["outcome"], "skipped")
+
+    async def test_a_choice_changes_only_the_match_on_its_site_when_e621_and_fa_share_a_number(self):
+        e621_seven = self.live.rows[1]["matches"][0]
+        self.live.rows[1]["matches"].append({**e621_seven, "site": "furaffinity"})
+        self.live.put({**self.live.rows[1], "message": 2,
+                       "matches": [{**e621_seven, "site": "furaffinity"}]})  # a copy, only on Fur Affinity
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "site": "furaffinity", "action": "skip"})
+        self.assertEqual(response.status, 200)
+        self.assertEqual([(m.get("site"), m["state"]) for m in self.live.rows[1]["matches"]],
+                         [(None, "would_favorite"), ("furaffinity", "skipped")])
+        self.assertEqual(self.live.match_state(2, "7", "furaffinity"), "skipped")
+        self.assertEqual(self.live.refused, {("furaffinity", "7"): "skipped"})
+        restarted = FakeLive()
+        restarted.rows = {m: {**row, "matches": [{**found, "state": "would_favorite"} for found in row["matches"]]}
+                          for m, row in self.live.rows.items()}
+        restarted.load_history()
+        self.assertEqual([m["state"] for m in restarted.rows[1]["matches"]], ["would_favorite", "skipped"])
+        bad = await self.post("/api/choose", {"message": 1, "post": "7", "site": "twitter", "action": "skip"})
+        self.assertEqual(bad.status, 400)
 
     async def test_choices_that_do_not_fit_the_match_are_refused(self):
         for action, message, post in (("undo", 1, "7"), ("favorite", 1, "8"), ("favorite", 2, "7"), ("burn", 1, "7")):

@@ -19,6 +19,8 @@ HOST = "127.0.0.1"
 PORT = 8621
 DIST = favs.HERE / "web" / "dist"
 TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when it has none to give
+# A choice saved before choices named their site (None for e621): it applies to the post on any site.
+ANY_SITE = object()
 POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
 DELETED_NOTE = "Deleted from Telegram after favoriting"
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
@@ -127,7 +129,8 @@ class Live:
             if "undo" in row:  # older files wrote undos this way
                 self.set_state(row["message"], row["undo"], "undone")
             elif "state" in row:
-                self.set_state(row["message"], row["post"], row["state"], row.get("auto", False))
+                self.set_state(row["message"], row["post"], row["state"], row.get("auto", False),
+                               row["site"] if "site" in row else ANY_SITE)
             elif row.get("downloaded"):
                 self.set_downloaded(row["message"])
             elif row.get("deleted") and "matches" not in row:  # a whole card can carry "deleted" too
@@ -146,12 +149,12 @@ class Live:
             row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
         self.rows[row["message"]] = row
 
-    def set_state(self, message, post, state, auto=False):
+    def set_state(self, message, post, state, auto=False, site=ANY_SITE):
         row = self.rows.get(message)
         if not row:
             return
         for found in row["matches"]:
-            if found["post"] == post:
+            if found["post"] == post and (site is ANY_SITE or found.get("site") == site):
                 found["state"] = state
                 if state in ("skipped", "undone"):
                     self.refused[found.get("site"), post] = state
@@ -229,20 +232,21 @@ class Live:
             out.write(json.dumps({"message": message, "downloaded": True}) + "\n")
         self.set_downloaded(message)
 
-    def match_state(self, message, post):
-        return next((found["state"] for found in self.rows[message]["matches"] if found["post"] == post), None)
+    def match_state(self, message, post, site=None):
+        """The state of the message's match for this post on this site (None for e621)."""
+        return next((found["state"] for found in self.rows[message]["matches"]
+                     if found["post"] == post and found.get("site") == site), None)
 
-    def copies(self, message, post):
+    def copies(self, message, post, site=None):
         """The messages, this one included, holding a match for the same post on the same site."""
-        site = next(found.get("site") for found in self.rows[message]["matches"] if found["post"] == post)
         return [other for other, row in self.rows.items()
                 if any(found["post"] == post and found.get("site") == site for found in row["matches"])]
 
-    def record_choice(self, message, post, state, auto=False):
+    def record_choice(self, message, post, state, auto=False, site=None):
         with favs.RESULTS.open("a") as out:
-            out.write(json.dumps({"message": message, "post": post, "state": state, **({"auto": True} if auto else {})})
-                      + "\n")
-        self.set_state(message, post, state, auto)
+            out.write(json.dumps({"message": message, "post": post, "site": site, "state": state,
+                                  **({"auto": True} if auto else {})}) + "\n")
+        self.set_state(message, post, state, auto, site)
 
     async def auto_favorite(self, everything=False):
         """Favorites the waiting matches that the automatic rule allows: e621 ones with 100 scores per request,
@@ -254,8 +258,8 @@ class Live:
                     (on_fa if found.get("site") == "furaffinity" else waiting).append((message, found["post"]))
         added = 0
 
-        async def chosen(message, post, state):
-            self.record_choice(message, post, state, auto=state == "favorited")
+        async def chosen(message, post, state, site=None):
+            self.record_choice(message, post, state, auto=state == "favorited", site=site)
             await self.clear_done([message])
 
         try:
@@ -295,9 +299,9 @@ class Live:
                 except furaffinity.Unavailable as error:
                     self.notice(f"Fur Affinity matches wait for you: {error}")
                     break
-                if state != "would_favorite" and self.match_state(message, post) == "would_favorite":
+                if state != "would_favorite" and self.match_state(message, post, "furaffinity") == "would_favorite":
                     added += state == "favorited"
-                    await chosen(message, post, state)
+                    await chosen(message, post, state, "furaffinity")
             self.notice(f"Auto-favorited {added} waiting {'match' if added == 1 else 'matches'}.")
         except asyncio.CancelledError:
             self.notice(f"Stopped auto-favoriting after {added}.")
@@ -329,7 +333,7 @@ class Live:
         for message, row in list(self.rows.items()):
             for found in row["matches"]:
                 if found.get("site") == "furaffinity" and found["post"] == post and found["state"] == "would_favorite":
-                    self.record_choice(message, post, "already")
+                    self.record_choice(message, post, "already", site="furaffinity")
                     changed.append(message)
         return changed
 
@@ -614,8 +618,13 @@ def make_app(live, token):
     async def choose(request):
         data = await body(request)
         message, post, action = data.get("message"), data.get("post"), data.get("action")
+        # The site tells apart an e621 and a Fur Affinity post with the same number; a page from before sends none.
+        site = data["site"] if "site" in data else ANY_SITE
+        if site not in (ANY_SITE, None, "furaffinity"):
+            raise web.HTTPBadRequest(text="site must be null or furaffinity.")
         row = live.rows.get(message) if isinstance(message, int) else None
-        found = next((m for m in row["matches"] if m["post"] == post), None) if row else None
+        found = next((m for m in row["matches"] if m["post"] == post
+                      and (site is ANY_SITE or m.get("site") == site)), None) if row else None
         if action not in allowed or not found or found["state"] not in allowed[action]:
             raise web.HTTPBadRequest(text="That choice doesn't fit this match any more. Reload the page.")
         on_fa = found.get("site") == "furaffinity"
@@ -640,9 +649,10 @@ def make_app(live, token):
             raise web.HTTPServiceUnavailable(text=str(error))
         except (favs.LimitReached, *favs.FAILURES) as error:
             raise web.HTTPBadGateway(text=f"{'Fur Affinity' if on_fa else 'e621'} didn't take it: {error}")
-        copies = live.copies(message, post)
+        site = found.get("site")
+        copies = live.copies(message, post, site)
         for copy in copies:  # the page shows them all as one card
-            live.record_choice(copy, post, state)
+            live.record_choice(copy, post, state, site=site)
         if action in ("favorite", "done"):
             await live.clear_done(copies)
         return web.json_response(live.state(live.seq - 1))
