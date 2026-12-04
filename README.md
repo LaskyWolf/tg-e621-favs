@@ -14,7 +14,7 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 | Any other link with a Telegram preview image | The preview image is searched |
 | Any other link without a preview, or plain text | Ignored |
 
-Videos and GIFs are ignored, including in tweets.
+Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos are searched.
 
 ## Setup
 
@@ -173,4 +173,4 @@ node --test fa-browser/submission.test.cjs
 
 ## Changing the page
 
-Run `.venv/bin/python favs.py --ui` in one terminal and `cd web && npm run dev` in another, then open the address Vite prints. Run `npm run build` when you are done; the program serves `web/dist`.
+After changing anything in `web/src`, run `cd web && npm run build` and reload the page: the program serves `web/dist`.
