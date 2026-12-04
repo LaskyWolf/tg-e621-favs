@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Favorite on e621 the images and links found in your Telegram Saved Messages.
+"""Favorite on e621 the images and links found in your Telegram Saved Messages, or another chat of yours.
 
 Only reports what it would do unless you pass --apply. Add --ui for the live page.
 """
@@ -21,7 +21,9 @@ from urllib.parse import urlsplit
 import httpx
 from PIL import Image
 from telethon import TelegramClient
+from telethon.errors import RPCError
 from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl, MessageMediaWebPage
+from telethon.utils import get_display_name, get_peer_id
 
 from furaffinity import Unavailable, fa_post_id
 
@@ -32,6 +34,8 @@ POSITION = HERE / "position.txt"
 RESULTS = HERE / "results.jsonl"
 PREVIEWS = HERE / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
 SESSION = HERE / "telegram"
+KEPT = HERE / "kept"  # pictures of messages deleted from Telegram, so their cards still show them
+DEFAULT = object()  # "the current chat's file", for arguments where None means "no file"
 
 FLUFFLE = "https://api.fluffle.xyz/exact-search-by-file"
 SAUCENAO = "https://saucenao.com/search.php"
@@ -48,6 +52,7 @@ MIN_FLUFFLE_SCORE = 0.9
 FLUFFLE_LIMIT = 32
 MIN_SAUCENAO_SIMILARITY = 90.0
 PREVIEW_SIDE = 512
+KEEP_SIDE = 1600
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_VIDEO_BYTES = 200 * 1024 * 1024  # bigger videos are searched by Telegram's preview picture only
 DEFAULT_WORKERS = 4
@@ -561,6 +566,38 @@ async def look_up(message, http, sauce, thumbs):
             "tweets": list(tweets_found.values())}
 
 
+def done_with(matches, missed):
+    """Whether every picture of a message is in your favorites, so its Telegram copy is no longer needed."""
+    return not missed and any(found["state"] in ("favorited", "already") for found in matches) and all(
+        found["state"] in ("favorited", "already", "gone")
+        or (found["state"] == "would_favorite" and not waits(found, matches))
+        for found in matches)
+
+
+async def clear_message(client, chat, number):
+    """Deletes a message from Telegram, first keeping a copy of its picture in KEPT for its card.
+    False when Telegram no longer had it."""
+    message = await client.get_messages(chat, ids=number)
+    if not message:
+        return False
+    picture = None
+    if is_video(message):
+        picture = await message.download_media(bytes, thumb=-1)
+    elif (message.file and (message.file.mime_type or "").startswith("image/")
+          and (message.file.size or 0) <= MAX_IMAGE_BYTES):
+        picture = await message.download_media(bytes)
+    if picture:
+        KEPT.mkdir(parents=True, exist_ok=True)
+        (KEPT / f"{number}.jpg").write_bytes(preview(picture, KEEP_SIDE, "JPEG"))
+    await client.delete_messages(chat, [number])
+    return True
+
+
+def record_deleted(number):
+    with RESULTS.open("a") as out:
+        out.write(json.dumps({"message": number, "deleted": True}) + "\n")
+
+
 def in_e621_favorites(matches):
     return any(not found.get("site") and found.get("state") in ("favorited", "already") for found in matches)
 
@@ -595,10 +632,10 @@ def print_result(result):
         print(f"message {number}: {note}")
 
 
-async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSITION,
+async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
               workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
-              results_path=RESULTS, thumbs=None, notice=lambda text: print(text, file=sys.stderr),
-              remember=None, auto=False, fa=None, refused=None):
+              results_path=DEFAULT, thumbs=None, notice=lambda text: print(text, file=sys.stderr),
+              remember=None, auto=False, fa=None, refused=None, delete=None):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
 
     Without `apply`, matches are only marked "would_favorite" for someone to decide on later, except
@@ -609,8 +646,12 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
     it; seen_path keeps later finished messages from being searched again. With seen_path None,
     every message given is searched. `refused` maps (site, post) to "skipped" or "undone" for posts
     turned down in another message; a new find of one of them takes that state instead of being decided.
-    Every finished message is passed to `report` and appended to results_path.
+    Every finished message is passed to `report` and appended to results_path. `delete(message number)`, when
+    given, is awaited for each message whose pictures are all in your favorites after this run favorited one.
     """
+    seen_path = SEEN if seen_path is DEFAULT else seen_path
+    position_path = POSITION if position_path is DEFAULT else position_path
+    results_path = RESULTS if results_path is DEFAULT else results_path
     remember = apply if remember is None else remember
     seen = set(seen_path.read_text().split()) if seen_path and seen_path.exists() else set()
     e621 = e621 or E621Account(http, config)
@@ -644,6 +685,7 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
                 out.write(json.dumps(result) + "\n")
 
     asked = {}  # (site, post) → the task deciding it, so a post saved in several messages is asked about once
+    added = set()  # (site, post) favorited by this run
 
     async def decide(item):
         nonlocal fa
@@ -677,6 +719,8 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
                     item["auto"] = True
         else:
             item["state"] = "already" if await e621.is_favorite(item["post"]) else "would_favorite"
+        if item["state"] == "favorited":
+            added.add((item.get("site"), item["post"]))
         return item
 
     async def handle(message):
@@ -708,6 +752,12 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
         counts["matched"] += len(found["matches"])
         counts["unmatched"] += found["missed"]
         record(message, {"outcome": outcome_of(found["matches"], found["tweets"]), **found})
+        if delete and done_with(found["matches"], found["missed"]) and any(
+                (item.get("site"), item["post"]) in added for item in found["matches"]):
+            try:
+                await delete(message.id)
+            except (RPCError, *FAILURES) as error:
+                notice(f"Message {message.id} stays in Telegram: {error}")
         if remember:
             with seen_path.open("a") as out:
                 out.write(f"{message.id}\n")
@@ -727,14 +777,45 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
     return counts["matched"], counts["unmatched"], counts["failed"]
 
 
-def read_position(path=POSITION):
+def read_position(path=None):
     """The newest message with everything up to it finished, or 0 to start from the oldest."""
+    path = path or POSITION
     if not path.exists():
         return 0
     try:
         return int(path.read_text())
     except ValueError:
         sys.exit(f"{path.name} should hold one message number. Delete it to start from the oldest message.")
+
+
+def use_folder(folder):
+    """Keeps the progress of a chat other than Saved Messages in its own folder: message numbers belong to one chat."""
+    global SEEN, POSITION, RESULTS, KEPT
+    folder.mkdir(parents=True, exist_ok=True)
+    SEEN, POSITION, RESULTS, KEPT = (folder / "seen.txt", folder / "position.txt", folder / "results.jsonl",
+                                     folder / "kept")
+
+
+async def chat_of(client, wanted):
+    """(chat to read, its name, folder for its progress or None) from config's telegram_chat: empty for Saved
+    Messages, otherwise a chat you are in, as its number, @name, t.me link or exact title."""
+    if not wanted or wanted == "me":
+        return "me", "Saved Messages", None
+    if isinstance(wanted, str) and re.fullmatch(r"-?\d+", wanted.strip()):
+        wanted = int(wanted)
+    try:
+        entity = await client.get_entity(wanted)
+    except (ValueError, RPCError):
+        # A private chat this session hasn't met yet: Telegram only gives it in the list of your chats.
+        entity = None
+        async for dialog in client.iter_dialogs():
+            if wanted in (dialog.id, dialog.name):
+                entity = dialog.entity
+                break
+        if entity is None:
+            sys.exit(f"telegram_chat in config.json: none of your chats is {wanted!r}. "
+                     "Use its number, @name, link or exact title.")
+    return await client.get_input_entity(entity), get_display_name(entity), HERE / "chats" / str(get_peer_id(entity))
 
 
 def load_config():
@@ -770,24 +851,37 @@ async def main():
         # The session file logs in as you, like your phone does.
         os.chmod(f"{SESSION}.session", 0o600)
         async with httpx.AsyncClient(headers={"User-Agent": "tg-e621-favs/1.0"}, timeout=60) as http:
+            chat, name, folder = await chat_of(client, config.get("telegram_chat"))
+            if folder:
+                use_folder(folder)
             if args.ui:
                 import server
-                await server.serve(client, http, config)
+                await server.serve(client, http, config, chat, name)
                 return
-            total = (await client.get_messages("me", limit=0)).total
-            print(f"{total} messages in Saved Messages")
+            total = (await client.get_messages(chat, limit=0)).total
+            print(f"{total} messages in {name}")
             position = read_position()
             if position:
                 print(f"Continuing after message {position}")
-            # "me" = Saved Messages. Oldest first, so messages saved later simply come at the end.
-            messages = client.iter_messages("me", limit=args.limit, reverse=True, min_id=position)
-            matched, unmatched, failed = await run(messages, http, config, args.apply, workers=args.workers)
+
+            async def delete(number):
+                await clear_message(client, chat, number)
+                record_deleted(number)
+                print(f"message {number}: deleted from {name}")
+
+            # Oldest first, so messages saved later simply come at the end.
+            messages = client.iter_messages(chat, limit=args.limit, reverse=True, min_id=position)
+            matched, unmatched, failed = await run(
+                messages, http, config, args.apply, workers=args.workers,
+                delete=delete if args.apply and config.get("delete_after_favorite") else None)
     print(f"{matched} matched, {unmatched} without a match, {failed} failed")
     if not args.apply:
         print("Dry run: nothing was favorited. Add --apply to do it, or use --ui to choose each one.")
 
 
 if __name__ == "__main__":
+    # server.py imports favs: this must be the same module, or it would keep the paths use_folder changed here.
+    sys.modules.setdefault("favs", sys.modules[__name__])
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

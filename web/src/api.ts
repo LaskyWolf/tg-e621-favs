@@ -1,4 +1,5 @@
-export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone";
+/** "gone": Fur Affinity no longer has the submission, so there is nothing to favorite. */
+export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone" | "gone";
 export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded";
 
 export interface Match {
@@ -154,9 +155,13 @@ export async function zipSelection(leftOut: number[]): Promise<string> {
 
 export const zipOf = (tab: keyof typeof zipped, selection: string) => `${zipped[tab]}?selection=${selection}`;
 
+/** The matches with e621 first, the order a card shows them in. Older results can have Fur Affinity first. */
+export const e621First = (matches: Match[]): Match[] =>
+  [...matches].sort((a, b) => Number(a.site === "furaffinity") - Number(b.site === "furaffinity"));
+
 /** What a row found. Rows that found the same post, or the same tweet, show as one card. */
 function findOf(row: Row): string {
-  const main = row.matches[0];
+  const main = e621First(row.matches)[0];
   if (main) return `${main.site ?? "e621"}:${main.post}`;
   return row.tweets?.[0]?.url ?? `message:${row.message}`;
 }

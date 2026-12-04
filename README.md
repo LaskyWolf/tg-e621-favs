@@ -1,6 +1,6 @@
 # tg-e621-favs
 
-Reads the images and links in your Telegram Saved Messages and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
+Reads the images and links in your Telegram Saved Messages, or in another chat of yours, and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
 
 ## What it understands
 
@@ -28,11 +28,15 @@ cd web && npm install && npm run build && cd ..
 npm ci --prefix fa-browser
 ```
 
+On Windows, use `.venv\Scripts\python` and `.venv\Scripts\pip` instead of `.venv/bin/...`, and `copy` instead of `cp`.
+
 Fill in `config.json`:
 
 - `telegram_api_id` and `telegram_api_hash`: create an app at [my.telegram.org](https://my.telegram.org).
 - `e621_username` and `e621_api_key`: on e621, go to Account > Manage API Access.
 - `saucenao_api_key` (optional): from your SauceNAO account page. It searches the images Fluffle could not match.
+- `telegram_chat` (optional): the chat to read instead of Saved Messages, such as a private channel of yours. Give its number (like `-1001234567890`), its @name, its t.me link or its exact title. Leave it empty for Saved Messages. Each chat keeps its own progress in `chats/<number>/`.
+- `delete_after_favorite` (optional): `true` deletes a message from Telegram once its pictures are in your favorites. See [Deleting favorited messages](#deleting-favorited-messages).
 
 ## Live page
 
@@ -45,11 +49,12 @@ The first time, the terminal asks for your phone number and the Telegram login c
 - **Start checking** looks up your messages. It never favorites anything by itself.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
 - Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
-- On a card to review, **Favorite** adds the post to your e621 favorites and **Skip** leaves it out. A skipped card keeps its **Favorite** button in case you change your mind. The card changes at once and e621 is updated in the background, so in **To review** the next card's buttons land under your pointer. If e621 refuses, the card comes back and a message at the bottom says why.
+- On a card to review, **Favorite on e621** adds the post to your e621 favorites and **Skip e621** leaves it out. Each button names its site, and hovering it explains it. A skipped card keeps its **Favorite** button in case you change your mind. The card changes at once and e621 is updated in the background, so in **To review** the next card's buttons land under your pointer. If e621 refuses, the card comes back and a message at the bottom says why.
 - **Undo** removes a favorite you made from the page.
 - A post you skip or undo is never favorited by a later check or by Auto-favorite, even when a new message finds it. It shows up as skipped or undone. Press **Favorite** on it to change your mind.
 - The **To review** filter shows only the cards waiting for you. They stay on the page after a restart.
 - Click the pictures on a card to see your image and the e621 one side by side, full size. Esc closes them.
+- Under each picture, a small line says where it comes from: Telegram, e621, Fur Affinity, Twitter or Bluesky, and "Fluffle preview" when the picture is Fluffle's copy of it. When a Fur Affinity picture can't load, the card shows the e621 post of the same picture and says so.
 - A card marked "Probable, check it" is a likely match that Fluffle is not sure about. Compare the two pictures before you press Favorite.
 - A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
 - Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
@@ -61,15 +66,28 @@ The first time, the terminal asks for your phone number and the Telegram login c
 
 Keep the terminal open while you use the page. Press Ctrl+C there to quit.
 
+## Deleting favorited messages
+
+With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram right after a favorite, when both are true:
+
+- the favorite was just added: by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`;
+- every picture of the message is now in your favorites. A tweet with one picture still waiting or without a match stays.
+
+Messages that hold the same post are deleted together. A message whose post was already in your favorites before is left alone. A terminal run without `--apply` never deletes.
+
+Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
+
 ## Fur Affinity
 
 **Favorite on FA** and **Undo** open a Fur Affinity browser window. Complete the Cloudflare check if it appears. On your first use, sign in to Fur Affinity in that window. It keeps its own login for later. The card updates after the window confirms the change. Close the window to stop waiting.
 
-- Automatic favorites and previews still use your existing Fur Affinity login from Firefox, Zen, LibreWolf or Floorp. Use the same account in both windows if you use automatic favorites.
+- Automatic favorites and previews use the login of that window, or your Fur Affinity login from Firefox, Zen, LibreWolf or Floorp, whichever was used last. Use the same account in both if you use automatic favorites.
+- One Fur Affinity window opens at a time, since two can't share the saved login. It closes by itself when the program stops.
+- When Fur Affinity no longer has a submission ("not in our database"), the card says it was deleted from the site instead of waiting for you.
 - Fur Affinity asks bots to act only while fewer than 15,000 registered users are online. The program checks this before each action and tells you when to try again.
 - Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites). `--apply` never favorites on Fur Affinity.
 - A Fur Affinity link in a message becomes a Fur Affinity card without any search.
-- To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Did it on FA** on the card to record it locally.
+- To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Favorite on FA** on the card: it finds the favorite you made and records it as already in favorites.
 - To skip the +Fav clicks, open http://127.0.0.1:8621/fa-autofav.user.js while the program runs, and confirm the install in Violentmonkey or Tampermonkey (the file is [fa-autofav.user.js](fa-autofav.user.js)). It acts only on the tabs that button opened: it checks that fewer than 15,000 users are online, presses +Fav after a few seconds, and tells the program, which moves the card to **Already favorited**. It runs in your own logged-in browser, and Fur Affinity's rules on automation still apply to you.
 
 ## Twitter downloads
@@ -105,7 +123,7 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 - `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs.
 - `--limit 5` means the next 5 messages after the position.
 - To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.
-- **Show in Telegram** in the large view replies to the saved message from Saved Messages itself. Open Saved Messages and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.
+- **Show in Telegram** in the large view replies to the saved message in its own chat. Open that chat and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.
 
 ## Speed and limits
 
@@ -150,6 +168,7 @@ The page only answers this computer, and only accepts commands from itself.
 ```bash
 .venv/bin/python -m unittest
 cd web && npm test
+node --test fa-browser/submission.test.cjs
 ```
 
 ## Changing the page

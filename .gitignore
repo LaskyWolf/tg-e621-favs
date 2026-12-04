@@ -15,3 +15,6 @@ fa-browser/node_modules/
 telegram-pointer.txt
 web/tsconfig.tsbuildinfo
 .impeccable/
+chats/
+kept/
+HANDOFF.md

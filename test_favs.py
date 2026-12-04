@@ -37,6 +37,11 @@ def message(id, mime="image/jpeg", data=None, urls=(), media=None):
                            get_entities_text=lambda: entities)
 
 
+def e621_post(id, favorited=False, score=0, sources=()):
+    return {"id": id, "stats": {"is_favorited": favorited, "score": {"total": score}}, "sources": list(sources),
+            "files": {"preview": {"jpg": "p.jpg"}, "sample": {"jpg": "s.jpg"}, "original": {"url": "f.jpg"}}}
+
+
 def tweet(*photos, code=200):
     media = [{"url": url} for url in photos]
     return {"code": code, "tweet": {"media": {"photos": media}}}
@@ -159,7 +164,7 @@ class Parsing(unittest.TestCase):
 
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
-           refused=None):
+           refused=None, delete=None):
         self.requests = []
         self.rows = []
 
@@ -175,7 +180,7 @@ class Flow(unittest.TestCase):
                                       sauce=self.sauce, report=self.rows.append,
                                       results_path=self.results, notice=lambda _: None, remember=remember,
                                       auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
-                                      refused=refused)
+                                      refused=refused, delete=delete)
 
         return asyncio.run(main())
 
@@ -202,6 +207,41 @@ class Flow(unittest.TestCase):
         if request.url.path == "/posts.json":
             return httpx.Response(200, json=[])
         return httpx.Response(201, json={})
+
+    def test_messages_whose_picture_this_run_favorited_are_deleted_copies_too(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.found, [message(1), message(2)], delete=delete)
+        self.assertEqual([row["matches"][0]["state"] for row in self.rows], ["favorited", "already"])
+        self.assertEqual(deleted, [1, 2])
+
+    def test_a_dry_run_or_a_miss_deletes_nothing(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.found, [message(1)], apply=False, delete=delete)
+        missing = lambda request: (httpx.Response(200, json={"results": []}) if request.url.host == "api.fluffle.xyz"
+                                   else self.found(request))
+        self.go(missing, [message(2)], delete=delete)
+        self.assertEqual(deleted, [])
+
+    def test_done_with_needs_every_picture_in_your_favorites(self):
+        e621 = {"post": "7", "state": "favorited"}
+        fa_copy = {"post": "9", "site": "furaffinity", "state": "would_favorite"}
+        self.assertTrue(favs.done_with([e621, fa_copy], 0))  # a Fur Affinity copy isn't needed once on e621
+        self.assertFalse(favs.done_with([fa_copy], 0))  # only on Fur Affinity, and not favorited there yet
+        self.assertTrue(favs.done_with([e621, {**fa_copy, "state": "favorited"}], 0))
+        self.assertFalse(favs.done_with([e621], 1))  # another picture of the message found nothing
+        self.assertFalse(favs.done_with([e621, {"post": "8", "state": "skipped"}], 0))
+        self.assertFalse(favs.done_with([], 0))
+        gone = {**fa_copy, "state": "gone"}  # deleted from Fur Affinity: nothing left to favorite there
+        self.assertTrue(favs.done_with([e621, gone], 0))
+        self.assertFalse(favs.done_with([gone], 0))  # nothing was favorited at all
 
     def test_a_video_is_searched_by_its_preview_then_by_a_frame_from_its_middle(self):
         searches = []
@@ -322,7 +362,7 @@ class Flow(unittest.TestCase):
     def test_dry_run_reports_posts_already_in_favorites(self):
         def handler(request):
             if request.url.path == "/posts.json":
-                return httpx.Response(200, json=[{"id": 7}])
+                return httpx.Response(200, json=[e621_post(7, favorited=True)])
             return self.found(request)
 
         self.go(handler, [message(1)], apply=False)
@@ -603,6 +643,12 @@ class Flow(unittest.TestCase):
             self.go(self.on_fur_affinity(views, faves), [message(1)], apply=False, auto=True, fa=True)
             self.assertEqual(self.rows[0]["matches"][0]["state"], "would_favorite")
             self.assertEqual(self.fa_favorites(), [])
+
+    def test_a_picture_on_e621_is_not_also_matched_on_fur_affinity(self):
+        fa = {"url": "https://www.furaffinity.net/view/42/", "match": "exact", "distance": 0.95, "platform": "furAffinity"}
+        e621 = {"url": "https://e621.net/posts/7", "match": "exact", "distance": 0.95, "platform": "e621"}
+        self.go(self.only_on(e621, fa), [message(1)], apply=False)
+        self.assertEqual([(m.get("site", "e621"), m["post"]) for m in self.rows[0]["matches"]], [("e621", "7")])
 
     def test_a_miss_names_the_other_sites_in_plain_words(self):
         tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter"}

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import favs
 import furaffinity
 from aiohttp import web
+from telethon.errors import RPCError
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
 
@@ -19,7 +20,8 @@ HOST = "127.0.0.1"
 PORT = 8621
 DIST = favs.HERE / "web" / "dist"
 TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when it has none to give
-POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in Saved Messages
+POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
+DELETED_NOTE = "Deleted from Telegram after favoriting"
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
 THUMB_CACHE = 3000
 FULL_CACHE = 20
@@ -61,16 +63,21 @@ class Live:
     """Everything the page can see. Each row change gets a new sequence number, so the page only
     asks for what changed since its last look."""
 
-    def __init__(self, client, http, config):
+    chat, chat_name, delete_after = "me", "Saved Messages", False
+
+    def __init__(self, client, http, config, chat="me", chat_name="Saved Messages"):
         self.client = client
         self.http = http
         self.config = config
+        self.chat, self.chat_name = chat, chat_name
+        self.delete_after = bool(config.get("delete_after_favorite"))
         self.e621 = favs.E621Account(http, config)
         try:
             self.fa, self.fa_off = furaffinity.Account(http, furaffinity.browser_login()), None
         except furaffinity.Unavailable as error:
             self.fa, self.fa_off = None, str(error)
         self.fa_images = LimitedDict(THUMB_CACHE)
+        self.fluffle_thumbs = LimitedDict(THUMB_CACHE)
         self.sauce = favs.SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
@@ -124,6 +131,8 @@ class Live:
                 self.set_state(row["message"], row["post"], row["state"], row.get("auto", False))
             elif row.get("downloaded"):
                 self.set_downloaded(row["message"])
+            elif row.get("deleted") and "matches" not in row:  # a whole card can carry "deleted" too
+                self.set_deleted(row["message"])
             else:
                 self.put(row)
 
@@ -162,6 +171,32 @@ class Live:
             row["outcome"] = "downloaded"
             self.put(row)
 
+    def set_deleted(self, message):
+        row = self.rows.get(message)
+        if row and not row.get("deleted"):
+            row["deleted"] = True
+            row["notes"] = [*row["notes"], DELETED_NOTE]
+            self.put(row)
+
+    async def delete_message(self, message):
+        """Deletes a message from Telegram; its card keeps a copy of the picture."""
+        await favs.clear_message(self.client, self.chat, message)
+        favs.record_deleted(message)
+        self.set_deleted(message)
+
+    async def clear_done(self, messages):
+        """Deletes from Telegram the messages whose pictures are now all in your favorites, when config.json asks."""
+        if not self.delete_after:
+            return
+        for message in messages:
+            row = self.rows.get(message)
+            if not row or row.get("deleted") or not favs.done_with(row["matches"], row.get("missed", 0)):
+                continue
+            try:
+                await self.delete_message(message)
+            except (RPCError, *favs.FAILURES) as error:
+                self.notice(f"Message #{message} stays in Telegram: {error}")
+
     def record_downloaded(self, message):
         with favs.RESULTS.open("a") as out:
             out.write(json.dumps({"message": message, "downloaded": True}) + "\n")
@@ -191,6 +226,15 @@ class Live:
                 if favs.waits(found, row["matches"]) and (everything or favs.auto_match(found)):
                     (on_fa if found.get("site") == "furaffinity" else waiting).append((message, found["post"]))
         added = 0
+        favored = set()  # (site, post) favorited here, so its copies in other messages can leave Telegram too
+
+        async def chosen(message, post, state, site=None):
+            self.record_choice(message, post, state, auto=state == "favorited")
+            if state == "favorited":
+                favored.add((site, post))
+            if (site, post) in favored:
+                await self.clear_done([message])
+
         try:
             for first in range(0, len(waiting), 100):
                 batch = waiting[first:first + 100]
@@ -207,7 +251,7 @@ class Live:
                         new = await self.e621.favorite(post)
                         found["favorited"] = True  # the same post can wait in two messages
                         added += new
-                        self.record_choice(message, post, "favorited" if new else "already", auto=new)
+                        await chosen(message, post, "favorited" if new else "already")
             if on_fa and not self.fa:
                 self.notice(f"Fur Affinity matches wait for you: {self.fa_off}")
             decided = {}  # post → state, so a submission saved in several messages is read once
@@ -230,7 +274,7 @@ class Live:
                     break
                 if state != "would_favorite" and self.match_state(message, post) == "would_favorite":
                     added += state == "favorited"
-                    self.record_choice(message, post, state, auto=state == "favorited")
+                    await chosen(message, post, state, "furaffinity")
             self.notice(f"Auto-favorited {added} waiting {'match' if added == 1 else 'matches'}.")
         except asyncio.CancelledError:
             self.notice(f"Stopped auto-favoriting after {added}.")
@@ -239,21 +283,25 @@ class Live:
             raise
 
     async def show_in_telegram(self, message):
-        """Replies to a saved message from Saved Messages itself, so tapping the quote in Telegram jumps to it.
+        """Replies to a saved message in its own chat, so tapping the quote in Telegram jumps to it.
         The previous reply is deleted first, so they don't pile up."""
-        if not await self.client.get_messages("me", ids=message):
+        if not await self.client.get_messages(self.chat, ids=message):
             raise LookupError(f"Telegram no longer has message {message}")
         if POINTER.exists():
-            await self.client.delete_messages("me", [int(POINTER.read_text())])
-        sent = await self.client.send_message("me", "↑ found with Telegram Like bot", reply_to=message)
+            await self.client.delete_messages(self.chat, [int(POINTER.read_text())])
+        sent = await self.client.send_message(self.chat, "↑ found with Telegram Like bot", reply_to=message)
         POINTER.write_text(f"{sent.id}\n")
 
     def mark_fa_done(self, post):
-        """A Fur Affinity post was favorited in the browser: every waiting card of it becomes "already"."""
+        """A Fur Affinity post was favorited in the browser: every waiting card of it becomes "already".
+        Returns the messages that changed."""
+        changed = []
         for message, row in list(self.rows.items()):
             for found in row["matches"]:
                 if found.get("site") == "furaffinity" and found["post"] == post and found["state"] == "would_favorite":
                     self.record_choice(message, post, "already")
+                    changed.append(message)
+        return changed
 
     def open_on_fa(self, count, suffix=""):
         """Opens up to `count` waiting Fur Affinity posts, oldest first, in the browser, each address ending in
@@ -274,7 +322,7 @@ class Live:
 
     def counts(self):
         counts = dict.fromkeys(("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone",
-                                "twitter", "downloaded"), 0)
+                                "twitter", "downloaded", "gone"), 0)
         counted = set()  # a post saved in several messages is one card, so it counts once
         for message, row in self.rows.items():
             if row["outcome"] == "twitter" and row["tweets"][0]["url"] not in counted:
@@ -293,12 +341,12 @@ class Live:
         return counts
 
     async def refresh_progress(self):
-        """The number of Saved Messages, and how many of them come up to the saved position."""
+        """The number of messages in the chat, and how many of them come up to the saved position."""
         position = favs.read_position()
         # A raw request, because Telethon filters min_id/max_id locally and always reports the whole
         # chat's count. offset_id_offset is how many messages are newer than the one returned.
         history = await self.client(GetHistoryRequest(
-            peer="me", offset_id=position + 1, offset_date=None, add_offset=0, limit=1, max_id=0, min_id=0, hash=0))
+            peer=self.chat, offset_id=position + 1, offset_date=None, add_offset=0, limit=1, max_id=0, min_id=0, hash=0))
         self.total = getattr(history, "count", len(history.messages))
         newer = getattr(history, "offset_id_offset", None)
         if self.total >= TELEGRAM_NO_COUNT:  # a placeholder, not a number of messages
@@ -318,15 +366,15 @@ class Live:
         misses.sort(key=lambda message: not any("not on e621" in note for note in self.rows[message]["notes"]))
 
         async def messages():
-            async for message in self.client.iter_messages("me", ids=misses):
-                if message:  # None when the message was deleted from Saved Messages
+            async for message in self.client.iter_messages(self.chat, ids=misses):
+                if message:  # None when the message was deleted from the chat
                     yield message
 
         try:
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice(f"Checked {len(misses)} misses again.")
         except asyncio.CancelledError:
             self.notice("Stopped checking misses.")
@@ -338,12 +386,12 @@ class Live:
         """Searches the videos and GIFs saved before videos were searched; ones already on the page are skipped."""
         kinds = (InputMessagesFilterVideo, InputMessagesFilterGif)
         # The progress bar counts videos for this job, so a long check shows it is moving.
-        self.total = sum([(await self.client.get_messages("me", limit=0, filter=kind())).total for kind in kinds])
+        self.total = sum([(await self.client.get_messages(self.chat, limit=0, filter=kind())).total for kind in kinds])
         self.done = 0
 
         async def messages():
             for kind in kinds:
-                async for message in self.client.iter_messages("me", filter=kind()):
+                async for message in self.client.iter_messages(self.chat, filter=kind()):
                     self.done += 1
                     if message.id not in self.rows:
                         yield message
@@ -352,7 +400,7 @@ class Live:
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice("Checked the saved videos.")
         except asyncio.CancelledError:
             self.notice("Stopped checking videos.")
@@ -366,14 +414,14 @@ class Live:
             position = favs.read_position()
 
             async def messages():
-                async for message in self.client.iter_messages("me", reverse=True, min_id=position):
+                async for message in self.client.iter_messages(self.chat, reverse=True, min_id=position):
                     self.done += 1
                     yield message
 
             await favs.run(messages(), self.http, self.config, False, workers=self.workers,
                            e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=True, auto=True, fa=self.fa,
-                           refused=self.refused)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice("Run finished.")
         except asyncio.CancelledError:
             self.notice("Stopped. Start again to continue from the same place.")
@@ -421,11 +469,11 @@ def make_app(live, token):
         page = DIST / "index.html"
         if not page.exists():
             return web.Response(status=500, text="The page isn't built yet. Run: cd web && npm install && npm run build")
-        return web.Response(text=page.read_text().replace("__TOKEN__", token), content_type="text/html")
+        return web.Response(text=page.read_text(encoding="utf-8").replace("__TOKEN__", token), content_type="text/html")
 
     async def userscript(_):
         # A .user.js address is what makes Violentmonkey offer to install it.
-        return web.Response(text=(favs.HERE / "fa-autofav.user.js").read_text(), content_type="text/javascript")
+        return web.Response(text=(favs.HERE / "fa-autofav.user.js").read_text(encoding="utf-8"), content_type="text/javascript")
 
     async def state(request):
         try:
@@ -508,14 +556,14 @@ def make_app(live, token):
             await live.show_in_telegram(message)
         except LookupError as error:
             raise web.HTTPNotFound(text=str(error))
-        live.notice("Open Saved Messages in Telegram and tap the quote in the newest message.")
+        live.notice(f"Open {live.chat_name} in Telegram and tap the quote in the newest message.")
         return web.json_response(live.state(live.seq))
 
     async def fa_done(request):
         post = (await body(request)).get("post")
         if not isinstance(post, str) or not post.isdigit():
             raise web.HTTPBadRequest(text="post must be a Fur Affinity post number.")
-        live.mark_fa_done(post)
+        await live.clear_done(live.mark_fa_done(post))
         return web.json_response(live.state(live.seq))
 
     # action: the match states it is allowed from
@@ -551,8 +599,11 @@ def make_app(live, token):
             raise web.HTTPServiceUnavailable(text=str(error))
         except (favs.LimitReached, *favs.FAILURES) as error:
             raise web.HTTPBadGateway(text=f"{'Fur Affinity' if on_fa else 'e621'} didn't take it: {error}")
-        for copy in live.copies(message, post):  # the page shows them all as one card
+        copies = live.copies(message, post)
+        for copy in copies:  # the page shows them all as one card
             live.record_choice(copy, post, state)
+        if action in ("favorite", "done"):
+            await live.clear_done(copies)
         return web.json_response(live.state(live.seq - 1))
 
     async def telegram_image(request, cache, side):
@@ -560,8 +611,11 @@ def make_app(live, token):
             message = int(request.match_info["message"])
         except ValueError:
             raise web.HTTPNotFound()
+        kept = favs.KEPT / f"{message}.jpg"
+        if message not in cache and kept.exists():  # the message was deleted from Telegram after favoriting
+            cache[message] = favs.preview(kept.read_bytes(), side, "JPEG")
         if message not in cache:
-            found = await live.client.get_messages("me", ids=message)
+            found = await live.client.get_messages(live.chat, ids=message)
             video = bool(found) and favs.is_video(found)
             if not found or not found.file or not ((found.file.mime_type or "").startswith("image/") or video):
                 raise web.HTTPNotFound()
@@ -585,7 +639,7 @@ def make_app(live, token):
             number = int(request.match_info["message"])
         except ValueError:
             raise web.HTTPNotFound()
-        found = await live.client.get_messages("me", ids=number)
+        found = await live.client.get_messages(live.chat, ids=number)
         if not found or not favs.is_video(found):
             raise web.HTTPNotFound()
         response = web.StreamResponse(headers={"Content-Type": found.file.mime_type or "video/mp4",
@@ -632,7 +686,7 @@ def make_app(live, token):
                 user = "tweet" if user == "i" else re.sub(r"[^\w-]", "_", user)
                 return [(f"{user}_{tweet}_{number}{PurePosixPath(urlsplit(url).path).suffix or '.jpg'}", content)
                         for number, (url, content) in enumerate(photos, 1)], None
-        message = await live.client.get_messages("me", ids=row["message"])
+        message = await live.client.get_messages(live.chat, ids=row["message"])
         if not message or not message.file or not (message.file.mime_type or "").startswith("image/"):
             return [], f"{problem}, and Telegram no longer has the image"
         return [(f"telegram_{row['message']}{message.file.ext or '.jpg'}", await message.download_media(bytes))], problem
@@ -643,7 +697,7 @@ def make_app(live, token):
         files, problems = [], []
         for number, url in enumerate(row["images"], 1):
             if url.startswith("/thumb/"):
-                message = await live.client.get_messages("me", ids=row["message"])
+                message = await live.client.get_messages(live.chat, ids=row["message"])
                 if message and message.file and ((message.file.mime_type or "").startswith("image/")
                                                  or favs.is_video(message)):  # a video goes in whole
                     files.append((f"telegram_{row['message']}{message.file.ext or '.jpg'}",
@@ -733,6 +787,21 @@ def make_app(live, token):
             raise web.HTTPNotFound()
         raise web.HTTPFound(url)
 
+    async def fluffle_thumb(request):
+        """A Fluffle thumbnail, fetched here so the browser's blockers can't stop it. Only Fluffle's own host."""
+        path = request.match_info["path"]
+        if not re.fullmatch(r"[\w/.-]+", path) or ".." in path:
+            raise web.HTTPNotFound()
+        if path not in live.fluffle_thumbs:
+            try:
+                response = await live.http.get(f"https://content.fluffle.xyz/{path}")
+                response.raise_for_status()
+            except favs.FAILURES:
+                raise web.HTTPNotFound()
+            live.fluffle_thumbs[path] = (response.content, response.headers.get("content-type", "image/jpeg"))
+        body, kind = live.fluffle_thumbs[path]
+        return web.Response(body=body, content_type=kind.split(";")[0], headers={"Cache-Control": "max-age=86400"})
+
     async def fa_image(request):
         post = request.match_info["post"]
         if not post.isdigit() or not live.fa:
@@ -763,6 +832,7 @@ def make_app(live, token):
     app.router.add_get(r"/video/{message}", video)
     app.router.add_get(r"/e621/{post}", e621_preview)
     app.router.add_get(r"/fa/{post}", fa_image)
+    app.router.add_get(r"/fluffle/{path:.+}", fluffle_thumb)
     app.router.add_get("/twitter.zip", zip_of("twitter", "twitter.zip", twitter_files,
                                               "Not downloaded from X or Bluesky:"))
     app.router.add_get("/no-match.zip", zip_of("no_match", "no-match.zip", miss_files, "Not downloaded:", mark_downloaded=True))
@@ -771,8 +841,10 @@ def make_app(live, token):
     return app
 
 
-async def serve(client, http, config):
-    live = Live(client, http, config)
+async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
+    global POINTER
+    POINTER = favs.RESULTS.with_name(POINTER.name)  # the chat's own folder, or this one for Saved Messages
+    live = Live(client, http, config, chat, chat_name)
     await live.refresh_progress()
     requests = set()
 
@@ -796,7 +868,11 @@ async def serve(client, http, config):
     webbrowser.open(url)
     # Ctrl+C ends the wait instead of interrupting the loop, so a second press can't cut the shutdown short.
     stop = asyncio.Event()
-    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop.set)
+    loop = asyncio.get_running_loop()
+    try:
+        loop.add_signal_handler(signal.SIGINT, stop.set)
+    except NotImplementedError:  # Windows has no loop signal handlers; a plain one hands the press to the loop
+        signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(stop.set))
     try:
         await stop.wait()
         print("Stopping…")

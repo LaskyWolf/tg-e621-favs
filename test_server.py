@@ -64,7 +64,7 @@ class FakeLive(server.Live):
             async def image_url(self, post):
                 return f"https://d.furaffinity.net/art/someone/{post}.png"
 
-        self.fa, self.fa_off, self.fa_images = FurAffinity(), None, {}
+        self.fa, self.fa_off, self.fa_images, self.fluffle_thumbs = FurAffinity(), None, {}, {}
 
     def put_fa_match(self):
         self.put({"message": 3, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
@@ -185,6 +185,44 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 404})).status, 404)
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": "9"})).status, 400)
         self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10)])
+
+    async def test_favoriting_deletes_the_message_from_telegram_and_its_card_keeps_the_picture(self):
+        out = io.BytesIO()
+        server.favs.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                if deleted:
+                    return None
+
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+            async def delete_messages(self, chat, ids):
+                deleted.append((chat, ids))
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(deleted, [("channel", [1])])
+            self.assertIn(server.DELETED_NOTE, self.live.rows[1]["notes"])
+            self.assertIn('"deleted": true', favs.RESULTS.read_text())
+            response = await self.client.get("/thumb/1", headers=HOST)
+            self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
+
+    async def test_nothing_is_deleted_unless_config_asks(self):
+        class Client:
+            async def get_messages(self, chat, ids):
+                raise AssertionError("Telegram should not be asked")
+
+        self.live.client = Client()
+        self.assertEqual((await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})).status, 200)
+        self.assertNotIn("deleted", self.live.rows[1])
 
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
@@ -438,6 +476,14 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                                     "state": "would_favorite"}]})
         self.assertEqual(self.live.rows[80]["outcome"], "favorited")
         self.assertEqual(self.live.counts()["would_favorite"], before)
+
+    async def test_a_submission_deleted_from_fur_affinity_does_not_break_the_counts(self):
+        self.live.put({"message": 92, "date": None, "apply": False, "outcome": "favorited", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "92", "via": "fluffle", "score": 0.9, "trusted": True, "state": "favorited"},
+                                   {"post": "93", "via": "fluffle", "score": 0.95, "trusted": True,
+                                    "site": "furaffinity", "state": "gone"}]})
+        self.assertEqual(self.live.counts()["gone"], 1)
 
     async def test_a_fur_affinity_copy_stops_waiting_once_the_picture_is_in_e621_favorites(self):
         e621 = {"post": "7", "via": "fluffle", "score": 0.88, "trusted": False, "state": "favorited"}

@@ -506,6 +506,24 @@ a.primary:hover {
   background: #e2ddd2;
 }
 
+.pic-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Where the picture above comes from: Telegram, e621, Fur Affinity… */
+.pic-from {
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-muted);
+}
+
 .pic-empty,
 .pic-missing {
   display: grid;
