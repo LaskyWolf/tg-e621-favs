@@ -26,6 +26,7 @@ from telethon.errors import RPCError
 from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl, MessageMediaWebPage
 from telethon.utils import get_display_name, get_peer_id
 
+from furaffinity import SITE as FA_SITE
 from furaffinity import Unavailable, fa_post_id
 
 HERE = Path(__file__).resolve().parent
@@ -693,10 +694,13 @@ def print_result(result):
         print(f"message {number}: failed, will retry next run ({result['error']})", file=sys.stderr)
         return
     words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites",
-             "skipped": "skipped before, left alone", "undone": "undone before, left alone"}
+             "skipped": "skipped before, left alone", "undone": "undone before, left alone",
+             "gone": "no longer on the site"}
     for found in result["matches"]:
         probable = "" if found["trusted"] else " (probable, check it)"
-        print(f"message {number}: {words[found['state']]} {E621}/posts/{found['post']}{probable}")
+        on_fa = found.get("site") == "furaffinity"
+        url = f"{FA_SITE}/view/{found['post']}/" if on_fa else f"{E621}/posts/{found['post']}"
+        print(f"message {number}: {words[found['state']]} {url}{probable}")
     if result["missed"]:
         print(f"message {number}: {result['missed']} without a trusted e621 match")
     for note in result["notes"]:

@@ -659,6 +659,18 @@ class Flow(unittest.TestCase):
             favs.print_result(self.rows[0])
         self.assertIn("skipped before", printed.call_args_list[0].args[0])
 
+    def test_the_terminal_links_each_post_on_its_own_site(self):
+        result = {"message": 1, "outcome": "would_favorite", "missed": 0, "notes": [],
+                  "matches": [{"post": "7", "trusted": True, "state": "favorited"},
+                              {"post": "8", "trusted": False, "state": "would_favorite", "site": "furaffinity"},
+                              {"post": "9", "trusted": True, "state": "gone", "site": "furaffinity"}]}
+        with mock.patch("builtins.print") as printed:
+            favs.print_result(result)
+        self.assertEqual([call.args[0] for call in printed.call_args_list], [
+            "message 1: favorited https://e621.net/posts/7",
+            "message 1: would favorite https://www.furaffinity.net/view/8/ (probable, check it)",
+            "message 1: no longer on the site https://www.furaffinity.net/view/9/"])
+
     def test_saucenao_searches_only_what_fluffle_missed(self):
         def handler(request):
             if request.url.host == "api.fluffle.xyz":

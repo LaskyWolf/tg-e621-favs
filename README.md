@@ -77,6 +77,14 @@ Messages checked before this was on, or before it covered posts already in your 
 
 Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
 
+What is kept of a deleted message:
+
+| In the message | Kept |
+|---|---|
+| Image | The file as it was sent, in `kept/originals/`, and a copy up to 1600 px in `kept/` for the card. If the original can't be saved, the message stays in Telegram |
+| Video or GIF | Only its preview picture: the video itself is on e621 or Fur Affinity |
+| Image over 50 MB | Nothing: it is too large to be searched, so its message is deleted only when a link in it is in your favorites |
+
 ## Fur Affinity
 
 **Favorite on FA** and **Undo** open a Fur Affinity browser window. Complete the Cloudflare check if it appears. On your first use, sign in to Fur Affinity in that window. It keeps its own login for later. The card updates after the window confirms the change. Close the window to stop waiting.
