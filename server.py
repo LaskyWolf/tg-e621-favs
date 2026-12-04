@@ -101,7 +101,7 @@ class Live:
     def load_previews(self):
         if not favs.PREVIEWS.exists():
             return
-        for line in favs.PREVIEWS.read_text().splitlines():
+        for line in favs.PREVIEWS.read_text(encoding="utf-8").splitlines():
             try:
                 found = json.loads(line)
                 self.previews[found["post"]] = found["urls"]
@@ -114,13 +114,13 @@ class Live:
         for post in new:
             post_found = found.get(post)
             self.previews[post] = post_found and {"preview": post_found["preview"], "large": post_found["large"]}
-        with favs.PREVIEWS.open("a") as out:
+        with favs.PREVIEWS.open("a", encoding="utf-8") as out:
             out.writelines(json.dumps({"post": post, "urls": self.previews[post]}) + "\n" for post in new)
 
     def load_history(self):
         if not favs.RESULTS.exists():
             return
-        for line in favs.RESULTS.read_text().splitlines():
+        for line in favs.RESULTS.read_text(encoding="utf-8").splitlines():
             try:
                 row = json.loads(line)
             except ValueError:
@@ -228,7 +228,7 @@ class Live:
             raise
 
     def record_downloaded(self, message):
-        with favs.RESULTS.open("a") as out:
+        with favs.RESULTS.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"message": message, "downloaded": True}) + "\n")
         self.set_downloaded(message)
 
@@ -243,7 +243,7 @@ class Live:
                 if any(found["post"] == post and found.get("site") == site for found in row["matches"])]
 
     def record_choice(self, message, post, state, auto=False, site=None):
-        with favs.RESULTS.open("a") as out:
+        with favs.RESULTS.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"message": message, "post": post, "site": site, "state": state,
                                   **({"auto": True} if auto else {})}) + "\n")
         self.set_state(message, post, state, auto, site)

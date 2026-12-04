@@ -162,6 +162,17 @@ class Parsing(unittest.TestCase):
             self.assertEqual(max(picture.size), favs.PREVIEW_SIDE)
 
 
+class Config(unittest.TestCase):
+    def test_config_with_accents_emoji_and_a_notepad_bom_is_read_as_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.json"
+            values = {"telegram_api_id": 1, "telegram_api_hash": "h", "e621_username": "u", "e621_api_key": "k",
+                      "telegram_chat": "Preferiti àè 🦊"}
+            config.write_bytes(b"\xef\xbb\xbf" + json.dumps(values, ensure_ascii=False).encode("utf-8"))
+            with mock.patch.object(favs, "CONFIG", config):
+                self.assertEqual(favs.load_config()["telegram_chat"], "Preferiti àè 🦊")
+
+
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
            refused=None, delete=None):

@@ -91,7 +91,6 @@ export async function fetchState(after: number): Promise<State> {
   return response.json() as Promise<State>;
 }
 
-/** `done`: a Fur Affinity post you favorited yourself on the site. */
 /** The number someone typed, without a leading # or spaces; null when it isn't a number. */
 export function searchNumber(text: string): string | null {
   const wanted = text.trim().replace(/^#/, "");
@@ -109,6 +108,7 @@ export async function findRows(wanted: string): Promise<Row[]> {
   return ((await response.json()) as { rows: Row[] }).rows;
 }
 
+/** `done`: a Fur Affinity post you favorited yourself on the site. */
 export type Choice = "favorite" | "skip" | "undo" | "done";
 
 /** `misses`: search the earlier misses again instead of continuing with new messages. `clear`: delete from
@@ -147,7 +147,6 @@ export function mergeRows(current: Row[], changed: Row[]): Row[] {
  * didn't see. The tiny addition keeps 0.29 at 29, which floating point stores as 28.999…. */
 export const percent = (fraction: number) => Math.floor(fraction * 1000 + 1e-6) / 10;
 
-/** The download of every Twitter-only row except the left-out messages. */
 /** The tabs whose pictures download as one zip. */
 export const zipped = { twitter: "/twitter.zip", no_match: "/no-match.zip" } as const;
 

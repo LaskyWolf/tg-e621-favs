@@ -629,7 +629,7 @@ async def clear_message(client, chat, number):
 
 
 def record_deleted(number):
-    with RESULTS.open("a") as out:
+    with RESULTS.open("a", encoding="utf-8") as out:
         out.write(json.dumps({"message": number, "deleted": True}) + "\n")
 
 
@@ -717,7 +717,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
     position_path = POSITION if position_path is DEFAULT else position_path
     results_path = RESULTS if results_path is DEFAULT else results_path
     remember = apply if remember is None else remember
-    seen = set(seen_path.read_text().split()) if seen_path and seen_path.exists() else set()
+    seen = set(seen_path.read_text(encoding="utf-8").split()) if seen_path and seen_path.exists() else set()
     e621 = e621 or E621Account(http, config)
     sauce = sauce or SauceNAO(config.get("saucenao_api_key"))
     thumbs = {} if thumbs is None else thumbs
@@ -737,7 +737,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
             finished.remove(last)
         if last is not None:
             temporary = position_path.with_suffix(".tmp")
-            temporary.write_text(f"{last}\n")
+            temporary.write_text(f"{last}\n", encoding="utf-8")
             os.replace(temporary, position_path)  # a crash mid-write can't damage the position
 
     def record(message, result):
@@ -745,7 +745,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
                   "apply": apply, **result}
         report(result)
         if results_path:
-            with results_path.open("a") as out:
+            with results_path.open("a", encoding="utf-8") as out:
                 out.write(json.dumps(result) + "\n")
 
     asked = {}  # (site, post) → the task deciding it, so a post saved in several messages is asked about once
@@ -819,7 +819,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
             except FAILURES as error:
                 notice(f"Message {message.id} stays in Telegram: {error}")
         if remember:
-            with seen_path.open("a") as out:
+            with seen_path.open("a", encoding="utf-8") as out:
                 out.write(f"{message.id}\n")
         finish(message.id)
 
@@ -843,7 +843,7 @@ def read_position(path=None):
     if not path.exists():
         return 0
     try:
-        return int(path.read_text())
+        return int(path.read_text(encoding="utf-8"))
     except ValueError:
         sys.exit(f"{path.name} should hold one message number. Delete it to start from the oldest message.")
 
@@ -880,7 +880,7 @@ async def chat_of(client, wanted):
 
 def load_config():
     try:
-        config = json.loads(CONFIG.read_text())
+        config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))  # -sig: Notepad may start it with a BOM
     except FileNotFoundError:
         sys.exit("config.json is missing. Copy config.example.json to config.json and fill it in.")
     except ValueError as error:
