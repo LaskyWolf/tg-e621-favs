@@ -24,6 +24,19 @@ TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when i
 ANY_SITE = object()
 POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
 DELETED_NOTE = "Deleted from Telegram after favoriting or skipping"
+
+
+def cause(error):
+    """The error worth showing: a task group's own error only says how many it holds, so the first one inside."""
+    while isinstance(error, BaseExceptionGroup) and error.exceptions:
+        error = error.exceptions[0]
+    return error
+
+
+def lost_telegram(error):
+    """Whether Telegram stopped answering: Telethon gives up after its retries with this ValueError."""
+    return isinstance(error, ConnectionError) or (isinstance(error, ValueError)
+                                                  and str(error).startswith("Request was unsuccessful"))
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
 THUMB_CACHE = 3000
 FULL_CACHE = 20
@@ -240,9 +253,10 @@ class Live:
 
         def deleted():
             count = sum(bool(self.rows[message].get("deleted")) for message in messages)
-            return f"{count} favorited {'message' if count == 1 else 'messages'}"
+            return f"{count} {'message' if count == 1 else 'messages'}"
 
         try:
+            await self.reconnect()
             for message in messages:
                 await self.clear_done([message])
                 self.done += 1
@@ -250,8 +264,7 @@ class Live:
         except asyncio.CancelledError:
             self.notice(f"Stopped after deleting {deleted()}.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
-            self.notice(f"Deleting stopped after {deleted()} with an error: {error}")
-            raise
+            self.stopped(f"Deleting stopped after {deleted()}", error)
 
     def record_downloaded(self, message):
         with favs.RESULTS.open("a", encoding="utf-8") as out:
@@ -332,8 +345,7 @@ class Live:
         except asyncio.CancelledError:
             self.notice(f"Stopped auto-favoriting after {added}.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
-            self.notice(f"Auto-favoriting stopped after {added} with an error: {error}")
-            raise
+            self.stopped(f"Auto-favoriting stopped after {added}", error)
 
     async def show_in_telegram(self, message):
         """Replies to a saved message in its own chat, so tapping the quote in Telegram jumps to it.
@@ -432,6 +444,7 @@ class Live:
                     yield message
 
         try:
+            await self.reconnect()
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
@@ -440,15 +453,11 @@ class Live:
         except asyncio.CancelledError:
             self.notice("Stopped checking misses.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
-            self.notice(f"Checking misses stopped with an error: {error}")
-            raise
+            self.stopped("Checking misses stopped", error)
 
     async def check_videos(self):
         """Searches the videos and GIFs saved before videos were searched; ones already on the page are skipped."""
         kinds = (InputMessagesFilterVideo, InputMessagesFilterGif)
-        # The progress bar counts videos for this job, so a long check shows it is moving.
-        self.total = sum([(await self.client.get_messages(self.chat, limit=0, filter=kind())).total for kind in kinds])
-        self.done = 0
 
         async def messages():
             for kind in kinds:
@@ -458,6 +467,11 @@ class Live:
                         yield message
 
         try:
+            await self.reconnect()
+            # The progress bar counts videos for this job, so a long check shows it is moving.
+            self.total = sum([(await self.client.get_messages(self.chat, limit=0, filter=kind())).total
+                              for kind in kinds])
+            self.done = 0
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
@@ -466,11 +480,27 @@ class Live:
         except asyncio.CancelledError:
             self.notice("Stopped checking videos.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
-            self.notice(f"Checking videos stopped with an error: {error}")
-            raise
+            self.stopped("Checking videos stopped", error)
+
+    async def reconnect(self):
+        """After a long outage Telethon gives up and stays disconnected; each job connects it again first."""
+        if not self.client.is_connected():
+            await self.client.connect()
+
+    def stopped(self, text, error):
+        """Tells the page why a job stopped. Telegram not answering ends there, since pressing the button again
+        goes on; any other error is raised again, so its details reach the terminal."""
+        reason = cause(error)
+        if lost_telegram(reason):
+            self.notice(f"{text}: Telegram stopped answering ({reason}). Try again in a moment; "
+                        "it goes on from where it stopped.")
+            return
+        self.notice(f"{text} with an error: {reason}")
+        raise error
 
     async def run(self):
         try:
+            await self.reconnect()
             await self.refresh_progress()
             position = favs.read_position()
 
@@ -487,8 +517,7 @@ class Live:
         except asyncio.CancelledError:
             self.notice("Stopped. Start again to continue from the same place.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
-            self.notice(f"The run stopped with an error: {error}")
-            raise
+            self.stopped("The run stopped", error)
 
     def state(self, after):
         changed = sorted((row for row in self.rows.values() if row["seq"] > after), key=lambda row: row["seq"])

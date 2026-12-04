@@ -74,6 +74,9 @@ class FakeLive(server.Live):
                   "matches": [{"post": "9", "via": "fluffle", "score": 0.95, "trusted": False,
                                "site": "furaffinity", "state": "would_favorite"}]})
 
+    async def reconnect(self):
+        pass
+
     async def run(self):
         self.ran = "messages"
         await asyncio.Event().wait()
@@ -119,6 +122,32 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/api/start", {})).status, 409)
         state = await (await self.post("/api/stop", {})).json()
         self.assertFalse(state["running"])
+
+    async def test_telegram_not_answering_stops_a_job_with_a_plain_notice(self):
+        gave_up = ValueError("Request was unsuccessful 11 time(s)")
+        self.live.stopped("The run stopped", ExceptionGroup("unhandled errors in a TaskGroup", [gave_up]))
+        self.assertIn("The run stopped: Telegram stopped answering (Request was unsuccessful 11 time(s))",
+                      self.live.notices[-1])
+        bug = ExceptionGroup("unhandled errors in a TaskGroup", [KeyError("matches")])
+        with self.assertRaises(ExceptionGroup):  # anything else still reaches the terminal
+            self.live.stopped("The run stopped", bug)
+        self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
+
+    async def test_each_job_connects_telegram_again_after_it_gave_up(self):
+        class Client:
+            connected, connects = False, 0
+
+            def is_connected(self):
+                return self.connected
+
+            async def connect(self):
+                self.connects += 1
+                self.connected = True
+
+        self.live.client = Client()
+        await server.Live.reconnect(self.live)
+        await server.Live.reconnect(self.live)
+        self.assertEqual(self.live.client.connects, 1)
 
     async def test_start_can_check_the_misses_again_instead(self):
         await self.post("/api/start", {"misses": True})

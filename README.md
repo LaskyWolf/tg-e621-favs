@@ -127,6 +127,7 @@ Favorite for real:
 Messages are handled from oldest to newest. The next check on the page, or the next `--apply` run, continues from where the last one stopped, then picks up anything you saved since. A terminal run without `--apply` is only a preview and moves nothing forward.
 
 - `position.txt` holds the message to continue after. It stops before a message that failed, so the next run retries it.
+- When Telegram stops answering for a while (about half a minute of retries), the check stops with the notice "Telegram stopped answering". Press **Start** again a moment later: it connects to Telegram again and continues from the same place, without restarting the program.
 - `seen.txt` lists finished messages, so nothing is searched twice.
 - `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs. It only grows, and is read whole at each start: a few MB are read in a moment. Compacting it, with a backup first, is a possible future improvement for chats of tens of thousands of messages.
 - `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. Past 1 MB it becomes `log.old.txt`.
