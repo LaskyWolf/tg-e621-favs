@@ -9,6 +9,7 @@ from unittest import mock
 
 import httpx
 from aiohttp.test_utils import TestClient, TestServer
+from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, MessageDeleteForbiddenError
 
 import favs
 import server
@@ -186,6 +187,63 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": "9"})).status, 400)
         self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10)])
 
+    async def test_show_in_telegram_gets_past_a_damaged_pointer_and_a_reply_it_cannot_delete(self):
+        calls = []
+
+        class Client:
+            refuse_send = False
+
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids)
+
+            async def delete_messages(self, chat, ids):
+                calls.append(("delete", ids))
+                raise MessageDeleteForbiddenError(request=None)
+
+            async def send_message(self, chat, text, reply_to):
+                if self.refuse_send:
+                    raise ChatWriteForbiddenError(request=None)
+                calls.append(("reply", reply_to))
+                return SimpleNamespace(id=100 + len(calls))
+
+        self.live.client = Client()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "POINTER", Path(folder) / "p.txt"):
+            server.POINTER.write_text("not a number")
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 9})).status, 200)
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 10})).status, 200)
+            self.live.client.refuse_send = True
+            response = await self.post("/api/show-in-telegram", {"message": 11})
+            self.assertEqual(response.status, 502)
+            self.assertIn("Telegram didn't take it", await response.text())
+        self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10), ("delete", [103])])
+
+    async def test_a_telegram_refusal_shows_a_missing_picture_or_video_not_a_server_error(self):
+        class Client:
+            async def get_messages(self, chat, ids):
+                raise FileReferenceExpiredError(request=None)
+
+        self.live.client = Client()
+        for address in ("/thumb/5", "/full/5", "/video/5"):
+            self.assertEqual((await self.client.get(address, headers=HOST)).status, 404, address)
+
+    async def test_a_video_that_telegram_stops_sending_just_ends(self):
+        video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return video
+
+            async def iter_download(self, document):
+                yield b"abc"
+                raise FileReferenceExpiredError(request=None)
+
+        self.live.client = Client()
+        response = await self.client.get("/video/9", headers=HOST)
+        self.assertEqual(response.status, 200)
+        with self.assertRaises(Exception):  # the player sees the video end early, the server stays up
+            await response.read()
+        self.assertEqual((await self.client.get("/api/state", headers=HOST)).status, 200)
+
     async def test_favoriting_deletes_the_message_from_telegram_and_its_card_keeps_the_picture(self):
         out = io.BytesIO()
         server.favs.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
@@ -329,7 +387,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.live.client = Client()
         for message, tweet in ((10, 5), (11, 404), (12, 6), (13, 5)):
             self.put_twitter_find(message, tweet)
-        response = await self.client.get("/twitter.zip?skip=12", headers=HOST)
+        selection = (await (await self.post("/api/zip-selection", {"skip": [12]})).json())["selection"]
+        response = await self.client.get(f"/twitter.zip?selection={selection}", headers=HOST)
         self.assertEqual(response.headers["Content-Type"], "application/zip")
         archive = zipfile.ZipFile(io.BytesIO(await response.read()))
         self.assertEqual(archive.namelist(), ["artist_5_1.jpg", "artist_5_2.jpg", "telegram_11.jpg", "not downloaded.txt"])
@@ -388,6 +447,45 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def test_a_download_selection_must_be_known_and_well_formed(self):
         self.assertEqual((await self.post("/api/zip-selection", {"skip": "1,2"})).status, 400)
         self.assertEqual((await self.client.get("/no-match.zip?selection=nope", headers=HOST)).status, 400)
+
+    async def test_a_zip_needs_a_selection_the_page_made_so_other_sites_cannot_start_one(self):
+        self.live.put({"message": 20, "date": None, "apply": False, "outcome": "no_match", "source": "photo",
+                       "images": ["/thumb/20"], "matches": [], "closest": None, "missed": 1, "notes": []})
+        for address in ("/no-match.zip", "/no-match.zip?skip=1", "/twitter.zip"):
+            self.assertEqual((await self.client.get(address, headers=HOST)).status, 400, address)
+        self.assertEqual(self.live.rows[20]["outcome"], "no_match")
+
+    async def test_a_telegram_refusal_leaves_only_that_message_out_of_a_zip(self):
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            def __init__(self, number):
+                self.number = number
+
+            async def download_media(self, _):
+                if self.number == 21:
+                    raise FileReferenceExpiredError(request=None)
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message(ids)
+
+        self.live.client = Client()
+        for message in (20, 21, 22):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "no_match",
+                           "source": "photo", "images": [f"/thumb/{message}"], "matches": [], "closest": None,
+                           "missed": 1, "notes": []})
+        selection = (await (await self.post("/api/zip-selection", {"skip": []})).json())["selection"]
+        response = await self.client.get(f"/no-match.zip?selection={selection}", headers=HOST)
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["telegram_20.jpg", "telegram_22.jpg", "not downloaded.txt"])
+        self.assertIn("Message #21: Telegram could not send it", archive.read("not downloaded.txt").decode())
+        self.assertEqual({m: self.live.rows[m]["outcome"] for m in (20, 21, 22)},
+                         {20: "downloaded", 21: "no_match", 22: "downloaded"})
 
     async def test_auto_favorites_the_waiting_near_copies_of_well_liked_posts(self):
         self.live.e621_posts = {"30": {"favorited": False, "score": 150},

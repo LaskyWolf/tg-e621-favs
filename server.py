@@ -310,10 +310,17 @@ class Live:
         The previous reply is deleted first, so they don't pile up."""
         if not await self.client.get_messages(self.chat, ids=message):
             raise LookupError(f"Telegram no longer has message {message}")
-        if POINTER.exists():
-            await self.client.delete_messages(self.chat, [int(POINTER.read_text())])
+        try:
+            previous = int(POINTER.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # no reply yet, or a damaged file: it is written again below
+            previous = None
+        if previous:
+            try:
+                await self.client.delete_messages(self.chat, [previous])
+            except favs.FAILURES:
+                pass  # already deleted by hand, for example; the new reply still goes out
         sent = await self.client.send_message(self.chat, "↑ found with Telegram Like bot", reply_to=message)
-        POINTER.write_text(f"{sent.id}\n")
+        POINTER.write_text(f"{sent.id}\n", encoding="utf-8")
 
     def mark_fa_done(self, post):
         """A Fur Affinity post was favorited in the browser: every waiting card of it becomes "already".
@@ -588,6 +595,8 @@ def make_app(live, token):
             await live.show_in_telegram(message)
         except LookupError as error:
             raise web.HTTPNotFound(text=str(error))
+        except favs.FAILURES as error:
+            raise web.HTTPBadGateway(text=f"Telegram didn't take it: {error}")
         live.notice(f"Open {live.chat_name} in Telegram and tap the quote in the newest message.")
         return web.json_response(live.state(live.seq))
 
@@ -644,21 +653,21 @@ def make_app(live, token):
         except ValueError:
             raise web.HTTPNotFound()
         kept = favs.KEPT / f"{message}.jpg"
-        if message not in cache and kept.exists():  # the message was deleted from Telegram after favoriting
-            cache[message] = await favs.preview_later(kept.read_bytes(), side, "JPEG")
-        if message not in cache:
-            found = await live.client.get_messages(live.chat, ids=message)
-            video = bool(found) and favs.is_video(found)
-            if not found or not found.file or not ((found.file.mime_type or "").startswith("image/") or video):
-                raise web.HTTPNotFound()
-            try:
+        try:
+            if message not in cache and kept.exists():  # the message was deleted from Telegram after favoriting
+                cache[message] = await favs.preview_later(kept.read_bytes(), side, "JPEG")
+            if message not in cache:
+                found = await live.client.get_messages(live.chat, ids=message)
+                video = bool(found) and favs.is_video(found)
+                if not found or not found.file or not ((found.file.mime_type or "").startswith("image/") or video):
+                    raise web.HTTPNotFound()
                 # A video shows the preview picture Telegram keeps for it.
                 image = await found.download_media(bytes, thumb=-1) if video else await found.download_media(bytes)
                 if not image:
                     raise web.HTTPNotFound()
                 cache[message] = await favs.preview_later(image, side, "JPEG")
-            except favs.FAILURES:
-                raise web.HTTPNotFound()
+        except favs.FAILURES:  # Telegram refused it, or the picture is damaged
+            raise web.HTTPNotFound()
         return web.Response(body=cache[message], content_type="image/jpeg",
                             headers={"Cache-Control": "max-age=86400"})
 
@@ -671,14 +680,22 @@ def make_app(live, token):
             number = int(request.match_info["message"])
         except ValueError:
             raise web.HTTPNotFound()
-        found = await live.client.get_messages(live.chat, ids=number)
+        try:
+            found = await live.client.get_messages(live.chat, ids=number)
+        except favs.FAILURES:
+            raise web.HTTPNotFound()
         if not found or not favs.is_video(found):
             raise web.HTTPNotFound()
         response = web.StreamResponse(headers={"Content-Type": found.file.mime_type or "video/mp4",
                                                "Content-Length": str(found.file.size)})
         await response.prepare(request)
-        async for chunk in live.client.iter_download(found.document):
-            await response.write(chunk)
+        try:
+            async for chunk in live.client.iter_download(found.document):
+                await response.write(chunk)
+        except favs.FAILURES:  # Telegram stopped sending, or the player was closed: the video just ends
+            if request.transport:  # closed, or the player would wait forever for the size it was promised
+                request.transport.close()
+            return response
         await response.write_eof()
         return response
 
@@ -765,14 +782,13 @@ def make_app(live, token):
 
     def zip_of(outcome, name, files_of, heading, mark_downloaded=False):
         async def send(request):
-            """Every row with this outcome except the messages left out (?selection=, or ?skip=1,2 for a few),
-            as one zip sent while it is made."""
-            if "selection" in request.query:
-                skip = selections.get(request.query["selection"])
-                if skip is None:
-                    raise web.HTTPBadRequest(text="This selection is gone. Press Download again on the page.")
-            else:
-                skip = {int(part) for part in request.query.get("skip", "").split(",") if part.isdigit()}
+            """Every row with this outcome except the messages left out, as one zip sent while it is made.
+
+            Only for a ?selection= the page asked for with its token: a plain address could be opened by any
+            other site, and the no-match zip marks its rows downloaded."""
+            skip = selections.get(request.query.get("selection", ""))
+            if skip is None:
+                raise web.HTTPBadRequest(text="This selection is gone. Press Download again on the page.")
             rows = [row for message, row in sorted(live.rows.items())
                     if row["outcome"] == outcome and message not in skip]
             response = web.StreamResponse(headers={"Content-Type": "application/zip",
@@ -784,7 +800,10 @@ def make_app(live, token):
             downloaded = []
             with zipfile.ZipFile(out, "w") as archive:
                 for row in rows:
-                    files, problem = await files_of(row)
+                    try:
+                        files, problem = await files_of(row)
+                    except favs.FAILURES as error:  # sent without it; the zip goes on with the others
+                        files, problem = [], f"Telegram could not send it ({error})"
                     if files:
                         downloaded.append(row["message"])
                     if problem:
