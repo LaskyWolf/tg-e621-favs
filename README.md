@@ -16,7 +16,16 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 
 Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos are searched.
 
-## Setup
+## Install
+
+Download the installer from the [latest release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
+
+- **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights.
+- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Telegram Like bot* from the menu.
+
+The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program. Building the packages yourself: see [desktop/README.md](desktop/README.md).
+
+## Setup (from source)
 
 You need Python 3.11 or newer and Node.js 22.12 or newer.
 

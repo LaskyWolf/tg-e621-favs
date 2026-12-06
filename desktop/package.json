@@ -1,0 +1,20 @@
+{
+  "name": "telegram-like-bot",
+  "productName": "Telegram Like bot",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Telegram Like bot",
+  "author": "LaskyWolf",
+  "main": "main.cjs",
+  "scripts": {
+    "postinstall": "install-electron",
+    "start": "electron .",
+    "test": "node --test backend.test.cjs",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "44.9.3",
+    "electron-builder": "26.18.0"
+  }
+}

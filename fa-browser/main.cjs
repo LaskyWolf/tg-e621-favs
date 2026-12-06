@@ -5,7 +5,8 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { submissionState, sitePage } = require("./submission.cjs");
 
 app.setName("tg-e621-favs Fur Affinity");
-const [post, action] = process.argv.slice(2);
+// The desktop app starts this window as `<program> --fa-window <post> <action>`.
+const [post, action] = process.argv.slice(2).filter((arg) => arg !== "--fa-window");
 const submission = `https://www.furaffinity.net/view/${post}/`;
 const title = "Fur Affinity · Complete any browser check or sign in";
 

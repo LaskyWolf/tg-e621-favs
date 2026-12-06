@@ -1,0 +1,32 @@
+appId: io.github.LaskyWolf.TelegramLikeBot
+productName: Telegram Like bot
+directories:
+  output: dist
+  buildResources: build-resources
+# The Fur Affinity window lives in ../fa-browser and is run by main.cjs with --fa-window.
+files:
+  - main.cjs
+  - app.cjs
+  - backend.cjs
+  - build-resources/icon.png
+  - from: ../fa-browser
+    to: fa-browser
+    filter: [main.cjs, submission.cjs]
+# The PyInstaller folder: build it first (see README.md).
+extraResources:
+  - from: build/backend/favs
+    to: backend
+win:
+  target:
+    - target: nsis
+      arch: x64
+  icon: build-resources/icon.png
+  artifactName: TelegramLikeBot-Setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+linux:
+  # Flatpak packs the unpacked folder itself (flatpak/build.sh).
+  target: dir
+  executableName: telegram-like-bot
+  icon: build-resources/icon.png

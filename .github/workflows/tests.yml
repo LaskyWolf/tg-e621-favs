@@ -42,3 +42,5 @@ jobs:
         working-directory: web
       - name: Fur Affinity window
         run: node --test fa-browser/submission.test.cjs
+      - name: Desktop app starting the backend
+        run: node --test desktop/backend.test.cjs
