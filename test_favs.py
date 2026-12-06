@@ -60,11 +60,6 @@ async def stream(items):
         yield item
 
 
-def sauce(similarity="96", **data):
-    return {"header": {"status": 0, "long_remaining": 42},
-            "results": [{"header": {"similarity": similarity}, "data": data}]}
-
-
 def fluffle(url="https://e621.net/posts/7", match="exact", distance=0.95, platform="e621"):
     return {"results": [{"url": url, "match": match, "distance": distance, "platform": platform}]}
 
@@ -123,22 +118,6 @@ class Parsing(unittest.TestCase):
         body = {"results": [fluffle("https://e621.net/posts/1", distance=0.93)["results"][0],
                             fluffle("https://e621.net/posts/2", distance=0.98)["results"][0]]}
         self.assertEqual(favs.fluffle_result(body)[0]["post"], "2")
-
-    def test_saucenao_needs_90_percent_and_an_e621_post(self):
-        self.assertEqual(favs.saucenao_result(sauce(e621_id=7))[0]["post"], "7")
-        self.assertEqual(favs.saucenao_result(sauce(ext_urls=["https://e621.net/posts/8"]))[0]["post"], "8")
-        found, closest, _ = favs.saucenao_result(sauce("89.9", e621_id=7))
-        self.assertIsNone(found)
-        self.assertEqual(closest["score"], 89.9)
-        self.assertEqual(favs.saucenao_result(sauce(danbooru_id=7)), (None, None, []))
-
-    def test_saucenao_reports_a_tweet_only_at_a_trusted_similarity(self):
-        urls = ["https://twitter.com/i/web/status/5"]
-        tweets = favs.saucenao_result(sauce("93", ext_urls=urls))[2]
-        self.assertEqual([(t["url"], t["via"], t["distance"]) for t in tweets], [(urls[0], "saucenao", 0.93)])
-        self.assertEqual(favs.saucenao_result(sauce("80", ext_urls=urls))[2], [])
-        with self.assertRaises(ValueError):
-            favs.saucenao_result({"header": {"status": -1}})
 
     def test_tweet_id_covers_x_and_its_embed_sites(self):
         for url in ("https://x.com/a/status/5", "https://twitter.com/a/status/5?s=20",
@@ -210,7 +189,7 @@ class Log(unittest.TestCase):
 
 
 class Flow(unittest.TestCase):
-    def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
+    def go(self, handler, messages, apply=True, workers=4, remember=None, auto=False, fa=False,
            refused=None, delete=None):
         self.requests = []
         self.rows = []
@@ -221,10 +200,9 @@ class Flow(unittest.TestCase):
 
         async def main():
             async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as http:
-                self.sauce = favs.SauceNAO(sauce_key, spacing=0, short_wait=0)
                 return await favs.run(stream(messages), http, CONFIG, apply, self.seen, self.position,
                                       workers=workers, e621=favs.E621Account(http, CONFIG, pause=0),
-                                      sauce=self.sauce, report=self.rows.append,
+                                      report=self.rows.append,
                                       results_path=self.results, notice=lambda _: None, remember=remember,
                                       auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
                                       refused=refused, delete=delete)
@@ -489,7 +467,7 @@ class Flow(unittest.TestCase):
                 return await favs.run(stream([message(i) for i in range(12)]), http, CONFIG, False,
                                       self.seen, self.position, workers=3,
                                       e621=favs.E621Account(http, CONFIG, pause=0), results_path=self.results,
-                                      sauce=favs.SauceNAO(None), report=lambda _: None)
+                                      report=lambda _: None)
 
         self.assertEqual(asyncio.run(main()), (0, 12, 0))
         self.assertEqual(peak, 3)
@@ -499,7 +477,7 @@ class Flow(unittest.TestCase):
         async def main():
             async with httpx.AsyncClient(transport=httpx.MockTransport(self.found)) as http:
                 return await favs.run(stream([message(1)]), http, CONFIG, False, None, self.position,
-                                      e621=favs.E621Account(http, CONFIG, pause=0), sauce=favs.SauceNAO(None),
+                                      e621=favs.E621Account(http, CONFIG, pause=0),
                                       report=lambda _: None, results_path=self.results, remember=False)
 
         self.assertEqual(asyncio.run(main()), (1, 0, 0))
@@ -681,32 +659,6 @@ class Flow(unittest.TestCase):
             "message 1: favorited https://e621.net/posts/7",
             "message 1: would favorite https://www.furaffinity.net/view/8/ (probable, check it)",
             "message 1: no longer on the site https://www.furaffinity.net/view/9/"])
-
-    def test_saucenao_searches_only_what_fluffle_missed(self):
-        def handler(request):
-            if request.url.host == "api.fluffle.xyz":
-                return httpx.Response(200, json=fluffle(match="unlikely", distance=0.4))
-            if request.url.host == "saucenao.com":
-                return httpx.Response(200, json=sauce(e621_id=9))
-            return self.found(request)
-
-        self.assertEqual(self.go(handler, [message(1)], sauce_key="fake-sauce"), (1, 0, 0))
-        search = [r for r in self.requests if r.url.host == "saucenao.com"][0]
-        self.assertNotIn("fake-sauce", str(search.url))
-        self.assertEqual(self.favorites()[0].content, b"post_id=9")
-        self.assertEqual(self.sauce.remaining, 42)
-
-    def test_saucenao_daily_limit_switches_it_off_and_says_so(self):
-        def handler(request):
-            if request.url.host == "api.fluffle.xyz":
-                return httpx.Response(200, json={"results": []})
-            if request.url.host == "saucenao.com":
-                return httpx.Response(429, json={"header": {"message": "Daily Search Limit Exceeded."}})
-            return self.found(request)
-
-        self.assertEqual(self.go(handler, [message(1), message(2)], sauce_key="k", workers=1), (0, 2, 0))
-        self.assertEqual(sum(r.url.host == "saucenao.com" for r in self.requests), 1)
-        self.assertIn("daily limit", self.rows[-1]["notes"][-1])
 
     def test_no_match_keeps_the_closest_candidate(self):
         def handler(request):
@@ -1013,30 +965,6 @@ class Retries(unittest.TestCase):
         self.assertTrue(self.favorite([httpx.Response(502), httpx.Response(422), already]))
         self.assertFalse(self.favorite([httpx.Response(422), already]))  # it was there before
 
-    def test_saucenao_never_repeats_a_search_whose_answer_was_lost(self):
-        def search(answers):
-            tries = []
-
-            def handler(request):
-                tries.append(request)
-                answer = answers[len(tries) - 1]
-                if isinstance(answer, Exception):
-                    raise answer
-                return httpx.Response(answer, json=sauce())
-
-            async def main():
-                async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-                    try:
-                        return await favs.SauceNAO("key", spacing=0, short_wait=0).search(http, b"png")
-                    except httpx.HTTPError as error:
-                        return error
-
-            return asyncio.run(main()), len(tries)
-
-        result, tries = search([httpx.ReadTimeout("slow")])
-        self.assertEqual((type(result), tries), (httpx.ReadTimeout, 1))  # it may have counted: not sent again
-        result, tries = search([httpx.ConnectError("down"), 503, 200])
-        self.assertEqual(tries, 3)  # never reached SauceNAO, or SauceNAO failed: tried again
 
 
 class Keeping(unittest.TestCase):
@@ -1110,10 +1038,10 @@ class Duplicates(unittest.TestCase):
             async with httpx.AsyncClient(transport=httpx.MockTransport(missing)) as http:
                 photo = message(1, data=drawing())
                 photo.photo = SimpleNamespace(id=55)
-                found["photo"] = await favs.look_up(photo, http, favs.SauceNAO(None), {})
+                found["photo"] = await favs.look_up(photo, http, {})
                 link = message(2, mime=None, urls=["https://e621.net/posts/7"])
                 link.photo = SimpleNamespace(id=56)  # a link's preview isn't searched, so it isn't kept
-                found["link"] = await favs.look_up(link, http, favs.SauceNAO(None), {})
+                found["link"] = await favs.look_up(link, http, {})
 
         asyncio.run(main())
         self.assertEqual(found["photo"]["file"], "photo:55")

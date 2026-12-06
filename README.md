@@ -34,7 +34,6 @@ Fill in `config.json`:
 
 - `telegram_api_id` and `telegram_api_hash`: create an app at [my.telegram.org](https://my.telegram.org).
 - `e621_username` and `e621_api_key`: on e621, go to Account > Manage API Access.
-- `saucenao_api_key` (optional): from your SauceNAO account page. It searches the images Fluffle could not match.
 - `telegram_chat` (optional): the chat to read instead of Saved Messages, such as a private channel of yours. Give its number (like `-1001234567890`), its @name, its t.me link or its exact title. Leave it empty for Saved Messages. Each chat keeps its own progress in `chats/<number>/`.
 - `delete_after_favorite` (optional): `true` deletes a message from Telegram once its pictures are in your favorites. See [Deleting favorited messages](#deleting-favorited-messages).
 
@@ -63,8 +62,8 @@ The first time, the terminal asks for your phone number and the Telegram login c
 - A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
 - Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
 - A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
-- A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
-- **Check misses again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
+- A card whose picture Fluffle found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
+- **Check misses again** searches every card without a match once more, for example after Fluffle's limit resets.
 - **No match** has the same picking and **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **No match**.
 - **Stop** is always safe. Start again to continue from the same place.
 
@@ -156,7 +155,6 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 It handles 4 messages at once. Change that on the page, or with `--workers` without it.
 
 - Fluffle is searched first. When it reports its limit, the program waits and tries again, up to 4 times, then stops.
-- SauceNAO only searches images Fluffle could not match. A free account allows 100 searches a day and 4 every 30 seconds. When the daily limit runs out, SauceNAO switches off until you restart the program, and the page says so.
 - e621 gets one request at a time, 1 second apart.
 - Telegram's own waits can take up to an hour and are not errors.
 
@@ -164,7 +162,6 @@ It handles 4 messages at once. Change that on the page, or with `--workers` with
 
 - Fluffle, trusted: labeled `exact` and at least 90% similar.
 - Fluffle, probable: any other result labeled `exact` or `probable`. Shown for you to check, never favorited by itself.
-- SauceNAO, trusted: similarity of at least 90%.
 
 All of them must point to an e621 post. Fluffle returns up to 32 results from all the sites it knows, so copies on other sites don't hide the e621 one.
 
@@ -172,7 +169,7 @@ All of them must point to an e621 post. Fluffle returns up to 32 results from al
 
 Checks started from the page favorite a match without asking when both are true:
 
-- it is at least 85% similar (Fluffle or SauceNAO), or the message links the post directly;
+- it is at least 85% similar (Fluffle), or the message links the post directly;
 - people like the post:
   - on e621, its score is at least 50 (upvotes minus downvotes);
   - on Fur Affinity, at least 2% of its views became favorites, and it has at least 100 views. Below 100 views the share says too little.

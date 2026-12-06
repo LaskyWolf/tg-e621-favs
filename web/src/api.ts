@@ -4,8 +4,9 @@ export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "download
 
 export interface Match {
   post: string;
+  /** "saucenao" only appears on rows saved before SauceNAO was dropped. */
   via: "fluffle" | "saucenao" | "link";
-  /** Fluffle: 0 to 1, higher is closer to a copy. SauceNAO: similarity in percent. Links: null. */
+  /** Fluffle: 0 to 1, higher is closer to a copy. Old SauceNAO rows: similarity in percent. Links: null. */
   score: number | null;
   /** False for a probable match that a person should check before favoriting. */
   trusted: boolean;
@@ -66,7 +67,6 @@ export interface State {
   total: number | null;
   done: number | null;
   position: number;
-  sauce: { remaining: number | null; off: string | null };
   counts: Counts;
   notices: string[];
   seq: number;
@@ -215,7 +215,7 @@ export function kindOf(row: Row): Exclude<Kind, "all"> {
 /** "usual": a tab's own order. The others put the best first; cards without the number go last. */
 export type Sort = "usual" | "newest" | "oldest" | "score" | "similar" | "copies";
 
-/** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
+/** How close a match is, 0 to 1: old SauceNAO rows give percent, and a link names the post itself. */
 const closeness = (match: Match) =>
   match.via === "link" ? 1 : match.via === "saucenao" ? (match.score ?? 0) / 100 : (match.score ?? 0);
 
