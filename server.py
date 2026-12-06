@@ -101,7 +101,6 @@ class Live:
             self.fa, self.fa_off = None, str(error)
         self.fa_images = LimitedDict(THUMB_CACHE)
         self.fluffle_thumbs = LimitedDict(THUMB_CACHE)
-        self.sauce = favs.SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
         self.previews = {}
@@ -552,7 +551,7 @@ class Live:
         try:
             await self.reconnect()
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
-                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
                            refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice(f"Checked {len(misses)} misses again.")
@@ -579,7 +578,7 @@ class Live:
                               for kind in kinds])
             self.done = 0
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
-                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
                            refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice("Checked the saved videos.")
@@ -616,7 +615,7 @@ class Live:
                     yield message
 
             await favs.run(messages(), self.http, self.config, False, workers=self.workers,
-                           e621=self.e621, sauce=self.sauce, report=self.report,
+                           e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=True, auto=True, fa=self.fa,
                            refused=self.refused, delete=self.delete_message if self.delete_after else None)
             self.notice("Run finished.")
@@ -639,7 +638,6 @@ class Live:
             "auto_running": bool(self.auto_task and not self.auto_task.done()),
             "workers": self.workers,
             "total": self.total, "done": self.done, "position": favs.read_position(),
-            "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
             "counts": self.counts(), "notices": self.notices, "to_clear": len(self.leftover()),
             "auto_rule": {"match": favs.AUTO_MIN_MATCH, "score": favs.AUTO_MIN_SCORE,
                           "fa_ratio": favs.AUTO_FA_MIN_RATIO, "fa_views": favs.AUTO_FA_MIN_VIEWS},
