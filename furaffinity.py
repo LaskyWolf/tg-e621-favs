@@ -28,7 +28,10 @@ BROWSER_FOLDERS = [
     "~/AppData/Roaming/librewolf/Profiles", "~/AppData/Roaming/Floorp/Profiles",
 ]
 # The program's own Fur Affinity window (fa-browser) keeps its login here, unencrypted: on Linux, then Windows.
-WINDOW_FOLDERS = ["~/.config/tg-e621-favs-fur-affinity", "~/AppData/Roaming/tg-e621-favs-fur-affinity"]
+WINDOW_FOLDERS = [
+    str(Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config") / "tg-e621-favs-fur-affinity"),  # a Flatpak sets its own
+    str(Path(os.environ.get("APPDATA") or "~/AppData/Roaming") / "tg-e621-favs-fur-affinity"),
+]
 CHROMIUM_EPOCH = 11644473600 * 1_000_000  # Chromium counts microseconds from 1601, Firefox from 1970
 # Fur Affinity's rule for bots: only act while fewer registered users than this are online.
 MAX_USERS_ONLINE = 15000

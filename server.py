@@ -1199,7 +1199,7 @@ async def serve(http, open_browser=True, port=None):
     await runner.setup()
     await web.TCPSite(runner, HOST, port).start()
     url = f"http://{HOST}:{port}"
-    print(f"Live page: {url}  (press Ctrl+C here to quit)")
+    print(f"Live page: {url}  (press Ctrl+C here to quit)", flush=True)
     if open_browser:
         webbrowser.open(url)
     # Ctrl+C ends the wait instead of interrupting the loop, so a second press can't cut the shutdown short.
