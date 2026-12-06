@@ -74,21 +74,25 @@ export interface State {
   history: number;
   /** Checked messages whose pictures are all in your favorites, still in Telegram; 0 unless config.json deletes. */
   to_clear: number;
+  /** The chat being checked, by name. */
+  chat: string;
   /** Page runs favorite a match on their own at this Fluffle closeness (0 to 1) and e621 score. */
   auto_rule: { match: number; score: number; fa_ratio: number; fa_views: number };
 }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="token"]')?.content ?? "";
 
-async function send(path: string, body: unknown): Promise<State> {
+async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Token": token },
     body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
-  return response.json() as Promise<State>;
+  return response.json() as Promise<T>;
 }
+
+const send = (path: string, body: unknown) => post<State>(path, body);
 
 export async function fetchState(after: number): Promise<State> {
   const response = await fetch(`/api/state?after=${after}`);
@@ -251,3 +255,47 @@ export function predict(row: Row, post: string, site: Match["site"], action: Cho
   const outcome = outcomeOrder.find((state) => counted.some((m) => m.state === state)) ?? "no_match";
   return { ...row, matches, outcome };
 }
+
+/** Where the welcome screen is: what it still needs from the person before the board can open. */
+export type Step = "keys" | "phone" | "code" | "password" | "chats" | "ready";
+export type ChatId = number | "me";
+export interface ChatInfo {
+  id: ChatId;
+  name: string;
+  kind: "saved" | "channel" | "group" | "user";
+}
+export interface Hub {
+  step: Step;
+  /** Why Telegram could not be reached, when it could not. */
+  problem: string | null;
+  account: string | null;
+  /** The chats to check, in the order of the list. */
+  chats: ChatInfo[];
+  active: ChatId | null;
+  delete_after: boolean;
+  e621_user: string | null;
+}
+
+export async function fetchHub(): Promise<Hub> {
+  const response = await fetch("/api/hub");
+  if (!response.ok) throw new Error(`The program answered ${response.status}`);
+  return response.json() as Promise<Hub>;
+}
+
+export async function fetchChats(): Promise<ChatInfo[]> {
+  const response = await fetch("/api/hub/chats");
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return response.json() as Promise<ChatInfo[]>;
+}
+
+const hubSend = (path: string, body: unknown = {}) => post<Hub>(`/api/hub/${path}`, body);
+export const saveKeys = (keys: { api_id: string; api_hash: string; e621_user: string; e621_key: string }) =>
+  hubSend("keys", keys);
+export const sendPhone = (phone: string) => hubSend("phone", { phone });
+export const sendCode = (code: string) => hubSend("code", { code });
+export const sendPassword = (password: string) => hubSend("password", { password });
+export const startOver = () => hubSend("restart");
+export const retryHub = () => hubSend("retry");
+export const chooseChats = (ids: ChatId[], deleteAfter: boolean) => hubSend("choose", { ids, delete_after: deleteAfter });
+export const activateChat = (id: ChatId) => hubSend("activate", { id });
+export const logOut = () => hubSend("logout");

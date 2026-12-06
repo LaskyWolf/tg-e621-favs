@@ -23,19 +23,25 @@ You need Python 3.11 or newer and Node.js 22.12 or newer.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp config.example.json config.json
 cd web && npm install && npm run build && cd ..
 npm ci --prefix fa-browser
 ```
 
-On Windows, use `.venv\Scripts\python` and `.venv\Scripts\pip` instead of `.venv/bin/...`, and `copy` instead of `cp`.
+On Windows, use `.venv\Scripts\python` and `.venv\Scripts\pip` instead of `.venv/bin/...`, 
 
-Fill in `config.json`:
+The page asks for everything else the first time you open it (see [Welcome screen](#welcome-screen)). Nothing needs editing by hand.
 
-- `telegram_api_id` and `telegram_api_hash`: create an app at [my.telegram.org](https://my.telegram.org).
-- `e621_username` and `e621_api_key`: on e621, go to Account > Manage API Access.
-- `telegram_chat` (optional): the chat to read instead of Saved Messages, such as a private channel of yours. Give its number (like `-1001234567890`), its @name, its t.me link or its exact title. Leave it empty for Saved Messages. Each chat keeps its own progress in `chats/<number>/`.
-- `delete_after_favorite` (optional): `true` deletes a message from Telegram once its pictures are in your favorites. See [Deleting favorited messages](#deleting-favorited-messages).
+## Welcome screen
+
+The first time, the page walks through three steps:
+
+1. **Accounts**: your Telegram `api_id` and `api_hash` (create an app at [my.telegram.org](https://my.telegram.org), any name), and your e621 username and API key (Account > Manage API Access). The page checks the e621 key before it goes on.
+2. **Telegram**: your phone number, the code Telegram sends to its app, and your two-step password if the account has one.
+3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite or skip its picture* to turn on [deleting](#deleting-favorited-messages).
+
+Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The bar above the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. If Telegram can't be reached, the page says so and offers **Try again**.
+
+The keys are saved in `config.json` and the login in `telegram.session`, both readable only by you. Someone who ran the program before goes straight to the board.
 
 ## Live page
 
@@ -45,7 +51,7 @@ Fill in `config.json`:
 
 On Windows, double-click `start.bat` instead. It builds the page if it is missing, and the window stays open on an error so you can read it.
 
-The first time, the terminal asks for your phone number and the Telegram login code. Then the page opens at http://127.0.0.1:8621.
+The page opens at http://127.0.0.1:8621.
 
 - **Start checking** looks up your messages. It never favorites anything by itself.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
@@ -67,7 +73,7 @@ The first time, the terminal asks for your phone number and the Telegram login c
 - **No match** has the same picking and **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **No match**.
 - **Stop** is always safe. Start again to continue from the same place.
 
-Keep the terminal open while you use the page. Press Ctrl+C there to quit.
+Keep the terminal open while you use the page. Press Ctrl+C there to quit. (An installed copy has no terminal: close its window.)
 
 ## Duplicates
 
@@ -84,7 +90,7 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With `"delete_after_favorite": true` in `config.json`, a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 

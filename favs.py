@@ -912,6 +912,12 @@ async def main():
     if args.workers < 1:
         parser.error("--workers must be at least 1")
 
+    if args.ui:
+        import server
+        async with httpx.AsyncClient(headers={"User-Agent": "tg-e621-favs/1.0"}, timeout=60) as http:
+            await server.serve(http, open_browser=not args.no_browser, port=args.port)
+        return
+
     config = load_config()
     os.chmod(CONFIG, 0o600)
     client = TelegramClient(str(SESSION), int(config["telegram_api_id"]), config["telegram_api_hash"],
@@ -924,10 +930,6 @@ async def main():
             chat, name, folder = await chat_of(client, config.get("telegram_chat"))
             if folder:
                 use_folder(folder)
-            if args.ui:
-                import server
-                await server.serve(client, http, config, chat, name, open_browser=not args.no_browser, port=args.port)
-                return
             total = (await client.get_messages(chat, limit=0)).total
             print(f"{total} messages in {name}")
             position = read_position()
