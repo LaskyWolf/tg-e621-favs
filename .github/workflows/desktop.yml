@@ -1,0 +1,67 @@
+# Builds the installable programs: a Windows installer and a Linux Flatpak. Runs by hand or when a v* tag is pushed.
+# It only uploads the files as workflow artifacts: nothing is published and no secrets are used.
+# Actions are pinned to an exact commit, with its version beside it.
+name: Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      - name: Page
+        run: npm ci && npm run build
+        working-directory: web
+      - name: Backend
+        run: |
+          pip install -r requirements.txt -r desktop/requirements-build.txt
+          pyinstaller --noconfirm --distpath desktop/build/backend --workpath desktop/build/pyi desktop/backend.spec
+      - name: Installer
+        run: npm ci && npm run dist:win
+        working-directory: desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: TelegramLikeBot-Setup.exe
+          path: desktop/dist/TelegramLikeBot-Setup.exe
+          if-no-files-found: error
+
+  flatpak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      - name: Flatpak tools and runtimes
+        run: |
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.electronjs.Electron2.BaseApp//25.08
+      - name: Page
+        run: npm ci && npm run build
+        working-directory: web
+      - name: Backend, built inside the Flatpak SDK
+        run: desktop/flatpak/build-backend.sh
+      - name: Unpacked program
+        run: npm ci && npm run dist:linux
+        working-directory: desktop
+      - name: Flatpak
+        run: desktop/flatpak/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: TelegramLikeBot.flatpak
+          path: desktop/dist/TelegramLikeBot.flatpak
+          if-no-files-found: error
