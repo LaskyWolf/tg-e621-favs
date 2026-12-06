@@ -28,7 +28,10 @@ BROWSER_FOLDERS = [
     "~/AppData/Roaming/librewolf/Profiles", "~/AppData/Roaming/Floorp/Profiles",
 ]
 # The program's own Fur Affinity window (fa-browser) keeps its login here, unencrypted: on Linux, then Windows.
-WINDOW_FOLDERS = ["~/.config/tg-e621-favs-fur-affinity", "~/AppData/Roaming/tg-e621-favs-fur-affinity"]
+WINDOW_FOLDERS = [
+    str(Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config") / "tg-e621-favs-fur-affinity"),  # a Flatpak sets its own
+    str(Path(os.environ.get("APPDATA") or "~/AppData/Roaming") / "tg-e621-favs-fur-affinity"),
+]
 CHROMIUM_EPOCH = 11644473600 * 1_000_000  # Chromium counts microseconds from 1601, Firefox from 1970
 # Fur Affinity's rule for bots: only act while fewer registered users than this are online.
 MAX_USERS_ONLINE = 15000
@@ -43,15 +46,24 @@ class Unavailable(Exception):
     """Fur Affinity can't be used right now; the message says why and what to do."""
 
 
+def browser_command():
+    """The command that opens the Fur Affinity window, before its two arguments. The installed app sets
+    TLB_FA_COMMAND (a JSON list) to run its own program in window mode; from the source folder it is the
+    Electron in fa-browser."""
+    installed = os.environ.get("TLB_FA_COMMAND")
+    if installed:
+        return json.loads(installed)
+    electron = BROWSER_APP / "node_modules" / "electron" / "dist" / ("electron.exe" if os.name == "nt" else "electron")
+    return [electron, BROWSER_APP / "main.cjs"]
+
+
 async def browser_choice(post, action):
     """Run one explicit favorite change in a visible, separate browser session."""
     if not re.fullmatch(r"[0-9]+", post) or action not in ("favorite", "undo"):
         raise Unavailable("Invalid Fur Affinity action.")
     try:
         process = await asyncio.create_subprocess_exec(
-            BROWSER_APP / "node_modules" / "electron" / "dist" / ("electron.exe" if os.name == "nt" else "electron"),
-            BROWSER_APP / "main.cjs",
-            post, action, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            *browser_command(), post, action, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
         raise Unavailable("Fur Affinity's window is unavailable. Run npm ci --prefix fa-browser, then try again.") from error

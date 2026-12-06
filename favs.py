@@ -29,14 +29,17 @@ from telethon.utils import get_display_name, get_peer_id
 from furaffinity import SITE as FA_SITE
 from furaffinity import Unavailable, fa_post_id
 
-HERE = Path(__file__).resolve().parent
-CONFIG = HERE / "config.json"
-SEEN = HERE / "seen.txt"
-POSITION = HERE / "position.txt"
-RESULTS = HERE / "results.jsonl"
-PREVIEWS = HERE / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
-SESSION = HERE / "telegram"
-KEPT = HERE / "kept"  # pictures of messages deleted from Telegram, so their cards still show them
+HERE = Path(__file__).resolve().parent  # the program's own files
+# Where settings, the Telegram login and every chat's progress live. The installed app sets TLB_DATA to the
+# user's data folder; run from the source folder it is that folder.
+DATA = Path(os.environ.get("TLB_DATA") or HERE).resolve()
+CONFIG = DATA / "config.json"
+SEEN = DATA / "seen.txt"
+POSITION = DATA / "position.txt"
+RESULTS = DATA / "results.jsonl"
+PREVIEWS = DATA / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
+SESSION = DATA / "telegram"
+KEPT = DATA / "kept"  # pictures of messages deleted from Telegram, so their cards still show them
 DEFAULT = object()  # "the current chat's file", for arguments where None means "no file"
 
 FLUFFLE = "https://api.fluffle.xyz/exact-search-by-file"
@@ -880,7 +883,7 @@ async def chat_of(client, wanted):
         if entity is None:
             sys.exit(f"telegram_chat in config.json: none of your chats is {wanted!r}. "
                      "Use its number, @name, link or exact title.")
-    return await client.get_input_entity(entity), get_display_name(entity), HERE / "chats" / str(get_peer_id(entity))
+    return await client.get_input_entity(entity), get_display_name(entity), DATA / "chats" / str(get_peer_id(entity))
 
 
 def load_config():
@@ -903,9 +906,17 @@ async def main():
     parser.add_argument("--workers", type=int, default=DEFAULT_WORKERS,
                         help=f"messages to handle at once (default {DEFAULT_WORKERS})")
     parser.add_argument("--ui", action="store_true", help="open the live page instead of running here")
+    parser.add_argument("--no-browser", action="store_true", help="with --ui: do not open the page in a browser")
+    parser.add_argument("--port", type=int, help="with --ui: the page's port (default 8621)")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+
+    if args.ui:
+        import server
+        async with httpx.AsyncClient(headers={"User-Agent": "tg-e621-favs/1.0"}, timeout=60) as http:
+            await server.serve(http, open_browser=not args.no_browser, port=args.port)
+        return
 
     config = load_config()
     os.chmod(CONFIG, 0o600)
@@ -919,10 +930,6 @@ async def main():
             chat, name, folder = await chat_of(client, config.get("telegram_chat"))
             if folder:
                 use_folder(folder)
-            if args.ui:
-                import server
-                await server.serve(client, http, config, chat, name)
-                return
             total = (await client.get_messages(chat, limit=0)).total
             print(f"{total} messages in {name}")
             position = read_position()

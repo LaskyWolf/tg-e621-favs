@@ -1,0 +1,289 @@
+"""Everything before the board: the settings, the Telegram login and the choice of chats.
+
+The welcome screen of the page talks to a Hub. Once a chat is chosen, the Hub builds the Live of that chat
+(see server.py) and the page's board talks to that instead.
+"""
+
+import asyncio
+import json
+import os
+
+import httpx
+from telethon import TelegramClient
+from telethon.errors import (
+    ApiIdInvalidError,
+    FloodWaitError,
+    PasswordHashInvalidError,
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    PhoneNumberInvalidError,
+    SessionPasswordNeededError,
+)
+from telethon.utils import get_display_name
+
+import favs
+
+SAVED = {"id": "me", "name": "Saved Messages", "kind": "saved"}
+MAX_CHATS = 500
+KIND_ORDER = {"saved": 0, "channel": 1, "group": 2, "user": 3}
+
+
+class HubError(Exception):
+    """A refusal the person can act on; the message is shown on the welcome screen as it is."""
+
+
+def new_client(api_id, api_hash):
+    return TelegramClient(str(favs.SESSION), api_id, api_hash,
+                          flood_sleep_threshold=3600,  # wait out Telegram's limits instead of crashing
+                          request_retries=10, retry_delay=3)  # and its short outages
+
+
+def kind_of(dialog):
+    return "channel" if dialog.is_channel and not dialog.is_group else "group" if dialog.is_group else "user"
+
+
+class Hub:
+    def __init__(self, http, make_live, make_client=new_client):
+        """`make_live(client, http, config, chat, name)` builds the board's Live for a chat."""
+        self.http = http
+        self.make_client = make_client
+        self.make_live = make_live
+        self.config = {}
+        self.client = None
+        self.account = None
+        self.pending = None  # "code" or "password" while a login is half done
+        self.phone = None
+        self.live = None
+        self.active = None
+        self.background = []
+        self.problem = None  # why Telegram could not be reached, shown with a Try again button
+
+    # --- settings ---------------------------------------------------------------------------------
+
+    def read_config(self):
+        try:
+            self.config = json.loads(favs.CONFIG.read_text(encoding="utf-8-sig"))  # -sig: Notepad may add a BOM
+        except FileNotFoundError:
+            self.config = {}
+        except ValueError as error:
+            raise HubError(f"config.json is not valid JSON: {error}") from error
+
+    def save_config(self):
+        favs.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        temporary = favs.CONFIG.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
+        os.chmod(temporary, 0o600)  # it holds the keys
+        os.replace(temporary, favs.CONFIG)
+
+    def has_keys(self):
+        return all(self.config.get(key) for key in favs.REQUIRED)
+
+    # --- start and stop ---------------------------------------------------------------------------
+
+    async def load(self):
+        """Reads the settings and, when a login is saved, connects: someone who used the program before
+        goes straight to the board."""
+        self.read_config()
+        self.problem = None
+        if not self.has_keys():
+            return
+        try:
+            await self.connect()
+            if not await self.authorized():
+                return
+            await self.remember_account()
+        except OSError as error:
+            self.problem = f"Telegram could not be reached ({type(error).__name__}). Check the connection."
+            return
+        if not self.config.get("chats"):
+            await self.adopt_old_choice()
+        chats = self.config.get("chats") or []
+        wanted = self.config.get("active_chat")
+        if chats:
+            await self.activate(wanted if wanted in [c["id"] for c in chats] else chats[0]["id"])
+
+    async def adopt_old_choice(self):
+        """Before the welcome screen the chat was one line of config.json: telegram_chat, empty for Saved Messages."""
+        wanted = self.config.get("telegram_chat")
+        if not wanted:
+            chosen = SAVED
+        else:
+            _, name, folder = await favs.chat_of(self.client, wanted)
+            chosen = {"id": int(folder.name), "name": name, "kind": "channel"}
+        self.config["chats"] = [chosen]
+        self.save_config()
+
+    async def retry(self):
+        """Tries Telegram again after a problem such as being offline."""
+        if self.client:
+            await self.client.disconnect()
+            self.client = None
+        await self.load()
+
+    async def close(self):
+        await self.stop_live()
+        if self.client:
+            await self.client.disconnect()
+
+    async def connect(self):
+        self.client = self.make_client(int(self.config["telegram_api_id"]), self.config["telegram_api_hash"])
+        await self.client.connect()
+
+    async def authorized(self):
+        ok = await self.client.is_user_authorized()
+        if ok and os.path.exists(f"{favs.SESSION}.session"):
+            os.chmod(f"{favs.SESSION}.session", 0o600)  # it logs in as you, like your phone does
+        return ok
+
+    async def remember_account(self):
+        me = await self.client.get_me()
+        self.account = get_display_name(me) or "your account"
+
+    # --- the welcome screen's steps ---------------------------------------------------------------
+
+    def state(self):
+        if not self.has_keys():
+            step = "keys"
+        elif self.pending:
+            step = self.pending
+        elif self.account is None:
+            step = "phone"
+        else:
+            step = "chats" if not self.config.get("chats") else "ready"
+        return {"step": step, "problem": self.problem, "account": self.account, "chats": self.config.get("chats", []),
+                "active": self.active, "delete_after": bool(self.config.get("delete_after_favorite")),
+                "e621_user": self.config.get("e621_username")}
+
+    async def save_keys(self, api_id, api_hash, e621_user, e621_key):
+        api_id = str(api_id).strip()
+        if not api_id.isdigit():
+            raise HubError("The Telegram api_id is a number, like 1234567.")
+        api_hash, e621_user, e621_key = api_hash.strip(), e621_user.strip(), e621_key.strip()
+        if not (api_hash and e621_user and e621_key):
+            raise HubError("Fill in every field.")
+        await self.check_e621(e621_user, e621_key)
+        changed = (str(self.config.get("telegram_api_id")), self.config.get("telegram_api_hash")) != (api_id, api_hash)
+        self.config.update(telegram_api_id=int(api_id), telegram_api_hash=api_hash,
+                           e621_username=e621_user, e621_api_key=e621_key)
+        self.save_config()
+        if changed or self.client is None:
+            if self.client:
+                await self.client.disconnect()
+            await self.connect()
+
+    async def check_e621(self, user, key):
+        try:
+            response = await self.http.get(f"{favs.E621}/favorites.json", params={"limit": 1}, auth=(user, key),
+                                           headers={"User-Agent": f"tg-e621-favs/1.0 (by {user} on e621)"})
+        except httpx.HTTPError as error:
+            raise HubError(f"e621 did not answer ({type(error).__name__}). Check the connection and try again.") from error
+        if response.status_code in (401, 403):
+            raise HubError("e621 refused this username and API key. The key is on e621: Account > Manage API Access.")
+        if response.status_code >= 400:
+            raise HubError(f"e621 answered with an error ({response.status_code}). Try again in a moment.")
+
+    async def send_phone(self, phone):
+        phone = phone.strip()
+        if not phone:
+            raise HubError("Enter your phone number, with the country code.")
+        try:
+            await self.client.send_code_request(phone)
+        except PhoneNumberInvalidError as error:
+            raise HubError("Telegram does not accept this phone number. Include the country code, like +39.") from error
+        except ApiIdInvalidError as error:
+            raise HubError("Telegram refused the api_id and api_hash. Check them at my.telegram.org.") from error
+        except FloodWaitError as error:
+            raise HubError(f"Telegram asks you to wait {error.seconds} seconds before another code.") from error
+        self.phone, self.pending = phone, "code"
+
+    async def send_code(self, code):
+        try:
+            await self.client.sign_in(self.phone, code.strip())
+        except SessionPasswordNeededError:
+            self.pending = "password"
+            return
+        except PhoneCodeInvalidError as error:
+            raise HubError("That code is wrong. Check the Telegram app and try again.") from error
+        except PhoneCodeExpiredError as error:
+            self.pending = None
+            raise HubError("That code expired. Ask for a new one.") from error
+        await self.finish_login()
+
+    async def send_password(self, password):
+        try:
+            await self.client.sign_in(password=password)
+        except PasswordHashInvalidError as error:
+            raise HubError("That password is wrong.") from error
+        await self.finish_login()
+
+    async def finish_login(self):
+        self.pending = None
+        await self.authorized()
+        await self.remember_account()
+
+    def start_over(self):
+        """Back to asking for the phone number, for example after a mistyped one."""
+        self.pending = None
+
+    async def chats(self):
+        """Every chat the account is in, Saved Messages first, then channels, groups and people."""
+        found = [SAVED]
+        async for dialog in self.client.iter_dialogs(limit=MAX_CHATS):
+            if dialog.entity is not None and getattr(dialog.entity, "is_self", False):
+                continue
+            found.append({"id": dialog.id, "name": dialog.name or "(no name)", "kind": kind_of(dialog)})
+        return sorted(found, key=lambda chat: KIND_ORDER[chat["kind"]])  # a stable sort: Telegram's order stays
+
+    async def choose(self, ids, delete_after):
+        """Keeps these chats as the ones to check and opens the first (or the one already open)."""
+        available = {chat["id"]: chat for chat in await self.chats()}
+        chosen = [available[i] for i in ids if i in available]
+        if not chosen:
+            raise HubError("Pick at least one chat.")
+        self.config["chats"] = chosen
+        self.config["delete_after_favorite"] = bool(delete_after)
+        self.save_config()
+        if self.live:
+            self.live.delete_after = bool(delete_after)
+        keep = self.active if self.active in [chat["id"] for chat in chosen] else chosen[0]["id"]
+        await self.activate(keep)
+
+    async def activate(self, chat_id):
+        """Opens the board of one of the chosen chats; a check still going in the previous one is stopped."""
+        if chat_id not in [chat["id"] for chat in self.config.get("chats", [])]:
+            raise HubError("That chat is not in your list.")
+        await self.stop_live()
+        try:
+            chat, name, folder = await favs.chat_of(self.client, chat_id)
+        except SystemExit as error:  # chat_of stops the command-line program with the reason
+            raise HubError(str(error)) from error
+        favs.use_folder(folder or favs.DATA)
+        live = self.make_live(self.client, self.http, self.config, chat, name)
+        await live.refresh_progress()
+        # Runs beside the page, which shows the GIFs and duplicates as they are found.
+        if not live.gifs_marked:
+            self.background.append(asyncio.create_task(live.mark_gifs()))
+        self.background.append(asyncio.create_task(live.fill_looks()))
+        self.live, self.active = live, chat_id
+        self.config["active_chat"] = chat_id
+        self.save_config()
+
+    async def stop_live(self):
+        jobs = (getattr(self.live, "task", None), getattr(self.live, "auto_task", None))
+        tasks = [*self.background, *(task for task in jobs if task)]
+        self.background = []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.live = None
+
+    async def log_out(self):
+        await self.stop_live()
+        if self.client:
+            await self.client.log_out()
+            await self.client.disconnect()
+        self.client, self.account, self.pending, self.active = None, None, None, None
+        self.config.pop("chats", None)
+        self.config.pop("active_chat", None)
+        self.save_config()
+        await self.connect()

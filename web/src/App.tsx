@@ -346,8 +346,7 @@ export default function App() {
 
       {offline && (
         <p className="banner" role="alert">
-          The page lost the program. Check the terminal where you ran <code>favs.py --ui</code>; if it closed, run it again
-          and reload this page.
+          The page lost the program. Close the app and open it again, then reload this page.
         </p>
       )}
       {actionError && (
@@ -364,7 +363,7 @@ export default function App() {
 
       <section className="counters" aria-label="Totals">
         <div className="counter">
-          <span>Saved Messages</span>
+          <span>{state?.chat || "Chat"}</span>
           <strong>{total === null ? "–" : number.format(total)}</strong>
         </div>
         {counterOrder.map((key) => (
@@ -498,7 +497,7 @@ export default function App() {
               <>
                 <h2>No sheets on the wall yet</h2>
                 <p>
-                  Press <strong>Start checking</strong> to look up your Saved Messages on e621. Nothing is favorited
+                  Press <strong>Start checking</strong> to look up the pictures of this chat on e621. Nothing is favorited
                   until you say so: each match waits here with a dashed red ring and <strong>Favorite</strong> and{" "}
                   <strong>Skip</strong> buttons.
                 </p>

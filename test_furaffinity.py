@@ -1,9 +1,11 @@
 import asyncio
+import os
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import httpx
 
@@ -56,6 +58,17 @@ class Login(unittest.TestCase):
         with self.assertRaises(fa.Unavailable) as missing:
             fa.browser_login([self.folder], [])
         self.assertIn("Log in to furaffinity.net", str(missing.exception))
+
+
+class Window(unittest.TestCase):
+    def test_the_installed_app_names_its_own_window_command(self):
+        with mock.patch.dict(os.environ, {"TLB_FA_COMMAND": '["/opt/app/bin", "--fa-window"]'}):
+            self.assertEqual(fa.browser_command(), ["/opt/app/bin", "--fa-window"])
+
+    def test_from_the_source_folder_it_is_the_electron_in_fa_browser(self):
+        with mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("TLB_FA_COMMAND", None)
+            self.assertEqual(fa.browser_command()[1].name, "main.cjs")
 
 
 class Favorites(unittest.TestCase):
