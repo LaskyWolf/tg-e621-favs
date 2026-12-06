@@ -279,7 +279,7 @@ export default function App() {
               }}
               disabled={running || offline}
             >
-              Delete favorited and skipped from Telegram ({number.format(state.to_clear)})
+              Delete finished messages from Telegram ({number.format(state.to_clear)})
             </button>
           )}
           {autoRunning ? (

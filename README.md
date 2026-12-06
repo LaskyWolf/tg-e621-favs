@@ -103,7 +103,7 @@ With the delete option on in **Choose chats** (`"delete_after_favorite": true` i
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
-Messages checked before this was on, or before it covered posts already in your favorites or skipped ones, stay until you press **Delete favorited from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
+Messages checked before this was on, or before it covered posts already in your favorites or skipped ones, stay until you press **Delete finished messages from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
 
 Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting or skipping". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
 
