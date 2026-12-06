@@ -22,3 +22,7 @@ HANDOFF.md
 log.txt
 log.old.txt
 PIANO-MIGLIORAMENTI.md
+desktop/node_modules/
+desktop/dist/
+desktop/build/
+desktop/.flatpak-builder/
