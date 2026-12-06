@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -13,7 +14,7 @@ def browser(folder, profile, cookies):
     """A Firefox-style profile whose cookie file holds (host, name, value, lastAccessed) rows."""
     path = Path(folder) / profile
     path.mkdir()
-    with sqlite3.connect(path / "cookies.sqlite") as db:
+    with closing(sqlite3.connect(path / "cookies.sqlite")) as db, db:  # closed, or Windows can't delete it
         db.execute("CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, lastAccessed INTEGER)")
         db.executemany("INSERT INTO moz_cookies VALUES (?, ?, ?, ?)",
                        [(name, value, host, used) for host, name, value, used in cookies])
@@ -38,12 +39,22 @@ class Login(unittest.TestCase):
         browser(self.folder, "old", [(".furaffinity.net", "a", "old-a", 1), (".furaffinity.net", "b", "old-b", 1)])
         browser(self.folder, "new", [(".furaffinity.net", "a", "new-a", 9), (".furaffinity.net", "b", "new-b", 9),
                                      (".furaffinity.net", "sfw", "1", 9), (".example.com", "a", "other", 99)])
-        self.assertEqual(fa.browser_login([self.folder]), {"a": "new-a", "b": "new-b"})
+        self.assertEqual(fa.browser_login([self.folder], []), {"a": "new-a", "b": "new-b"})
+
+    def test_the_programs_own_fur_affinity_window_counts_as_a_login(self):
+        browser(self.folder, "old", [(".furaffinity.net", "a", "fox-a", 1), (".furaffinity.net", "b", "fox-b", 1)])
+        window = Path(self.folder) / "window"
+        (window / "Network").mkdir(parents=True)
+        with closing(sqlite3.connect(window / "Network" / "Cookies")) as db, db:
+            db.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, last_access_utc INTEGER)")
+            db.executemany("INSERT INTO cookies VALUES (?, ?, ?, ?)",
+                           [(".furaffinity.net", name, f"window-{name}", fa.CHROMIUM_EPOCH + 5) for name in "ab"])
+        self.assertEqual(fa.browser_login([self.folder], [window]), {"a": "window-a", "b": "window-b"})
 
     def test_a_half_login_or_none_explains_what_to_do(self):
         browser(self.folder, "half", [(".furaffinity.net", "a", "only-a", 5)])
         with self.assertRaises(fa.Unavailable) as missing:
-            fa.browser_login([self.folder])
+            fa.browser_login([self.folder], [])
         self.assertIn("Log in to furaffinity.net", str(missing.exception))
 
 
@@ -93,13 +104,24 @@ class Favorites(unittest.TestCase):
                                    (page("42", views=1000, faves=0, favorite=True), "already", ["/view/42/"])):
             self.requests = []
 
-            async def main():
+            async def main(html):
                 async with httpx.AsyncClient(transport=httpx.MockTransport(
                         lambda request: self.requests.append(request) or httpx.Response(200, text=html))) as http:
                     return await fa.Account(http, {"a": "x", "b": "y"}, pause=0).favorite_if_liked("42", liked)
 
-            self.assertEqual(asyncio.run(main())[0], state)
+            self.assertEqual(asyncio.run(main(html))[0], state)
             self.assertEqual(self.paths(), paths)
+
+    def test_a_deleted_submission_is_gone(self):
+        missing = ('<a href="/logout/">Log out</a><p class="redirect-message">'
+                   "The submission you are trying to find is not in our database.</p>")
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda request: httpx.Response(200, text=missing))) as http:
+                return await fa.Account(http, {"a": "x", "b": "y"}, pause=0).favorite_if_liked("42", lambda *_: True)
+
+        self.assertEqual(asyncio.run(main()), ("gone", None))
 
     def test_waits_while_fur_affinity_is_busy_and_says_so_when_logged_out(self):
         for html, words in ((page("42", online="15,200"), "busy"), (page("42", logged_in=False), "logged you out")):

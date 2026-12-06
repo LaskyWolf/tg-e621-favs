@@ -1,18 +1,26 @@
 import asyncio
 import io
 import json
+import random
 import tempfile
 import time
 import unittest
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 from telethon.tl.custom.message import Message
-from telethon.tl.types import (MessageEntityTextUrl, MessageEntityUrl, MessageMediaPhoto,
-                               MessageMediaWebPage, Photo, WebPage)
+from telethon.tl.types import (
+    MessageEntityTextUrl,
+    MessageEntityUrl,
+    MessageMediaPhoto,
+    MessageMediaWebPage,
+    Photo,
+    WebPage,
+)
 
 import favs
 import furaffinity
@@ -35,6 +43,11 @@ def message(id, mime="image/jpeg", data=None, urls=(), media=None):
     entities = [(MessageEntityUrl(0, len(url)), url) for url in urls]
     return SimpleNamespace(id=id, date=None, file=file, media=media, download_media=download_media,
                            get_entities_text=lambda: entities)
+
+
+def e621_post(id, favorited=False, score=0, sources=()):
+    return {"id": id, "stats": {"is_favorited": favorited, "score": {"total": score}}, "sources": list(sources),
+            "files": {"preview": {"jpg": "p.jpg"}, "sample": {"jpg": "s.jpg"}, "original": {"url": "f.jpg"}}}
 
 
 def tweet(*photos, code=200):
@@ -157,9 +170,48 @@ class Parsing(unittest.TestCase):
             self.assertEqual(max(picture.size), favs.PREVIEW_SIDE)
 
 
+class Config(unittest.TestCase):
+    def test_config_with_accents_emoji_and_a_notepad_bom_is_read_as_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.json"
+            values = {"telegram_api_id": 1, "telegram_api_hash": "h", "e621_username": "u", "e621_api_key": "k",
+                      "telegram_chat": "Preferiti àè 🦊"}
+            config.write_bytes(b"\xef\xbb\xbf" + json.dumps(values, ensure_ascii=False).encode("utf-8"))
+            with mock.patch.object(favs, "CONFIG", config):
+                self.assertEqual(favs.load_config()["telegram_chat"], "Preferiti àè 🦊")
+
+
+class Log(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(favs, "RESULTS", Path(folder.name) / "results.jsonl")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.log = Path(folder.name) / "log.txt"
+
+    def test_notices_are_kept_with_their_time_beside_the_results(self):
+        favs.log("Message 5 stays in Telegram: àè 🦊")
+        favs.log("Stopped.")
+        lines = self.log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line[20:] for line in lines], ["Message 5 stays in Telegram: àè 🦊", "Stopped."])
+        self.assertRegex(lines[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
+
+    def test_a_full_log_moves_aside_so_it_never_grows_without_end(self):
+        with mock.patch.object(favs, "LOG_LIMIT", 10):
+            favs.log("first line, longer than the limit")
+            favs.log("second")
+        self.assertIn("first line", self.log.with_name("log.old.txt").read_text(encoding="utf-8"))
+        self.assertEqual(self.log.read_text(encoding="utf-8")[20:], "second\n")
+
+    def test_a_log_that_cannot_be_written_never_stops_the_program(self):
+        self.log.mkdir()  # a folder where the file should be
+        favs.log("still running")
+
+
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
-           refused=None):
+           refused=None, delete=None):
         self.requests = []
         self.rows = []
 
@@ -175,7 +227,7 @@ class Flow(unittest.TestCase):
                                       sauce=self.sauce, report=self.rows.append,
                                       results_path=self.results, notice=lambda _: None, remember=remember,
                                       auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
-                                      refused=refused)
+                                      refused=refused, delete=delete)
 
         return asyncio.run(main())
 
@@ -203,6 +255,67 @@ class Flow(unittest.TestCase):
             return httpx.Response(200, json=[])
         return httpx.Response(201, json={})
 
+    def test_messages_whose_picture_this_run_favorited_are_deleted_copies_too(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.found, [message(1), message(2)], delete=delete)
+        # Messages finish in any order; whichever asks e621 first favorites it, the other finds it there.
+        self.assertEqual(sorted(row["matches"][0]["state"] for row in self.rows), ["already", "favorited"])
+        self.assertEqual(sorted(deleted), [1, 2])
+
+    def test_a_message_whose_picture_was_already_in_your_favorites_is_deleted(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle())
+            if request.url.path == "/favorites.json":
+                return httpx.Response(422, json={})
+            return httpx.Response(200, json=[{"id": 7}])
+
+        self.go(handler, [message(1)], delete=delete)
+        self.assertEqual(self.outcomes(), ["already"])
+        self.assertEqual(deleted, [1])
+
+    def test_a_dry_run_or_a_miss_deletes_nothing(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.found, [message(1)], apply=False, delete=delete)
+        def missing(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": []})
+            return self.found(request)
+
+        self.go(missing, [message(2)], delete=delete)
+        self.assertEqual(deleted, [])
+
+    def test_done_with_needs_every_picture_in_your_favorites(self):
+        e621 = {"post": "7", "state": "favorited"}
+        fa_copy = {"post": "9", "site": "furaffinity", "state": "would_favorite"}
+        self.assertTrue(favs.done_with([e621, fa_copy], 0))  # a Fur Affinity copy isn't needed once on e621
+        self.assertFalse(favs.done_with([fa_copy], 0))  # only on Fur Affinity, and not favorited there yet
+        self.assertTrue(favs.done_with([e621, {**fa_copy, "state": "favorited"}], 0))
+        self.assertFalse(favs.done_with([e621], 1))  # another picture of the message found nothing
+        skipped = {"post": "8", "state": "skipped"}  # turned down: deleted just like a favorite
+        self.assertTrue(favs.done_with([e621, skipped], 0))
+        self.assertTrue(favs.done_with([skipped], 0))
+        self.assertFalse(favs.done_with([skipped], 1))  # another picture of the message found nothing
+        self.assertFalse(favs.done_with([skipped, fa_copy], 0))  # its Fur Affinity copy still waits
+        self.assertFalse(favs.done_with([e621, {"post": "8", "state": "undone"}], 0))
+        self.assertFalse(favs.done_with([], 0))
+        gone = {**fa_copy, "state": "gone"}  # deleted from Fur Affinity: nothing left to favorite there
+        self.assertTrue(favs.done_with([e621, gone], 0))
+        self.assertFalse(favs.done_with([gone], 0))  # nothing was favorited at all
+
     def test_a_video_is_searched_by_its_preview_then_by_a_frame_from_its_middle(self):
         searches = []
 
@@ -225,6 +338,11 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(searches), 2)
         self.assertEqual((self.rows[0]["source"], self.outcomes()), ("video", ["would_favorite"]))
         self.assertEqual(self.rows[0]["images"], ["/thumb/1"])
+
+    def test_a_gif_is_told_apart_from_a_video(self):
+        gif = SimpleNamespace(media=None, gif=object(), file=SimpleNamespace(mime_type="video/mp4"))
+        video = SimpleNamespace(media=None, gif=None, file=SimpleNamespace(mime_type="video/mp4"))
+        self.assertEqual([favs.source_of(m, [], []) for m in (gif, video)], ["gif", "video"])
 
     def test_the_middle_frame_of_a_real_video(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -301,7 +419,7 @@ class Flow(unittest.TestCase):
                     await e621.posts(["1"])
 
         asyncio.run(main())
-        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        gaps = [later - earlier for earlier, later in pairwise(starts)]
         self.assertTrue(all(0.29 < gap < 0.4 for gap in gaps), gaps)
 
     def test_auto_takes_a_match_exactly_at_the_limit(self):
@@ -322,7 +440,7 @@ class Flow(unittest.TestCase):
     def test_dry_run_reports_posts_already_in_favorites(self):
         def handler(request):
             if request.url.path == "/posts.json":
-                return httpx.Response(200, json=[{"id": 7}])
+                return httpx.Response(200, json=[e621_post(7, favorited=True)])
             return self.found(request)
 
         self.go(handler, [message(1)], apply=False)
@@ -403,7 +521,7 @@ class Flow(unittest.TestCase):
         messages = [message(1), message(2, data=b"not an image"), message(3)]
         self.assertEqual(self.go(self.found, messages), (2, 0, 1))
         self.assertEqual(favs.read_position(self.position), 1)
-        self.assertEqual(self.seen.read_text().split(), ["1", "3"])
+        self.assertEqual(sorted(self.seen.read_text().split()), ["1", "3"])
 
     def test_position_never_passes_a_slower_older_message(self):
         release = asyncio.Event()
@@ -515,6 +633,55 @@ class Flow(unittest.TestCase):
         self.assertEqual(result, (1, 0, 1))
         self.assertEqual(self.seen.read_text(), "2\n")
 
+    def test_a_telegram_refusal_fails_only_its_message(self):
+        from telethon.errors import FileReferenceExpiredError
+        expired = message(1)
+
+        async def refuse(_):
+            raise FileReferenceExpiredError(request=None)
+
+        expired.download_media = refuse
+        result = self.go(self.found, [expired, message(2)])
+        self.assertEqual(result, (1, 0, 1))
+        self.assertEqual(self.outcomes().count("failed"), 1)
+        self.assertEqual(self.seen.read_text(), "2\n")
+
+    def test_refused_posts_reads_the_last_choice_on_each_post_from_the_results(self):
+        lines = [{"message": 1, "matches": [{"post": "7"}, {"post": "8", "site": "furaffinity"}]},
+                 {"message": 2, "matches": [{"post": "9"}]},
+                 {"message": 1, "post": "7", "state": "skipped"},
+                 {"message": 1, "post": "8", "state": "skipped"},
+                 {"message": 1, "post": "8", "state": "favorited"},
+                 {"message": 2, "undo": "9"},
+                 {"message": 3, "post": "5", "state": "skipped"}]  # a row the file doesn't have
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\nnot json\n", encoding="utf-8")
+        self.assertEqual(favs.refused_posts(self.results), {(None, "7"): "skipped", (None, "9"): "undone"})
+        self.assertEqual(favs.refused_posts(self.results.with_name("missing.jsonl")), {})
+
+    def test_refused_posts_tells_apart_e621_and_fur_affinity_posts_with_the_same_number(self):
+        lines = [{"message": 1, "matches": [{"post": "7"}, {"post": "7", "site": "furaffinity"}]},
+                 {"message": 1, "post": "7", "site": "furaffinity", "state": "skipped"}]
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\n", encoding="utf-8")
+        self.assertEqual(favs.refused_posts(self.results), {("furaffinity", "7"): "skipped"})
+
+    def test_the_terminal_names_a_post_turned_down_before(self):
+        self.go(self.scored(500), [message(1)], apply=True, remember=False, refused={(None, "7"): "skipped"})
+        with mock.patch("builtins.print") as printed:
+            favs.print_result(self.rows[0])
+        self.assertIn("skipped before", printed.call_args_list[0].args[0])
+
+    def test_the_terminal_links_each_post_on_its_own_site(self):
+        result = {"message": 1, "outcome": "would_favorite", "missed": 0, "notes": [],
+                  "matches": [{"post": "7", "trusted": True, "state": "favorited"},
+                              {"post": "8", "trusted": False, "state": "would_favorite", "site": "furaffinity"},
+                              {"post": "9", "trusted": True, "state": "gone", "site": "furaffinity"}]}
+        with mock.patch("builtins.print") as printed:
+            favs.print_result(result)
+        self.assertEqual([call.args[0] for call in printed.call_args_list], [
+            "message 1: favorited https://e621.net/posts/7",
+            "message 1: would favorite https://www.furaffinity.net/view/8/ (probable, check it)",
+            "message 1: no longer on the site https://www.furaffinity.net/view/9/"])
+
     def test_saucenao_searches_only_what_fluffle_missed(self):
         def handler(request):
             if request.url.host == "api.fluffle.xyz":
@@ -603,6 +770,12 @@ class Flow(unittest.TestCase):
             self.go(self.on_fur_affinity(views, faves), [message(1)], apply=False, auto=True, fa=True)
             self.assertEqual(self.rows[0]["matches"][0]["state"], "would_favorite")
             self.assertEqual(self.fa_favorites(), [])
+
+    def test_a_picture_on_e621_is_not_also_matched_on_fur_affinity(self):
+        fa = {"url": "https://www.furaffinity.net/view/42/", "match": "exact", "distance": 0.95, "platform": "furAffinity"}
+        e621 = {"url": "https://e621.net/posts/7", "match": "exact", "distance": 0.95, "platform": "e621"}
+        self.go(self.only_on(e621, fa), [message(1)], apply=False)
+        self.assertEqual([(m.get("site", "e621"), m["post"]) for m in self.rows[0]["matches"]], [("e621", "7")])
 
     def test_a_miss_names_the_other_sites_in_plain_words(self):
         tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter"}
@@ -766,6 +939,186 @@ class Flow(unittest.TestCase):
         body = tweet("https://evil.example/a.jpg")
         self.assertEqual(self.go(self.tweets(body), [message(1, None, urls=urls)]), (0, 0, 1))
         self.assertNotIn("evil.example", [r.url.host for r in self.requests])
+
+
+class Retries(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(favs, "RETRY_WAITS", (0, 0, 0))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ask(self, answers):
+        """Sends one GET whose answers come from `answers` in turn; returns (response or error, tries)."""
+        tries = []
+
+        def handler(request):
+            tries.append(request)
+            answer = answers[min(len(tries), len(answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer)
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                try:
+                    return await favs.patiently(http.get, "https://example.org/")
+                except httpx.HTTPError as error:
+                    return error
+
+        return asyncio.run(main()), len(tries)
+
+    def test_a_server_error_or_dropped_connection_is_tried_again(self):
+        response, tries = self.ask([503, httpx.ConnectError("down"), 200])
+        self.assertEqual((response.status_code, tries), (200, 3))
+
+    def test_after_the_last_try_the_error_is_kept(self):
+        response, tries = self.ask([500])
+        self.assertEqual((response.status_code, tries), (500, 4))
+        error, tries = self.ask([httpx.ReadTimeout("slow")])
+        self.assertEqual((type(error), tries), (httpx.ReadTimeout, 4))
+
+    def test_other_answers_are_not_tried_again(self):
+        for status in (200, 401, 404, 429):
+            response, tries = self.ask([status])
+            self.assertEqual((response.status_code, tries), (status, 1))
+
+    def test_e621_requests_are_tried_again(self):
+        answers = iter([httpx.Response(502), httpx.Response(200, json=[e621_post(7)])])
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: next(answers))) as http:
+                return await favs.E621Account(http, CONFIG, pause=0).posts(["7"])
+
+        self.assertIn("7", asyncio.run(main()))
+
+    def favorite(self, answers):
+        """What E621Account.favorite says when e621 answers `answers` in turn (an exception is raised)."""
+        answers = iter(answers)
+
+        def handler(request):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                return await favs.E621Account(http, CONFIG, pause=0).favorite("7")
+
+        return asyncio.run(main())
+
+    def test_a_favorite_whose_answer_was_lost_still_counts_as_added_by_this_program(self):
+        already = httpx.Response(200, json=[e621_post(7)])  # the is_favorite check
+        self.assertTrue(self.favorite([httpx.ReadTimeout("slow"), httpx.Response(422), already]))
+        self.assertTrue(self.favorite([httpx.Response(502), httpx.Response(422), already]))
+        self.assertFalse(self.favorite([httpx.Response(422), already]))  # it was there before
+
+    def test_saucenao_never_repeats_a_search_whose_answer_was_lost(self):
+        def search(answers):
+            tries = []
+
+            def handler(request):
+                tries.append(request)
+                answer = answers[len(tries) - 1]
+                if isinstance(answer, Exception):
+                    raise answer
+                return httpx.Response(answer, json=sauce())
+
+            async def main():
+                async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                    try:
+                        return await favs.SauceNAO("key", spacing=0, short_wait=0).search(http, b"png")
+                    except httpx.HTTPError as error:
+                        return error
+
+            return asyncio.run(main()), len(tries)
+
+        result, tries = search([httpx.ReadTimeout("slow")])
+        self.assertEqual((type(result), tries), (httpx.ReadTimeout, 1))  # it may have counted: not sent again
+        result, tries = search([httpx.ConnectError("down"), 503, 200])
+        self.assertEqual(tries, 3)  # never reached SauceNAO, or SauceNAO failed: tried again
+
+
+class Keeping(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patch = mock.patch.object(favs, "KEPT", Path(folder.name) / "kept")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.deleted = []
+
+    def clear(self, found):
+        client = SimpleNamespace(get_messages=mock.AsyncMock(return_value=found),
+                                 delete_messages=mock.AsyncMock(side_effect=lambda _, ids: self.deleted.extend(ids)))
+        return asyncio.run(favs.clear_message(client, "chat", 5))
+
+    def test_an_image_keeps_its_original_and_a_copy_for_the_card(self):
+        original = jpeg()
+        self.assertTrue(self.clear(message(5, data=original)))
+        self.assertEqual((favs.KEPT / "originals" / "5.jpg").read_bytes(), original)
+        with Image.open(favs.KEPT / "5.jpg") as card:
+            self.assertEqual(card.size, (1000, 800))
+        self.assertEqual(self.deleted, [5])
+
+    def test_a_message_stays_when_its_original_cannot_be_kept(self):
+        (favs.KEPT / "originals").parent.mkdir()
+        (favs.KEPT / "originals").write_text("a file where the folder should be")
+        with self.assertRaises(OSError):
+            self.clear(message(5))
+        self.assertEqual(self.deleted, [])
+
+
+
+def drawing(seed=0, side=600, quality=95):
+    """A JPEG of rectangles in many shades, the same for the same `seed`; another seed draws another picture."""
+    shapes = random.Random(seed)
+    picture = Image.new("RGB", (600, 600), "white")
+    pen = ImageDraw.Draw(picture)
+    for _ in range(30):
+        x, y = shapes.randrange(500), shapes.randrange(500)
+        pen.rectangle((x, y, x + shapes.randrange(40, 200), y + shapes.randrange(40, 200)),
+                      fill=tuple(shapes.randrange(256) for _ in range(3)))
+    out = io.BytesIO()
+    picture.resize((side, side)).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+class Duplicates(unittest.TestCase):
+    def test_a_smaller_recompressed_copy_looks_the_same_and_another_picture_does_not(self):
+        def apart(other):
+            return (int(favs.look(drawing()), 16) ^ int(favs.look(other), 16)).bit_count()
+
+        self.assertLessEqual(apart(drawing(side=100, quality=30)), favs.SAME_LOOK)
+        self.assertGreater(apart(drawing(seed=1)), 10)
+        self.assertIsNone(favs.look(b"not a picture"))
+
+    def test_the_file_number_names_a_photo_or_a_file(self):
+        self.assertEqual(favs.file_key(SimpleNamespace(photo=SimpleNamespace(id=5), document=None)), "photo:5")
+        self.assertEqual(favs.file_key(SimpleNamespace(photo=None, document=SimpleNamespace(id=6))), "file:6")
+        self.assertIsNone(favs.file_key(SimpleNamespace()))
+
+    def test_a_check_keeps_the_look_and_file_number_of_a_telegram_picture(self):
+        def missing(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json={"results": []})
+            return httpx.Response(200, json=[])
+
+        found = {}
+
+        async def main():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(missing)) as http:
+                photo = message(1, data=drawing())
+                photo.photo = SimpleNamespace(id=55)
+                found["photo"] = await favs.look_up(photo, http, favs.SauceNAO(None), {})
+                link = message(2, mime=None, urls=["https://e621.net/posts/7"])
+                link.photo = SimpleNamespace(id=56)  # a link's preview isn't searched, so it isn't kept
+                found["link"] = await favs.look_up(link, http, favs.SauceNAO(None), {})
+
+        asyncio.run(main())
+        self.assertEqual(found["photo"]["file"], "photo:55")
+        self.assertEqual(found["photo"]["looks"], [favs.look(drawing())])
+        self.assertEqual((found["link"]["file"], found["link"]["looks"]), (None, []))
 
 
 if __name__ == "__main__":

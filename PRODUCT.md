@@ -18,6 +18,8 @@ One person, the owner, on their own Linux laptop. They keep years of art in thei
 
 Find the e621 post behind each image or link in Saved Messages and favorite it. Success: the owner can see which messages were checked, which matched, which were already favorites, which found nothing and why, and can undo a wrong favorite on the spot.
 
+The second goal is an emptier chat: with `delete_after_favorite` on, each message whose pictures are all in the favorites, newly or from before, is deleted from Telegram, and its card keeps a copy of the picture. Each photo of an album is its own message, so it goes on its own. A message with a picture that found nothing, or still waits for a choice, stays.
+
 ## Operating Context
 
 - A run takes hours. The owner starts it, leaves it, and checks back now and then while it works.

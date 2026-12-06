@@ -1,4 +1,5 @@
-export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone";
+/** "gone": Fur Affinity no longer has the submission, so there is nothing to favorite. */
+export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone" | "gone";
 export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded";
 
 export interface Match {
@@ -47,6 +48,11 @@ export interface Row {
   /** Only on rows whose image only X has; best first. */
   tweets?: Tweet[];
   error?: string;
+  /** The message was deleted from Telegram after favoriting; only a still picture of it was kept. */
+  deleted?: boolean;
+  /** The oldest earlier message with the same picture. `same`: the same Telegram file; otherwise it only looks
+   * the same, and can be another version of it. */
+  duplicate?: { of: number; same: boolean };
 }
 
 export type Counts = Record<Outcome, number>;
@@ -66,6 +72,8 @@ export interface State {
   seq: number;
   rows: Row[];
   history: number;
+  /** Checked messages whose pictures are all in your favorites, still in Telegram; 0 unless config.json deletes. */
+  to_clear: number;
   /** Page runs favorite a match on their own at this Fluffle closeness (0 to 1) and e621 score. */
   auto_rule: { match: number; score: number; fa_ratio: number; fa_views: number };
 }
@@ -88,7 +96,6 @@ export async function fetchState(after: number): Promise<State> {
   return response.json() as Promise<State>;
 }
 
-/** `done`: a Fur Affinity post you favorited yourself on the site. */
 /** The number someone typed, without a leading # or spaces; null when it isn't a number. */
 export function searchNumber(text: string): string | null {
   const wanted = text.trim().replace(/^#/, "");
@@ -106,18 +113,27 @@ export async function findRows(wanted: string): Promise<Row[]> {
   return ((await response.json()) as { rows: Row[] }).rows;
 }
 
+/** `done`: a Fur Affinity post you favorited yourself on the site. */
 export type Choice = "favorite" | "skip" | "undo" | "done";
 
-/** `misses`: search the earlier misses again instead of continuing with new messages. */
-export const start = (workers: number, job: "messages" | "misses" | "auto" | "nuke" | "videos" = "messages") =>
+/** `misses`: search the earlier misses again instead of continuing with new messages. `clear`: delete from
+ * Telegram the checked messages whose pictures are all in your favorites. */
+export const start = (
+  workers: number,
+  job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" = "messages",
+) =>
   send("/api/start", {
     workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
+    clear: job === "clear",
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
+/** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
+export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
-export const choose = (message: number, post: string, action: Choice) =>
-  send("/api/choose", { message, post, action });
+/** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
+export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
+  send("/api/choose", { message, post, site: site ?? null, action });
 
 /** New rows go at the bottom, oldest first. A changed row keeps its place, so nothing on screen jumps. */
 export function mergeRows(current: Row[], changed: Row[]): Row[] {
@@ -126,7 +142,8 @@ export function mergeRows(current: Row[], changed: Row[]): Row[] {
   const kept = current.map((row) => {
     const update = updates.get(row.message);
     updates.delete(row.message);
-    return update ?? row;
+    // An answer that left before a newer one arrived carries an older copy of the row.
+    return update && update.seq >= row.seq ? update : row;
   });
   const fresh = [...updates.values()].sort((a, b) => a.seq - b.seq);
   return [...kept, ...fresh];
@@ -137,9 +154,11 @@ export function mergeRows(current: Row[], changed: Row[]): Row[] {
  * didn't see. The tiny addition keeps 0.29 at 29, which floating point stores as 28.999…. */
 export const percent = (fraction: number) => Math.floor(fraction * 1000 + 1e-6) / 10;
 
-/** The download of every Twitter-only row except the left-out messages. */
 /** The tabs whose pictures download as one zip. */
 export const zipped = { twitter: "/twitter.zip", no_match: "/no-match.zip" } as const;
+
+/** A duplicate the zips leave out, as the program does: the same file is in an older message, or it was deleted. */
+export const downloadedElsewhere = (row: Row) => Boolean(row.duplicate && (row.duplicate.same || row.deleted));
 
 /** Which messages stay out of a download goes to the program first: thousands of numbers don't fit in an address. */
 export async function zipSelection(leftOut: number[]): Promise<string> {
@@ -154,9 +173,13 @@ export async function zipSelection(leftOut: number[]): Promise<string> {
 
 export const zipOf = (tab: keyof typeof zipped, selection: string) => `${zipped[tab]}?selection=${selection}`;
 
+/** The matches with e621 first, the order a card shows them in. Older results can have Fur Affinity first. */
+export const e621First = (matches: Match[]): Match[] =>
+  [...matches].sort((a, b) => Number(a.site === "furaffinity") - Number(b.site === "furaffinity"));
+
 /** What a row found. Rows that found the same post, or the same tweet, show as one card. */
 function findOf(row: Row): string {
-  const main = row.matches[0];
+  const main = e621First(row.matches)[0];
   if (main) return `${main.site ?? "e621"}:${main.post}`;
   return row.tweets?.[0]?.url ?? `message:${row.message}`;
 }
@@ -180,12 +203,49 @@ export function rowsFor(rows: Row[], filter: "all" | Outcome): Row[] {
   return picked.filter((row) => !shown.has(findOf(row)) && Boolean(shown.add(findOf(row))));
 }
 
+/** What a message holds: "other" is a link, a tweet or a failed check. */
+export type Kind = "all" | "image" | "gif" | "video" | "other";
+
+export function kindOf(row: Row): Exclude<Kind, "all"> {
+  if (row.source === "photo" || row.source === "image file") return "image";
+  if (row.source === "gif" || row.source === "video") return row.source;
+  return "other";
+}
+
+/** "usual": a tab's own order. The others put the best first; cards without the number go last. */
+export type Sort = "usual" | "newest" | "oldest" | "score" | "similar" | "copies";
+
+/** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
+const closeness = (match: Match) =>
+  match.via === "link" ? 1 : match.via === "saucenao" ? (match.score ?? 0) / 100 : (match.score ?? 0);
+
+const best = (values: number[]) => (values.length ? Math.max(...values) : null);
+
+/** The cards in `sort` order, ties keeping their order. `copiesOf` maps a message to its other messages. */
+export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]>): Row[] {
+  if (sort === "usual") return rows;
+  const key = (row: Row): number | null => {
+    if (sort === "newest" || sort === "oldest") {
+      const time = row.date ? Date.parse(row.date) : NaN;
+      const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
+      return sort === "newest" ? when : -when;
+    }
+    if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
+    if (sort === "similar") return best(row.matches.map(closeness));
+    return 1 + (copiesOf.get(row.message)?.length ?? 0);
+  };
+  const keyed = rows.map((row) => ({ row, key: key(row) }));
+  keyed.sort((a, b) => (a.key === null ? (b.key === null ? 0 : 1) : b.key === null ? -1 : b.key - a.key));
+  return keyed.map(({ row }) => row);
+}
+
 const outcomeOrder: MatchState[] = ["favorited", "would_favorite", "already", "skipped", "undone"];
 const stateAfter: Record<Choice, MatchState> = { favorite: "favorited", skip: "skipped", undo: "undone", done: "already" };
 
 /** The row as the server will return it after a successful choice; mirrors favs.outcome_of. */
-export function predict(row: Row, post: string, action: Choice): Row {
-  const matches = row.matches.map((m) => (m.post === post ? { ...m, state: stateAfter[action] } : m));
+export function predict(row: Row, post: string, site: Match["site"], action: Choice): Row {
+  const matches = row.matches.map((m) =>
+    m.post === post && (m.site ?? null) === (site ?? null) ? { ...m, state: stateAfter[action] } : m);
   const inFavorites = matches.some((m) => !m.site && (m.state === "favorited" || m.state === "already"));
   const counted = matches.filter((m) => !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites));
   const outcome = outcomeOrder.find((state) => counted.some((m) => m.state === state)) ?? "no_match";

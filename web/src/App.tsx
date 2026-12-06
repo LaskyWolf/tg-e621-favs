@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, fetchState, findRows, hasNumber, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, start, stop, zipOf, zipSelection, zipped, type Choice, type Outcome, type State, type Row } from "./api";
+import { choose, copies, deleteDuplicate, downloadedElsewhere, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -20,6 +20,43 @@ function savedLeftOut(): Set<number> {
   }
 }
 
+const SORT_KEY = "sort";
+const sorts: [Sort, string][] = [
+  ["usual", "Usual order"],
+  ["newest", "Newest message first"],
+  ["oldest", "Oldest message first"],
+  ["score", "Highest e621 score"],
+  ["similar", "Most similar match"],
+  ["copies", "Most copies in Telegram"],
+];
+
+function savedSort(): Sort {
+  try {
+    const saved = localStorage.getItem(SORT_KEY);
+    return sorts.find(([value]) => value === saved)?.[0] ?? "usual";
+  } catch {
+    return "usual";
+  }
+}
+
+const KIND_KEY = "kind";
+const kinds: [Kind, string][] = [
+  ["all", "All types"],
+  ["image", "Images"],
+  ["gif", "GIFs"],
+  ["video", "Videos"],
+  ["other", "Other (links, tweets)"],
+];
+
+function savedKind(): Kind {
+  try {
+    const saved = localStorage.getItem(KIND_KEY);
+    return kinds.find(([value]) => value === saved)?.[0] ?? "all";
+  } catch {
+    return "all";
+  }
+}
+
 const number = new Intl.NumberFormat();
 
 export default function App() {
@@ -32,6 +69,8 @@ export default function App() {
   const [firstShown, setFirstShown] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [faPending, setFaPending] = useState(false);
+  const [sort, setSort] = useState<Sort>(savedSort);
+  const [kind, setKind] = useState<Kind>(savedKind);
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState(savedLeftOut);
@@ -41,8 +80,9 @@ export default function App() {
   const synced = useRef(false);
   const [baseline, setBaseline] = useState<number | null>(null);
 
+  // Only polling moves `seq`: an action's answer carries just the row it changed, so jumping to its
+  // number would skip the rows that changed meanwhile (new checks, copies, deletions).
   const take = useCallback((next: State) => {
-    seq.current = Math.max(seq.current, next.seq);
     setRows((current) => mergeRows(current, next.rows));
     setState(next);
     if (!synced.current) {
@@ -59,6 +99,7 @@ export default function App() {
       try {
         const next = await fetchState(seq.current);
         if (cancelled) return;
+        seq.current = Math.max(seq.current, next.seq);
         take(next);
         setOffline(false);
       } catch {
@@ -85,21 +126,21 @@ export default function App() {
   // The choice shows at once, so in "To review" the next sheet slides under the pointer;
   // e621 is asked in the background and a refusal puts the sheet back.
   const onChoose = useCallback(
-    (message: number, post: string, action: Choice) => {
+    (message: number, post: string, site: Match["site"], action: Choice) => {
       const before = rowsRef.current.find((row) => row.message === message);
       if (!before) return;
       setActionError(null);
-      const onFa = before.matches.find((match) => match.post === post)?.site === "furaffinity";
+      const onFa = site === "furaffinity";
       if (onFa && (action === "favorite" || action === "undo")) {
         if (faPending) return;
         setFaPending(true);
-        choose(message, post, action)
+        choose(message, post, site, action)
           .then(take, (problem: unknown) => setActionError(problem instanceof Error ? problem.message : String(problem)))
           .finally(() => setFaPending(false));
         return;
       }
-      setRows((current) => current.map((row) => (row.message === message ? predict(row, post, action) : row)));
-      choose(message, post, action).then(take, (problem: unknown) => {
+      setRows((current) => current.map((row) => (row.message === message ? predict(row, post, site, action) : row)));
+      choose(message, post, site, action).then(take, (problem: unknown) => {
         setRows((current) => current.map((row) => (row.message === message ? before : row)));
         const reason = problem instanceof Error ? problem.message : String(problem);
         setActionError(`Message #${message} was put back: ${reason}`);
@@ -116,6 +157,16 @@ export default function App() {
       setActionError(problem instanceof Error ? problem.message : String(problem));
     }
   }, []);
+
+  const onDeleteDuplicate = (message: number, original: number) => {
+    if (
+      window.confirm(
+        `Delete message #${message} from Telegram? Message #${original} has the same picture. The card keeps a ` +
+          "copy, but the message doesn't come back.",
+      )
+    )
+      void act(() => deleteDuplicate(message));
+  };
 
   const onOpenOnFa = useCallback(async () => {
     setActionError(null);
@@ -142,11 +193,13 @@ export default function App() {
     }
   }, []);
 
-  const visible = useMemo(
-    () => (searched ? rows.filter((row) => hasNumber(row, searched)) : rowsFor(rows, filter)),
-    [rows, filter, searched],
-  );
   const copiesOf = useMemo(() => copies(rows), [rows]);
+  const visible = useMemo(
+    // A search finds its message whatever the type.
+    () => sortRows(searched ? rows.filter((row) => hasNumber(row, searched))
+      : rowsFor(kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind), filter), sort, copiesOf),
+    [rows, filter, searched, sort, kind, copiesOf],
+  );
 
   const keepLeftOut = useCallback((next: Set<number>) => {
     setLeftOut(next);
@@ -167,8 +220,8 @@ export default function App() {
   );
 
   // New cards join at the bottom, so a tab opens on its last page and grows downward while a check runs.
-  // Favorited has its latest at the top instead, so it opens on its first page.
-  const newestFirst = filter === "favorited";
+  // Favorited has its latest at the top instead, so it opens on its first page, and so does a chosen order.
+  const newestFirst = filter === "favorited" || sort !== "usual";
   const lastPage = Math.max(0, visible.length - PAGE);
   useEffect(() => {
     if (!newestFirst && firstShown === null && visible.length > 0) setFirstShown(lastPage);
@@ -177,7 +230,9 @@ export default function App() {
   const page = newestFirst ? visible.slice(0, shown) : visible.slice(older);
 
   const zipTab = filter in zipped ? (filter as keyof typeof zipped) : null;
-  const pickRows = zipTab ? visible : [];
+  // A duplicate of the same file isn't downloaded again, so it can't be picked.
+  const pickRows = zipTab ? visible.filter((row) => !downloadedElsewhere(row)) : [];
+  const lookAlikes = pickRows.filter((row) => row.duplicate && !leftOut.has(row.message));
   const leftOutRows = pickRows.filter((row) => leftOut.has(row.message));
   // A left-out card also leaves out the other messages it stands for.
   const skipped = leftOutRows.flatMap((row) => [row.message, ...(copiesOf.get(row.message) ?? [])]);
@@ -210,6 +265,23 @@ export default function App() {
           <button onClick={() => act(() => start(workers, "videos"))} disabled={running || !state || offline}>
             Check videos
           </button>
+          {state && state.to_clear > 0 && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Delete from Telegram the ${number.format(state.to_clear)} checked messages whose pictures are all ` +
+                      "in your favorites or skipped? Their cards keep a copy of the picture, but the messages don't " +
+                      "come back.",
+                  )
+                )
+                  act(() => start(workers, "clear"));
+              }}
+              disabled={running || offline}
+            >
+              Delete favorited and skipped from Telegram ({number.format(state.to_clear)})
+            </button>
+          )}
           {autoRunning ? (
             <button onClick={() => act(() => stop(true))} disabled={offline}>
               Stop auto-favoriting
@@ -353,6 +425,52 @@ export default function App() {
               {f === "all" ? "All" : outcomeLabel[f]}
             </button>
           ))}
+        <label className="sort">
+          Sort
+          <select
+            value={sort}
+            onChange={(event) => {
+              const next = event.target.value as Sort;
+              setSort(next);
+              setShown(PAGE);
+              setFirstShown(null);
+              try {
+                localStorage.setItem(SORT_KEY, next);
+              } catch (problem) {
+                console.warn("Could not remember the order after a reload.", problem);
+              }
+            }}
+          >
+            {sorts.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="sort">
+          Type
+          <select
+            value={kind}
+            onChange={(event) => {
+              const next = event.target.value as Kind;
+              setKind(next);
+              setShown(PAGE);
+              setFirstShown(null);
+              try {
+                localStorage.setItem(KIND_KEY, next);
+              } catch (problem) {
+                console.warn("Could not remember the type after a reload.", problem);
+              }
+            }}
+          >
+            {kinds.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <form
           className="find"
           role="search"
@@ -424,6 +542,14 @@ export default function App() {
                 <button onClick={() => keepLeftOut(new Set())} disabled={leftOutRows.length === 0}>
                   Select all
                 </button>
+                {lookAlikes.length > 0 && (
+                  <button
+                    title="Leaves out the sheets whose picture looks like an older message's. Put back the ones that are another version."
+                    onClick={() => keepLeftOut(new Set([...leftOut, ...lookAlikes.map((row) => row.message)]))}
+                  >
+                    Leave out look-alikes ({number.format(lookAlikes.length)})
+                  </button>
+                )}
                 <button
                   onClick={() => keepLeftOut(new Set([...leftOut, ...pickRows.map((row) => row.message)]))}
                   disabled={picked === 0}
@@ -454,9 +580,14 @@ export default function App() {
                   baseline={baseline ?? Infinity}
                   onChoose={onChoose}
                   faPending={faPending}
-                  onToggle={zipTab ? onToggle : undefined}
+                  onToggle={zipTab && !downloadedElsewhere(row) ? onToggle : undefined}
                   leftOut={Boolean(zipTab) && leftOut.has(row.message)}
                   alsoIn={copiesOf.get(row.message) ?? []}
+                  onFind={(message) => {
+                    setQuery(`#${message}`);
+                    void onSearch(`#${message}`);
+                  }}
+                  onDelete={onDeleteDuplicate}
                 />
               ))}
             </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copies, hasNumber, mergeRows, percent, predict, rowsFor, searchNumber, zipOf, type Row } from "./api";
+import { copies, downloadedElsewhere, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -12,6 +12,11 @@ describe("mergeRows", () => {
     const merged = mergeRows(current, [row(4, 5), row(3, 3), row(1, 4, "undone")]);
     expect(merged.map((r) => [r.message, r.seq])).toEqual([[1, 4], [2, 2], [3, 3], [4, 5]]);
     expect(merged[0].outcome).toBe("undone");
+  });
+
+  it("ignores an older copy of a row that arrived late", () => {
+    const current = [row(1, 6, "favorited")];
+    expect(mergeRows(current, [row(1, 4, "would_favorite")])[0].outcome).toBe("favorited");
   });
 
   it("keeps the same array when nothing changed", () => {
@@ -27,8 +32,8 @@ describe("predict", () => {
 
   it("shows a choice before the server confirms it", () => {
     const waiting = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite")] };
-    expect(predict(waiting, "7", "favorite").outcome).toBe("favorited");
-    expect(predict(waiting, "7", "skip").outcome).toBe("skipped");
+    expect(predict(waiting, "7", undefined, "favorite").outcome).toBe("favorited");
+    expect(predict(waiting, "7", undefined, "skip").outcome).toBe("skipped");
     expect(waiting.outcome).toBe("would_favorite");
   });
 
@@ -36,12 +41,20 @@ describe("predict", () => {
     const card = { ...row(1, 1, "would_favorite"), matches: [
       { ...match("7", "would_favorite"), state: "already" as const }, match("6", "would_favorite"),
       { ...match("8", "would_favorite"), site: "furaffinity" as const }] };
-    expect(predict(card, "6", "skip").outcome).toBe("already");
+    expect(predict(card, "6", undefined, "skip").outcome).toBe("already");
   });
 
   it("keeps a row in review while another of its matches still waits", () => {
     const two = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite"), match("8", "would_favorite")] };
-    expect(predict(two, "7", "skip").outcome).toBe("would_favorite");
+    expect(predict(two, "7", undefined, "skip").outcome).toBe("would_favorite");
+  });
+
+  it("changes only the match on the chosen site when e621 and Fur Affinity share a number", () => {
+    const both = { ...row(1, 1, "would_favorite"), matches: [
+      match("7", "would_favorite"), { ...match("7", "would_favorite"), site: "furaffinity" as const }] };
+    const skipped = predict(both, "7", "furaffinity", "skip");
+    expect(skipped.matches.map((m) => m.state)).toEqual(["would_favorite", "skipped"]);
+    expect(skipped.outcome).toBe("would_favorite");
   });
 });
 
@@ -74,6 +87,42 @@ describe("duplicates", () => {
   });
 });
 
+describe("sortRows", () => {
+  const card = (message: number, date: string | null, match?: Partial<Row["matches"][number]>): Row => ({
+    ...row(message, message, "would_favorite"), date,
+    matches: match ? [{ post: String(message), via: "fluffle", score: 0.9, trusted: true, ...match }] : [],
+  });
+  const wall = [
+    card(1, "2024-01-01T00:00:00", { post_score: 50, score: 0.95 }),
+    card(2, "2025-06-01T00:00:00", { via: "saucenao", score: 97 }),
+    card(3, null),
+    card(4, "2023-03-01T00:00:00", { post_score: 300, via: "link", score: null }),
+  ];
+  const order = (sort: Sort, copiesOf = new Map<number, number[]>()) =>
+    sortRows(wall, sort, copiesOf).map((r) => r.message);
+
+  it("keeps a tab's own order unless asked", () => {
+    expect(order("usual")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("orders by when the message was saved, with its number when the date is missing", () => {
+    expect(order("newest")).toEqual([2, 1, 4, 3]);
+    expect(order("oldest")).toEqual([3, 4, 1, 2]);
+  });
+
+  it("puts the best e621 score first and cards without one last", () => {
+    expect(order("score")).toEqual([4, 1, 2, 3]);
+  });
+
+  it("compares Fluffle and SauceNAO closeness on one scale, a link being the post itself", () => {
+    expect(order("similar")).toEqual([4, 2, 1, 3]);
+  });
+
+  it("puts the pictures saved most often first", () => {
+    expect(order("copies", new Map([[3, [7, 8]], [2, [9]]]))).toEqual([3, 2, 1, 4]);
+  });
+});
+
 describe("searchNumber", () => {
   it("takes a number with or without #, and nothing else", () => {
     expect(searchNumber(" #123456 ")).toBe("123456");
@@ -92,6 +141,15 @@ describe("hasNumber", () => {
   });
 });
 
+describe("downloadedElsewhere", () => {
+  it("leaves out of a zip the same file saved before, and a deleted look-alike, but not a live look-alike", () => {
+    expect(downloadedElsewhere(row(1, 1))).toBe(false);
+    expect(downloadedElsewhere({ ...row(2, 2), duplicate: { of: 1, same: true } })).toBe(true);
+    expect(downloadedElsewhere({ ...row(3, 3), duplicate: { of: 1, same: false } })).toBe(false);
+    expect(downloadedElsewhere({ ...row(4, 4), duplicate: { of: 1, same: false }, deleted: true })).toBe(true);
+  });
+});
+
 describe("zipOf", () => {
   it("names the saved selection, however many messages are left out", () => {
     expect(zipOf("no_match", "abc")).toBe("/no-match.zip?selection=abc");
@@ -104,5 +162,13 @@ describe("percent", () => {
     expect(percent(0.92499)).toBe(92.4);
     expect(percent(0.925)).toBe(92.5);
     expect(percent(0.29)).toBe(29);
+  });
+});
+
+describe("kindOf", () => {
+  it("groups each card by what its message holds", () => {
+    const sources = ["photo", "image file", "gif", "video", "tweet", "e621 link", "link preview", null];
+    expect(sources.map((source) => kindOf({ ...row(1, 1), source })))
+      .toEqual(["image", "image", "gif", "video", "other", "other", "other", "other"]);
   });
 });

@@ -18,6 +18,8 @@ function submissionState(page, post) {
   const link = links.find((url) =>
     [add, `${add}/`, remove, `${remove}/`].includes(url.pathname)
     && url.searchParams.getAll("key").some(Boolean));
+  // Fur Affinity's page for a deleted or never-made submission.
+  if (!link && /not in our database/i.test(page.text ?? "")) return { missing: true };
   if (!link) return signedIn ? { signedIn } : {};
   return {
     link: link.href,

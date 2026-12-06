@@ -22,3 +22,12 @@ test("a keyed favorite link identifies the action even without a logout link", (
   page.links.push(`${base}/logout/?key=session`);
   assert.deepEqual(submissionState(page, "42"), { returnToPost: true });
 });
+
+test("a submission Fur Affinity no longer has is reported as missing", () => {
+  const base = "https://www.furaffinity.net";
+  const page = { url: `${base}/view/42/`, links: [`${base}/logout/?key=session`],
+                 text: "System Error The submission you are trying to find is not in our database." };
+  assert.deepEqual(submissionState(page, "42"), { missing: true });
+  page.text = "";
+  assert.deepEqual(submissionState(page, "42"), { signedIn: true });
+});

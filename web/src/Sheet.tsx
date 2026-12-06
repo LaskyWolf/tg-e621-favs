@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { percent, showInTelegram, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { downloadedElsewhere, e621First, percent, showInTelegram, zipped, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
 
 export const outcomeLabel: Record<Outcome, string> = {
   favorited: "Favorited",
@@ -11,6 +11,7 @@ export const outcomeLabel: Record<Outcome, string> = {
   skipped: "Skipped",
   undone: "Undone",
   twitter: "Twitter & Bluesky only",
+  gone: "Not on Fur Affinity any more",
 };
 
 const sourceLabel: Record<string, string> = {
@@ -20,14 +21,44 @@ const sourceLabel: Record<string, string> = {
   "e621 link": "e621 link",
   "link preview": "Link preview",
   "furaffinity link": "Fur Affinity link",
-  video: "Video or GIF",
+  video: "Video",
+  gif: "GIF",
 };
 
 const onFa = (m: Match) => m.site === "furaffinity";
 const siteName = (m: Match) => (onFa(m) ? "Fur Affinity" : "e621");
-const smallPicture = (m: Match) => (onFa(m) ? (m.thumb ?? `/fa/${m.post}`) : `/e621/${m.post}`);
-// The full Fur Affinity image needs its page, which Cloudflare blocks for this program; the search's own preview loads.
-const largePicture = (m: Match) => (onFa(m) ? (m.thumb ?? `/fa/${m.post}`) : `/e621/${m.post}?size=large`);
+/** Fluffle's thumbnails come through this program, so the browser's blockers can't stop them. */
+const proxied = (url: string) => {
+  const parsed = URL.parse(url);
+  return parsed?.hostname === "content.fluffle.xyz" ? `/fluffle${parsed.pathname}` : url;
+};
+/** A picture and where it comes from: `from` names the site, `note` how the picture got here, when it matters. */
+interface Pic {
+  src: string;
+  from: string;
+  post?: string;
+  note?: string;
+}
+/** The pictures of a match, best first: the next one is tried when one fails to load. A Fur Affinity copy falls
+ * back to the e621 post of the same picture. The full Fur Affinity image needs its page, which Cloudflare often
+ * blocks for this program, so the search's own preview comes first. */
+function picturesOf(m: Match, matches: Match[], large = false): Pic[] {
+  const e621 = (post: string, note?: string): Pic =>
+    ({ src: `/e621/${post}${large ? "?size=large" : ""}`, from: "e621", post, note });
+  if (!onFa(m)) return [e621(m.post)];
+  const twin = matches.find((other) => !onFa(other));
+  return [
+    ...(m.thumb ? [{ src: proxied(m.thumb), from: "Fur Affinity", post: m.post, note: "Fluffle preview" }] : []),
+    { src: `/fa/${m.post}`, from: "Fur Affinity", post: m.post },
+    ...(twin ? [e621(twin.post, "same picture")] : []),
+  ];
+}
+const fromLine = (pic: Pic, withPost = false) =>
+  `${pic.from}${withPost && pic.post ? ` #${pic.post}` : ""}${pic.note ? ` · ${pic.note}` : ""}`;
+function tweetPicture(tweet: Tweet): Pic {
+  const fluffle = URL.parse(tweet.thumb ?? "")?.hostname.endsWith("fluffle.xyz");
+  return { src: tweet.thumb ?? "", from: place(tweet), note: fluffle ? "Fluffle preview" : undefined };
+}
 const pageOf = (m: Match) =>
   onFa(m) ? `https://www.furaffinity.net/view/${m.post}/` : `https://e621.net/posts/${m.post}`;
 
@@ -62,10 +93,70 @@ function dateOf(row: Row): string {
   return new Date(row.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-function Picture({ src, alt }: { src: string; alt: string }) {
-  const [broken, setBroken] = useState(false);
-  if (broken) return <span className="pic pic-missing">Image unavailable</span>;
-  return <img className="pic" src={src} alt={alt} loading="lazy" onError={() => setBroken(true)} />;
+const RETRY_AFTER = 3000; // a picture that fails is asked once more after this many milliseconds
+
+/** Why the server couldn't give the picture at `src`, from its answer's text. */
+async function whyMissing(src: string): Promise<string | null> {
+  try {
+    const response = await fetch(src, { redirect: "manual" }); // a redirect means it was there after all
+    return response.status >= 400 ? (await response.text()).trim().slice(0, 120) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An image that tries each of `pics` in turn until one loads, each one twice, as a busy server or a slow
+ * Telegram can fail a picture once; `wrap` places it next to the one it shows. With none left it says why. */
+export function Fallback({ pics, alt, className, wrap }: {
+  pics: Pic[];
+  alt: string;
+  className?: string;
+  wrap: (image: ReactNode, shown: Pic | undefined) => ReactNode;
+}) {
+  const [tried, setTried] = useState(0); // twice the pictures given up on, plus one during a picture's retry
+  const [why, setWhy] = useState<string | null>(null);
+  const pic = pics[Math.floor(tried / 2)];
+  const retrying = tried % 2 === 1;
+  const waiting = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(waiting.current), []);
+  useEffect(() => {
+    const last = pics[pics.length - 1];
+    if (!pic && last && !why) void whyMissing(last.src).then(setWhy);
+  }, [pic, pics, why]);
+  const failed = () => {
+    if (retrying) setTried((count) => count + 1);
+    else waiting.current = window.setTimeout(() => setTried((count) => count + 1), RETRY_AFTER);
+  };
+  const src = pic && (retrying ? `${pic.src}${pic.src.includes("?") ? "&" : "?"}retry=1` : pic.src);
+  const [loaded, setLoaded] = useState<string | undefined>(undefined); // the src that finished loading
+  // Until its picture arrives the image stays hidden behind a spinner, so the browser's broken-image icon and
+  // alt text never show while a picture loads or waits for its retry.
+  const image = pic ? (
+    <span className={`pic-frame${loaded === src ? "" : " pic-loading"}`}>
+      <img key={src} className={className} src={src} alt={alt} loading="lazy" onError={failed}
+           onLoad={() => setLoaded(src)} />
+    </span>
+  ) : (
+    <span className={`${className ?? ""} pic-missing`} title={why ?? undefined}>{why ?? "Image unavailable"}</span>
+  );
+  return wrap(image, pic);
+}
+
+/** A slot of the card's picture pair, with where its picture comes from written under it. */
+function Slot({ children, from }: { children: ReactNode; from?: string }) {
+  return (
+    <span className="pic-slot">
+      {children}
+      <span className="pic-from" title={from}>{from ?? " "}</span>
+    </span>
+  );
+}
+
+function Picture({ pics, alt }: { pics: Pic[]; alt: string }) {
+  return (
+    <Fallback className="pic" pics={pics} alt={alt}
+              wrap={(image, shown) => <Slot from={shown && fromLine(shown)}>{image}</Slot>} />
+  );
 }
 
 // Stickers already pressed in this tab, so a filter switch or "Show more" does not replay them.
@@ -88,20 +179,60 @@ function large(src: string): string {
 interface ViewerProps {
   mine?: string;
   match?: Match;
+  /** Every match of the card, so a Fur Affinity picture can fall back to its e621 twin. */
+  matches?: Match[];
   /** The message number when yours is a video, which then plays instead of its preview picture. */
   video?: number;
+  /** A video deleted from Telegram: only its still picture is left, so there is nothing to play. */
+  gone?: boolean;
   /** The saved message this card is about. */
   message: number;
   onClose: () => void;
 }
 
-function Viewer({ mine, match, video, message, onClose }: ViewerProps) {
+/** How long a video may show nothing before the player says Telegram isn't answering. */
+const VIDEO_WAIT_MS = 30_000;
+
+/** Plays a saved video from Telegram, and says so when it can't instead of loading forever. */
+function VideoPlayer({ message, poster }: { message: number; poster: string }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (started) return;
+    const timer = setTimeout(
+      () => setProblem("Telegram hasn't sent the video yet. A running check can slow it down; close this and try again later."),
+      VIDEO_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [started]);
+  return (
+    <figure>
+      <video
+        src={`/video/${message}`}
+        poster={poster}
+        controls
+        autoPlay
+        loop
+        aria-label="Your video"
+        onLoadedData={() => {
+          setStarted(true);
+          setProblem(null);
+        }}
+        onError={() =>
+          setProblem("The video can't be played: Telegram no longer has the message, or didn't answer.")}
+      />
+      <figcaption>{problem ? <span role="alert">{problem}</span> : "Your video · from Telegram"}</figcaption>
+    </figure>
+  );
+}
+
+function Viewer({ mine, match, matches = [], video, gone = false, message, onClose }: ViewerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [shown, setShown] = useState<string | null>(null);
   const show = () => {
     setShown("Sending…");
     showInTelegram(message).then(
-      () => setShown("Open Saved Messages in Telegram and tap the quote in the newest message."),
+      () => setShown("Open the chat in Telegram and tap the quote in the newest message."),
       (problem: unknown) => setShown(problem instanceof Error ? problem.message : String(problem)),
     );
   };
@@ -125,40 +256,74 @@ function Viewer({ mine, match, video, message, onClose }: ViewerProps) {
       </p>
       <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
         {mine && video !== undefined ? (
-          <figure>
-            <video src={`/video/${video}`} poster={large(mine)} controls autoPlay loop aria-label="Your video" />
-            <figcaption>Your video</figcaption>
-          </figure>
+          <VideoPlayer message={video} poster={large(mine)} />
         ) : mine && (
           <figure>
-            <img src={large(mine)} alt="Your image, larger" />
-            <figcaption>Your image</figcaption>
+            <img src={large(mine)} alt={gone ? "A still of your video, larger" : "Your image, larger"} />
+            <figcaption>
+              {gone ? "Video deleted from Telegram: only this still was kept" : "Your image · from Telegram"}
+            </figcaption>
           </figure>
         )}
         {match && (
-          <figure>
-            <img src={largePicture(match)} alt={`${siteName(match)} post ${match.post}, larger`} />
-            <figcaption>
-              {siteName(match)} #{match.post}
-              {onFa(match) && match.thumb && " · preview only, open the post for the full size"}
-            </figcaption>
-          </figure>
+          <Fallback
+            pics={picturesOf(match, matches, true)}
+            alt={`${siteName(match)} post ${match.post}, larger`}
+            wrap={(image, shown) => (
+              <figure>
+                {image}
+                <figcaption>
+                  {shown ? `From ${fromLine(shown, true)}` : `${siteName(match)} #${match.post}`}
+                  {shown?.note === "Fluffle preview" && ", open the post for the full size"}
+                </figcaption>
+              </figure>
+            )}
+          />
         )}
       </div>
     </dialog>
   );
 }
 
+/** The line on a duplicate's card: the older message's picture and number, to compare the two. `zip`: the card
+ * is in a tab that downloads as a zip. */
+function DuplicateLine({ row, original, same, zip, onFind }: {
+  row: Row;
+  original: number;
+  same: boolean;
+  zip: boolean;
+  onFind?: (message: number) => void;
+}) {
+  const number = onFind ? (
+    <button className="link" onClick={() => onFind(original)}>#{original}</button>
+  ) : (
+    `#${original}`
+  );
+  return (
+    <p className="duplicate">
+      <img src={`/thumb/${original}`} alt={`The picture of message ${original}`} loading="lazy" />
+      <span>
+        {same ? <>Same file as {number}</> : <>Looks like {number}: compare them, it may be another version</>}
+        {zip && downloadedElsewhere(row) && ". Not downloaded again"}
+      </span>
+    </p>
+  );
+}
+
 interface Props {
   row: Row;
   baseline: number;
-  onChoose: (message: number, post: string, action: Choice) => void;
+  onChoose: (message: number, post: string, site: Match["site"], action: Choice) => void;
   faPending?: boolean;
   /** Given in the tabs that download as a zip: clicking the sheet's paper, or its footer button, leaves it out of the download. */
   onToggle?: (message: number) => void;
   leftOut?: boolean;
   /** Other messages that found the same post; this card stands for them, and a choice applies to all. */
   alsoIn?: number[];
+  /** Shows the card of another message, such as the one a duplicate copies. */
+  onFind?: (message: number) => void;
+  /** Deletes a duplicate from Telegram, after asking. */
+  onDelete?: (message: number, original: number) => void;
 }
 
 const choicesFor: Partial<Record<Outcome, Choice[]>> = {
@@ -168,11 +333,26 @@ const choicesFor: Partial<Record<Outcome, Choice[]>> = {
   favorited: ["undo"],
 };
 
-const choiceLabel: Record<Choice, string> = { favorite: "Favorite", skip: "Skip", undo: "Undo", done: "Did it on FA" };
+/** What a choice button says, naming its site, and the longer explanation shown on hover. */
+function choiceText(action: Choice, m: Match, sameSite: boolean): { label: string; title: string } {
+  const site = onFa(m) ? "FA" : "e621";
+  const which = sameSite ? ` #${m.post}` : "";
+  const texts: Record<Choice, { label: string; title: string }> = {
+    favorite: onFa(m)
+      ? { label: `Favorite on FA${which} ↗`, title: "Opens the Fur Affinity window and adds this submission to your FA favorites" }
+      : { label: `Favorite on e621${which}`, title: "Adds this post to your e621 favorites" },
+    skip: { label: `Skip ${site}${which}`, title: `Leaves this ${site} match out: it is never favorited, and the message is deleted from Telegram like a favorited one` },
+    undo: { label: `Undo ${site} favorite${which}`, title: `Removes it from your ${site} favorites. A deleted message does not come back` },
+    done: { label: `Did it on FA${which}`, title: "Records it as already in your FA favorites without opening anything, after you pressed +Fav on the site yourself" },
+  };
+  return texts[action];
+}
 
-export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [] }: Props) {
+export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [],
+                                onFind, onDelete }: Props) {
   const [viewing, setViewing] = useState(false);
-  const main = row.matches[0];
+  const matches = e621First(row.matches);
+  const main = matches[0];
   const mine = row.images[0];
   const tweet = main ? undefined : row.tweets?.[0];
   const sticker = row.outcome;
@@ -196,42 +376,51 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
         aria-label={`Show the pictures of message ${row.message} larger`}
       >
         {mine ? (
-          <Picture src={mine} alt={`Your image from message ${row.message}`} />
+          <Picture pics={[{ src: mine, from: "Telegram" }]} alt={`Your image from message ${row.message}`} />
         ) : (
-          <span className="pic pic-empty">{row.source?.endsWith(" link") ? "Link only" : "No image"}</span>
+          <Slot><span className="pic pic-empty">{row.source?.endsWith(" link") ? "Link only" : "No image"}</span></Slot>
         )}
         <svg className="arrow" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         {main ? (
-          <Picture src={smallPicture(main)} alt={`${siteName(main)} post ${main.post}`} />
+          <Picture pics={picturesOf(main, matches)} alt={`${siteName(main)} post ${main.post}`} />
         ) : tweet?.thumb ? (
-          <Picture src={tweet.thumb} alt={`The copy on ${place(tweet)}`} />
+          <Picture pics={[tweetPicture(tweet)]} alt={`The copy on ${place(tweet)}`} />
         ) : tweet ? (
-          <span className="pic pic-empty">On {place(tweet)}</span>
+          <Slot><span className="pic pic-empty">On {place(tweet)}</span></Slot>
         ) : (
-          <span className="pic pic-empty">No match</span>
+          <Slot><span className="pic pic-empty">No match</span></Slot>
         )}
       </button>
       <span className="choices">
-        {row.matches.flatMap((m) =>
-          [...(choicesFor[m.state ?? "would_favorite"] ?? []), ...(onFa(m) && (m.state ?? "would_favorite") === "would_favorite" ? ["done" as const] : [])].map((action) => (
-            <button
-              key={`${m.post}-${action}`}
-              className={`pen pen-${action}`}
-              disabled={faPending && onFa(m)}
-              onClick={() => onChoose(row.message, m.post, action)}
-            >
-              {`${choiceLabel[action]}${action === "favorite" && onFa(m) ? " on FA" : ""}${row.matches.length > 1 ? ` #${m.post}` : ""}`}
-            </button>
-          )),
+        {matches.flatMap((m) =>
+          [...(choicesFor[m.state ?? "would_favorite"] ?? []),
+           // A Fur Affinity favorite made on the site by hand is recorded with one click, without opening anything.
+           ...(onFa(m) && (m.state ?? "would_favorite") === "would_favorite" ? ["done" as const] : [])].map((action) => {
+            const sameSite = matches.filter((other) => onFa(other) === onFa(m)).length > 1;
+            const { label, title } = choiceText(action, m, sameSite);
+            return (
+              <button
+                key={`${m.post}-${action}`}
+                className={`pen pen-${action}`}
+                disabled={faPending && onFa(m)}
+                title={title}
+                onClick={() => onChoose(row.message, m.post, m.site, action)}
+              >
+                {label}
+              </button>
+            );
+          }),
         )}
       </span>
       {viewing && (
         <Viewer
           mine={mine}
           match={main}
-          video={row.source === "video" ? row.message : undefined}
+          matches={matches}
+          video={(row.source === "video" || row.source === "gif") && !row.deleted ? row.message : undefined}
+          gone={(row.source === "video" || row.source === "gif") && row.deleted}
           message={row.message}
           onClose={() => setViewing(false)}
         />
@@ -266,10 +455,14 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
             Also saved in {alsoIn.length === 1 ? "message" : "messages"} {alsoIn.map((m) => `#${m}`).join(", ")}
           </p>
         )}
+        {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
+                                         zip={row.outcome in zipped} onFind={onFind} />}
         {leftOut && <p>Left out of the download</p>}
-        {row.matches.slice(1).map((m) => (
+        {matches.slice(1).map((m) => (
           <p key={m.post} className="muted">
-            Also {siteName(m)} #{m.post}: {outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}
+            {m.state === "gone"
+              ? `${siteName(m)} #${m.post} was deleted from the site`
+              : `Also ${siteName(m)} #${m.post}: ${outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}`}
           </p>
         ))}
         {!main && row.closest && (
@@ -295,6 +488,12 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
           </a>
         ) : (
           <span />
+        )}
+        {row.duplicate && !row.deleted && onDelete && (
+          <button className="pen pen-delete" title="Deletes this message from Telegram; the card keeps a copy of the picture"
+                  onClick={() => onDelete(row.message, row.duplicate!.of)}>
+            Delete from Telegram
+          </button>
         )}
         {onToggle && (
           <button className="pen" onClick={() => onToggle(row.message)}>

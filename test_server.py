@@ -1,17 +1,20 @@
 import asyncio
 import io
 import tempfile
-import zipfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import httpx
+from aiohttp import ClientPayloadError
 from aiohttp.test_utils import TestClient, TestServer
+from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, MessageDeleteForbiddenError
 
 import favs
 import server
+import test_favs
 
 TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}
@@ -22,6 +25,7 @@ class FakeLive(server.Live):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
+        self.forget_duplicates()
         self.total, self.done = 10, 0
         self.e621_posts = {}
         self.fa_pages = {}
@@ -64,13 +68,16 @@ class FakeLive(server.Live):
             async def image_url(self, post):
                 return f"https://d.furaffinity.net/art/someone/{post}.png"
 
-        self.fa, self.fa_off, self.fa_images = FurAffinity(), None, {}
+        self.fa, self.fa_off, self.fa_images, self.fluffle_thumbs = FurAffinity(), None, {}, {}
 
     def put_fa_match(self):
         self.put({"message": 3, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
                   "images": [], "closest": None, "missed": 0, "notes": [],
                   "matches": [{"post": "9", "via": "fluffle", "score": 0.95, "trusted": False,
                                "site": "furaffinity", "state": "would_favorite"}]})
+
+    async def reconnect(self):
+        pass
 
     async def run(self):
         self.ran = "messages"
@@ -118,6 +125,32 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         state = await (await self.post("/api/stop", {})).json()
         self.assertFalse(state["running"])
 
+    async def test_telegram_not_answering_stops_a_job_with_a_plain_notice(self):
+        gave_up = ValueError("Request was unsuccessful 11 time(s)")
+        self.live.stopped("The run stopped", ExceptionGroup("unhandled errors in a TaskGroup", [gave_up]))
+        self.assertIn("The run stopped: Telegram stopped answering (Request was unsuccessful 11 time(s))",
+                      self.live.notices[-1])
+        bug = ExceptionGroup("unhandled errors in a TaskGroup", [KeyError("matches")])
+        with self.assertRaises(ExceptionGroup):  # anything else still reaches the terminal
+            self.live.stopped("The run stopped", bug)
+        self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
+
+    async def test_each_job_connects_telegram_again_after_it_gave_up(self):
+        class Client:
+            connected, connects = False, 0
+
+            def is_connected(self):
+                return self.connected
+
+            async def connect(self):
+                self.connects += 1
+                self.connected = True
+
+        self.live.client = Client()
+        await server.Live.reconnect(self.live)
+        await server.Live.reconnect(self.live)
+        self.assertEqual(self.live.client.connects, 1)
+
     async def test_start_can_check_the_misses_again_instead(self):
         await self.post("/api/start", {"misses": True})
         await asyncio.sleep(0)
@@ -146,23 +179,45 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.live.total, self.live.done), (3, 3))
         self.assertEqual(self.live.notices[-1], "Checked the saved videos.")
 
-    async def test_a_saved_video_plays_from_telegram_and_a_photo_does_not(self):
-        video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
+    def video_client(self, content=b"abcdefghij"):
+        video = SimpleNamespace(id=9, media=None, document="doc",
+                                file=SimpleNamespace(mime_type="video/mp4", size=len(content)))
         photo = SimpleNamespace(id=8, media=None, file=SimpleNamespace(mime_type="image/jpeg", size=6))
+        asked = []
 
         class Client:
             async def get_messages(self, chat, ids):
                 return {9: video, 8: photo}.get(ids)
 
-            async def iter_download(self, document):
-                assert document == "doc"
-                for chunk in (b"abc", b"def"):
-                    yield chunk
+            async def iter_download(self, document, offset=0, file_size=None):
+                assert document == "doc" and file_size == len(content)
+                asked.append(offset)
+                for at in range(offset, len(content), 3):  # Telegram sends the file in pieces
+                    yield content[at:at + 3]
 
         self.live.client = Client()
+        return asked
+
+    async def test_a_saved_video_plays_from_telegram_and_a_photo_does_not(self):
+        self.video_client()
         response = await self.client.get("/video/9", headers=HOST)
-        self.assertEqual((response.status, response.content_type, await response.read()), (200, "video/mp4", b"abcdef"))
+        self.assertEqual((response.status, response.content_type, await response.read()),
+                         (200, "video/mp4", b"abcdefghij"))
+        self.assertEqual(response.headers["Accept-Ranges"], "bytes")
         self.assertEqual((await self.client.get("/video/8", headers=HOST)).status, 404)
+
+    async def test_the_player_can_jump_ahead_in_a_video(self):
+        asked = self.video_client()
+        for wanted, part, shown in (("bytes=4-", b"efghij", "4-9"), ("bytes=2-5", b"cdef", "2-5"),
+                                    ("bytes=-3", b"hij", "7-9"), ("bytes=8-99", b"ij", "8-9")):
+            response = await self.client.get("/video/9", headers={**HOST, "Range": wanted})
+            self.assertEqual((response.status, await response.read()), (206, part), wanted)
+            self.assertEqual(response.headers["Content-Range"], f"bytes {shown}/10", wanted)
+        self.assertEqual(asked, [4, 2, 7, 8])  # Telegram is asked only from where the player wants
+        for wanted in ("bytes=10-", "bytes=0-1,4-5", "pages=1"):
+            response = await self.client.get("/video/9", headers={**HOST, "Range": wanted})
+            self.assertEqual(response.status, 416, wanted)
+            self.assertEqual(response.headers["Content-Range"], "bytes */10", wanted)
 
     async def test_show_in_telegram_replies_to_the_message_and_removes_the_previous_reply(self):
         calls = []
@@ -185,6 +240,144 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 404})).status, 404)
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": "9"})).status, 400)
         self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10)])
+
+    async def test_show_in_telegram_gets_past_a_damaged_pointer_and_a_reply_it_cannot_delete(self):
+        calls = []
+
+        class Client:
+            refuse_send = False
+
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids)
+
+            async def delete_messages(self, chat, ids):
+                calls.append(("delete", ids))
+                raise MessageDeleteForbiddenError(request=None)
+
+            async def send_message(self, chat, text, reply_to):
+                if self.refuse_send:
+                    raise ChatWriteForbiddenError(request=None)
+                calls.append(("reply", reply_to))
+                return SimpleNamespace(id=100 + len(calls))
+
+        self.live.client = Client()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "POINTER", Path(folder) / "p.txt"):
+            server.POINTER.write_text("not a number")
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 9})).status, 200)
+            self.assertEqual((await self.post("/api/show-in-telegram", {"message": 10})).status, 200)
+            self.live.client.refuse_send = True
+            response = await self.post("/api/show-in-telegram", {"message": 11})
+            self.assertEqual(response.status, 502)
+            self.assertIn("Telegram didn't take it", await response.text())
+        self.assertEqual(calls, [("reply", 9), ("delete", [101]), ("reply", 10), ("delete", [103])])
+
+    async def test_a_telegram_refusal_shows_a_missing_picture_or_video_not_a_server_error(self):
+        class Client:
+            async def get_messages(self, chat, ids):
+                raise FileReferenceExpiredError(request=None)
+
+        self.live.client = Client()
+        for address in ("/thumb/5", "/full/5", "/video/5"):
+            self.assertEqual((await self.client.get(address, headers=HOST)).status, 404, address)
+
+    async def test_a_video_that_telegram_stops_sending_just_ends(self):
+        video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return video
+
+            async def iter_download(self, document, offset=0, file_size=None):
+                yield b"abc"
+                raise FileReferenceExpiredError(request=None)
+
+        self.live.client = Client()
+        response = await self.client.get("/video/9", headers=HOST)
+        self.assertEqual(response.status, 200)
+        with self.assertRaises(ClientPayloadError):  # the player sees the video end early, the server stays up
+            await response.read()
+        self.assertEqual((await self.client.get("/api/state", headers=HOST)).status, 200)
+
+    async def test_favoriting_deletes_the_message_from_telegram_and_its_card_keeps_the_picture(self):
+        out = io.BytesIO()
+        server.favs.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                if deleted:
+                    return None
+
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+            async def delete_messages(self, chat, ids):
+                deleted.append((chat, ids))
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(deleted, [("channel", [1])])
+            self.assertIn(server.DELETED_NOTE, self.live.rows[1]["notes"])
+            self.assertIn('"deleted": true', favs.RESULTS.read_text())
+            response = await self.client.get("/thumb/1", headers=HOST)
+            self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
+
+    async def test_skipping_deletes_the_message_from_telegram_too(self):
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids, media=None, file=None)
+
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(deleted, [[1]])
+            self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
+
+    async def test_nothing_is_deleted_unless_config_asks(self):
+        class Client:
+            async def get_messages(self, chat, ids):
+                raise AssertionError("Telegram should not be asked")
+
+        self.live.client = Client()
+        self.assertEqual((await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})).status, 200)
+        self.assertNotIn("deleted", self.live.rows[1])
+
+    async def test_checked_messages_already_in_your_favorites_can_be_deleted_later(self):
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids, media=None, file=None)
+
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.put({"message": 2, "date": None, "apply": False, "outcome": "already", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "8", "via": "fluffle", "score": 0.01, "trusted": True, "state": "already"}]})
+        self.live.put({"message": 4, "date": None, "apply": False, "outcome": "already", "source": "photo",
+                       "images": [], "closest": None, "missed": 1, "notes": [],  # one picture found nothing
+                       "matches": [{"post": "5", "via": "fluffle", "score": 0.01, "trusted": True, "state": "already"}]})
+        self.assertEqual((await self.post("/api/start", {"clear": True})).status, 409)  # config.json says no
+        self.live.client, self.live.delete_after = Client(), True
+        self.assertEqual((await (await self.client.get("/api/state", headers=HOST)).json())["to_clear"], 1)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            await self.post("/api/start", {"clear": True})
+            await self.live.task
+        self.assertEqual(deleted, [[2]])
+        self.assertTrue(self.live.rows[2]["deleted"])
+        self.assertEqual(self.live.leftover(), [])
 
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
@@ -220,6 +413,23 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/fa/9", headers=HOST, allow_redirects=False)
         self.assertEqual(response.headers["Location"], "https://d.furaffinity.net/art/someone/9.png")
 
+    async def test_a_deleted_e621_post_says_so_instead_of_showing_a_picture(self):
+        response = await self.client.get("/e621/404", headers=HOST, allow_redirects=False)
+        self.assertEqual(response.status, 404)
+        self.assertEqual(await response.text(), "Deleted from e621")
+
+    async def test_after_fur_affinity_fails_a_picture_the_others_fail_at_once_for_a_while(self):
+        refused = mock.AsyncMock(side_effect=server.furaffinity.Unavailable("logged out"))
+        with mock.patch.object(self.live.fa, "image_url", refused):
+            for post in ("9", "10"):
+                response = await self.client.get(f"/fa/{post}", headers=HOST, allow_redirects=False)
+                self.assertEqual(response.status, 503)
+                self.assertEqual(await response.text(), server.FA_IMAGE_DOWN)
+        refused.assert_awaited_once_with("9")
+        self.live.fa_images_down_until = 0.0  # the pause is over
+        response = await self.client.get("/fa/10", headers=HOST, allow_redirects=False)
+        self.assertEqual(response.headers["Location"], "https://d.furaffinity.net/art/someone/10.png")
+
     async def test_without_a_fur_affinity_login_the_browser_can_open_and_cancel_without_saving(self):
         self.live.put_fa_match()
         self.live.fa, self.live.fa_off = None, "Log in to furaffinity.net in Firefox or Zen."
@@ -229,7 +439,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             browser.assert_awaited_once_with("9", "favorite")
         self.assertEqual(response.status, 503)
         self.assertIn("window closed", await response.text())
-        self.assertEqual(self.live.match_state(3, "9"), "would_favorite")
+        self.assertEqual(self.live.match_state(3, "9", "furaffinity"), "would_favorite")
         self.assertEqual((await self.choose("skip", 3, "9")).status, 200)
 
     def put_twitter_find(self, message, tweet):
@@ -265,7 +475,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.live.client = Client()
         for message, tweet in ((10, 5), (11, 404), (12, 6), (13, 5)):
             self.put_twitter_find(message, tweet)
-        response = await self.client.get("/twitter.zip?skip=12", headers=HOST)
+        selection = (await (await self.post("/api/zip-selection", {"skip": [12]})).json())["selection"]
+        response = await self.client.get(f"/twitter.zip?selection={selection}", headers=HOST)
         self.assertEqual(response.headers["Content-Type"], "application/zip")
         archive = zipfile.ZipFile(io.BytesIO(await response.read()))
         self.assertEqual(archive.namelist(), ["artist_5_1.jpg", "artist_5_2.jpg", "telegram_11.jpg", "not downloaded.txt"])
@@ -324,6 +535,45 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def test_a_download_selection_must_be_known_and_well_formed(self):
         self.assertEqual((await self.post("/api/zip-selection", {"skip": "1,2"})).status, 400)
         self.assertEqual((await self.client.get("/no-match.zip?selection=nope", headers=HOST)).status, 400)
+
+    async def test_a_zip_needs_a_selection_the_page_made_so_other_sites_cannot_start_one(self):
+        self.live.put({"message": 20, "date": None, "apply": False, "outcome": "no_match", "source": "photo",
+                       "images": ["/thumb/20"], "matches": [], "closest": None, "missed": 1, "notes": []})
+        for address in ("/no-match.zip", "/no-match.zip?skip=1", "/twitter.zip"):
+            self.assertEqual((await self.client.get(address, headers=HOST)).status, 400, address)
+        self.assertEqual(self.live.rows[20]["outcome"], "no_match")
+
+    async def test_a_telegram_refusal_leaves_only_that_message_out_of_a_zip(self):
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            def __init__(self, number):
+                self.number = number
+
+            async def download_media(self, _):
+                if self.number == 21:
+                    raise FileReferenceExpiredError(request=None)
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message(ids)
+
+        self.live.client = Client()
+        for message in (20, 21, 22):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "no_match",
+                           "source": "photo", "images": [f"/thumb/{message}"], "matches": [], "closest": None,
+                           "missed": 1, "notes": []})
+        selection = (await (await self.post("/api/zip-selection", {"skip": []})).json())["selection"]
+        response = await self.client.get(f"/no-match.zip?selection={selection}", headers=HOST)
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["telegram_20.jpg", "telegram_22.jpg", "not downloaded.txt"])
+        self.assertIn("Message #21: Telegram could not send it", archive.read("not downloaded.txt").decode())
+        self.assertEqual({m: self.live.rows[m]["outcome"] for m in (20, 21, 22)},
+                         {20: "downloaded", 21: "no_match", 22: "downloaded"})
 
     async def test_auto_favorites_the_waiting_near_copies_of_well_liked_posts(self):
         self.live.e621_posts = {"30": {"favorited": False, "score": 150},
@@ -439,6 +689,14 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.rows[80]["outcome"], "favorited")
         self.assertEqual(self.live.counts()["would_favorite"], before)
 
+    async def test_a_submission_deleted_from_fur_affinity_does_not_break_the_counts(self):
+        self.live.put({"message": 92, "date": None, "apply": False, "outcome": "favorited", "source": "photo",
+                       "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": "92", "via": "fluffle", "score": 0.9, "trusted": True, "state": "favorited"},
+                                   {"post": "93", "via": "fluffle", "score": 0.95, "trusted": True,
+                                    "site": "furaffinity", "state": "gone"}]})
+        self.assertEqual(self.live.counts()["gone"], 1)
+
     async def test_a_fur_affinity_copy_stops_waiting_once_the_picture_is_in_e621_favorites(self):
         e621 = {"post": "7", "via": "fluffle", "score": 0.88, "trusted": False, "state": "favorited"}
         fa = {"post": "8", "via": "link", "score": None, "trusted": False, "site": "furaffinity",
@@ -471,7 +729,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.counts()["would_favorite"], 2)
         await self.choose("favorite", 20, "7")
         self.assertEqual(self.live.calls, [("favorite", "7")])
-        self.assertEqual([self.live.match_state(m, "7") for m in (1, 20, 21, 3)],
+        self.assertEqual([self.live.match_state(m, "7", site) for m, site in
+                          ((1, None), (20, None), (21, None), (3, "furaffinity"))],
                          ["favorited", "favorited", "favorited", "would_favorite"])
         self.assertEqual(self.live.counts()["favorited"], 1)
 
@@ -507,6 +766,58 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted.load_history()
         self.assertEqual(restarted.rows[1]["outcome"], "skipped")
 
+    async def test_gifs_saved_as_videos_are_marked_once_and_stay_marked_after_a_restart(self):
+        for message in (2, 3, 4):
+            self.live.put({**self.live.rows[1], "message": message, "source": "video"})
+
+        class Client:
+            async def iter_messages(self, chat, filter):
+                assert isinstance(filter, server.InputMessagesFilterGif)
+                for number in (1, 2, 4, 99):  # 1 is a photo card, 99 has no card
+                    yield SimpleNamespace(id=number)
+
+        self.live.client = Client()
+        await self.live.mark_gifs()
+        self.assertEqual([self.live.rows[m]["source"] for m in (1, 2, 3, 4)], ["photo", "gif", "video", "gif"])
+        self.assertTrue(self.live.gifs_marked)
+        restarted = FakeLive()
+        for message in (2, 3, 4):
+            restarted.put({**restarted.rows[1], "message": message, "source": "video"})
+        restarted.load_history()
+        self.assertTrue(restarted.gifs_marked)
+        self.assertEqual([restarted.rows[m]["source"] for m in (2, 3, 4)], ["gif", "video", "gif"])
+
+    async def test_gifs_are_marked_again_at_the_next_start_when_telegram_failed(self):
+        class Client:
+            async def iter_messages(self, chat, filter):
+                raise OSError("offline")
+                yield
+
+        self.live.client = Client()
+        await self.live.mark_gifs()
+        self.assertFalse(self.live.gifs_marked)
+        self.assertIn("next start tries again", self.live.notices[-1])
+        self.assertFalse(favs.RESULTS.exists())
+
+    async def test_a_choice_changes_only_the_match_on_its_site_when_e621_and_fa_share_a_number(self):
+        e621_seven = self.live.rows[1]["matches"][0]
+        self.live.rows[1]["matches"].append({**e621_seven, "site": "furaffinity"})
+        self.live.put({**self.live.rows[1], "message": 2,
+                       "matches": [{**e621_seven, "site": "furaffinity"}]})  # a copy, only on Fur Affinity
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "site": "furaffinity", "action": "skip"})
+        self.assertEqual(response.status, 200)
+        self.assertEqual([(m.get("site"), m["state"]) for m in self.live.rows[1]["matches"]],
+                         [(None, "would_favorite"), ("furaffinity", "skipped")])
+        self.assertEqual(self.live.match_state(2, "7", "furaffinity"), "skipped")
+        self.assertEqual(self.live.refused, {("furaffinity", "7"): "skipped"})
+        restarted = FakeLive()
+        restarted.rows = {m: {**row, "matches": [{**found, "state": "would_favorite"} for found in row["matches"]]}
+                          for m, row in self.live.rows.items()}
+        restarted.load_history()
+        self.assertEqual([m["state"] for m in restarted.rows[1]["matches"]], ["would_favorite", "skipped"])
+        bad = await self.post("/api/choose", {"message": 1, "post": "7", "site": "twitter", "action": "skip"})
+        self.assertEqual(bad.status, 400)
+
     async def test_choices_that_do_not_fit_the_match_are_refused(self):
         for action, message, post in (("undo", 1, "7"), ("favorite", 1, "8"), ("favorite", 2, "7"), ("burn", 1, "7")):
             self.assertEqual((await self.choose(action, message, post)).status, 400, action)
@@ -526,6 +837,113 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(first["rows"]), 1)
         later = await (await self.client.get(f"/api/state?after={first['seq']}", headers=HOST)).json()
         self.assertEqual(later["rows"], [])
+
+    def put_miss(self, message, file=None, looks=(), images=None):
+        row = {"message": message, "date": None, "apply": False, "outcome": "no_match", "source": "photo",
+               "images": [f"/thumb/{message}"] if images is None else images, "matches": [], "closest": None,
+               "missed": 1, "notes": []}
+        if looks is not None:
+            row["file"], row["looks"] = file, list(looks)
+        self.live.put(row)
+
+    async def test_a_later_message_with_the_same_picture_is_marked_a_duplicate_of_the_oldest(self):
+        self.put_miss(30, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(31, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(32, "photo:2", ["f0f0f0f0f0f0f0f3"])  # 2 points apart: looks the same
+        self.put_miss(33, "photo:3", ["f0f0f0f0f0f0f00f"])  # 4 points apart: another picture
+        self.put_miss(34, "photo:4", ["0f0f0f0f0f0f0f0f"])
+        duplicates = {m: self.live.rows[m].get("duplicate") for m in range(30, 35)}
+        self.assertEqual(duplicates, {30: None, 31: {"of": 30, "same": True}, 32: {"of": 30, "same": False},
+                                      33: None, 34: None})
+
+    async def test_an_older_message_found_later_becomes_the_original_and_the_page_hears_of_it(self):
+        self.put_miss(41, "photo:1", [])
+        seq = self.live.rows[41]["seq"]
+        self.assertNotIn("duplicate", self.live.rows[41])
+        self.put_miss(40, "photo:1", [])
+        self.assertEqual(self.live.rows[41]["duplicate"], {"of": 40, "same": True})
+        self.assertGreater(self.live.rows[41]["seq"], seq)
+
+    async def test_a_duplicate_of_the_same_file_is_not_downloaded_again_but_a_look_alike_is(self):
+        class File:
+            mime_type, ext = "image/jpeg", ".jpg"
+
+        class Message:
+            file = File()
+
+            async def download_media(self, _):
+                return b"telegram copy"
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return Message()
+
+        self.live.client = Client()
+        self.put_miss(50, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(51, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(52, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        selection = (await (await self.post("/api/zip-selection", {"skip": []})).json())["selection"]
+        response = await self.client.get(f"/no-match.zip?selection={selection}", headers=HOST)
+        archive = zipfile.ZipFile(io.BytesIO(await response.read()))
+        self.assertEqual(archive.namelist(), ["telegram_50.jpg", "telegram_52.jpg"])
+
+    async def test_only_a_duplicate_still_in_telegram_can_be_deleted_from_the_page(self):
+        self.live.client = SimpleNamespace(is_connected=lambda: True)
+        self.put_miss(60, "photo:1", [])
+        self.put_miss(61, "photo:1", [])
+        with mock.patch.object(favs, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 60})).status, 400)
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": True})).status, 400)
+            state = await (await self.post("/api/delete-duplicate", {"message": 61})).json()
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 61})).status, 400)
+        clear.assert_awaited_once_with(self.live.client, self.live.chat, 61)
+        self.assertTrue(self.live.rows[61]["deleted"])
+        self.assertEqual([row["message"] for row in state["rows"]], [61])
+
+    async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
+        picture = test_favs.drawing()
+
+        class Message:
+            file = SimpleNamespace(mime_type="image/jpeg", size=10)
+            photo, media = SimpleNamespace(id=9), None
+
+            async def download_media(self, _, thumb=None):
+                return picture
+
+        asked = []
+
+        class Client:
+            def is_connected(self):
+                return True
+
+            async def get_messages(self, chat, ids):
+                asked.append(ids)
+                return [Message() if number == 70 else None for number in ids]
+
+        self.live.client = Client()
+        self.put_miss(70, looks=None)
+        self.put_miss(71, looks=None)  # deleted from Telegram, with a copy kept
+        self.put_miss(72, looks=None)  # deleted, without a copy
+        self.put_miss(73, looks=None, images=["https://pbs.twimg.com/media/a.jpg?name=small"])
+        self.put_miss(74, "photo:9", [favs.look(picture)])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+            (Path(folder) / "71.jpg").write_bytes(picture)
+            await self.live.fill_looks()
+            await self.live.fill_looks()  # nothing left to do
+        self.assertEqual(asked, [[70, 71, 72]])
+        found = {m: (self.live.rows[m].get("file"), self.live.rows[m].get("looks")) for m in (70, 71, 72, 73)}
+        self.assertEqual(found, {70: ("photo:9", [favs.look(picture)]), 71: (None, [favs.look(picture)]),
+                                 72: (None, []), 73: (None, None)})
+        self.assertEqual(self.live.rows[74]["duplicate"], {"of": 70, "same": True})
+        self.assertEqual(self.live.rows[71]["duplicate"], {"of": 70, "same": False})
+        again = FakeLive()  # the next start reads what was found from results.jsonl
+        again.rows = {}
+        for m in (70, 71, 72, 73, 74):
+            again.put({key: value for key, value in self.live.rows[m].items()
+                       if key not in ("file", "looks", "duplicate") or m == 74})
+        again.load_history()
+        self.assertEqual(again.without_looks(), [])
+        self.assertEqual(again.rows[74]["duplicate"], {"of": 70, "same": True})
 
 
 class Progress(unittest.TestCase):

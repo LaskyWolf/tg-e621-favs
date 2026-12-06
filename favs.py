@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Favorite on e621 the images and links found in your Telegram Saved Messages.
+"""Favorite on e621 the images and links found in your Telegram Saved Messages, or another chat of yours.
 
 Only reports what it would do unless you pass --apply. Add --ui for the live page.
 """
@@ -15,14 +15,18 @@ import sys
 import tempfile
 import time
 from collections import Counter, deque
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 from PIL import Image
 from telethon import TelegramClient
+from telethon.errors import RPCError
 from telethon.tl.types import MessageEntityTextUrl, MessageEntityUrl, MessageMediaWebPage
+from telethon.utils import get_display_name, get_peer_id
 
+from furaffinity import SITE as FA_SITE
 from furaffinity import Unavailable, fa_post_id
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +36,8 @@ POSITION = HERE / "position.txt"
 RESULTS = HERE / "results.jsonl"
 PREVIEWS = HERE / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
 SESSION = HERE / "telegram"
+KEPT = HERE / "kept"  # pictures of messages deleted from Telegram, so their cards still show them
+DEFAULT = object()  # "the current chat's file", for arguments where None means "no file"
 
 FLUFFLE = "https://api.fluffle.xyz/exact-search-by-file"
 SAUCENAO = "https://saucenao.com/search.php"
@@ -48,11 +54,15 @@ MIN_FLUFFLE_SCORE = 0.9
 FLUFFLE_LIMIT = 32
 MIN_SAUCENAO_SIMILARITY = 90.0
 PREVIEW_SIDE = 512
+KEEP_SIDE = 1600
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_VIDEO_BYTES = 200 * 1024 * 1024  # bigger videos are searched by Telegram's preview picture only
 DEFAULT_WORKERS = 4
 # Seconds to wait each time Fluffle reports its limit, before giving up on this run.
 LIMIT_WAITS = (30, 60, 120, 300)
+# Seconds to wait before each new try after a timeout, a dropped connection or a server error.
+RETRY_WAITS = (2, 5, 10)
+TEMPORARY = {500, 502, 503, 504}
 # SauceNAO allows 4 searches every 30 seconds on a free account.
 SAUCE_SPACING = 8
 SAUCE_SHORT_WAIT = 30
@@ -70,7 +80,8 @@ REQUIRED = ("telegram_api_id", "telegram_api_hash", "e621_username", "e621_api_k
 PLATFORM_NAMES = {"furAffinity": "Fur Affinity", "twitter": "Twitter", "bluesky": "Bluesky",
                   "deviantArt": "DeviantArt", "inkbunny": "Inkbunny", "weasyl": "Weasyl",
                   "furryNetwork": "Furry Network"}
-FAILURES = (httpx.HTTPError, OSError, Image.DecompressionBombError,
+# RPCError: Telegram refused one request, such as a download whose file reference expired; only that message fails.
+FAILURES = (httpx.HTTPError, OSError, Image.DecompressionBombError, RPCError,
             ValueError, TypeError, KeyError, AttributeError)
 
 
@@ -204,6 +215,35 @@ def saucenao_result(body):
     return (best if best and best["trusted"] else None), best, tweets
 
 
+async def patiently(send, *args, lost_answers=True, failed=None, **options):
+    """`await send(*args, **options)`, tried again after RETRY_WAITS when the answer is a timeout, a
+    dropped connection or a server error (500, 502, 503, 504). The last try's answer or error is kept.
+
+    With `lost_answers=False`, a request that may have reached the service but whose answer never came
+    is not sent again: SauceNAO counts such a search. Each failed try is added to `failed`, a list, when given.
+    """
+    for wait in (*RETRY_WAITS, None):
+        try:
+            response = await send(*args, **options)
+        except httpx.TransportError as error:
+            never_sent = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout))
+            if wait is None or not (lost_answers or never_sent):
+                raise
+            problem = error
+        else:
+            if response.status_code not in TEMPORARY or wait is None:
+                return response
+            problem = response.status_code
+        if failed is not None:
+            failed.append(problem)
+        await asyncio.sleep(wait)
+
+
+async def preview_later(image, side=PREVIEW_SIDE, kind="PNG"):
+    """preview() in another thread, so a large image doesn't hold up the page and the other searches."""
+    return await asyncio.to_thread(preview, image, side, kind)
+
+
 def preview(image, side=PREVIEW_SIDE, kind="PNG"):
     """A small copy of the image: a PNG for the search services, a JPEG thumbnail for the page."""
     with Image.open(io.BytesIO(image)) as picture:
@@ -211,6 +251,40 @@ def preview(image, side=PREVIEW_SIDE, kind="PNG"):
         out = io.BytesIO()
         picture.convert("RGB").save(out, kind)
     return out.getvalue()
+
+
+# Two pictures whose looks differ in at most this many of their 64 points are shown as the same picture.
+# Resizing and Telegram's recompression change a few points at most; another picture changes about half.
+SAME_LOOK = 3
+
+
+def look(image):
+    """The picture's look as 16 hex digits: on a 9×8 grey copy, whether each point is brighter than the one on
+    its right. None when the picture can't be read."""
+    try:
+        with Image.open(io.BytesIO(image)) as picture:
+            points = picture.convert("L").resize((9, 8), Image.Resampling.LANCZOS).tobytes()
+    except FAILURES:
+        return None
+    bits = 0
+    for y in range(8):
+        for x in range(8):
+            bits = bits << 1 | (points[y * 9 + x] > points[y * 9 + x + 1])
+    return f"{bits:016x}"
+
+
+async def look_later(image):
+    return await asyncio.to_thread(look, image)
+
+
+def file_key(message):
+    """Telegram's number for the message's photo or file, the same in every message that forwards it or sends
+    it again; None without one."""
+    if photo := getattr(message, "photo", None):
+        return f"photo:{photo.id}"
+    if document := getattr(message, "document", None):
+        return f"file:{document.id}"
+    return None
 
 
 class SauceNAO:
@@ -233,7 +307,9 @@ class SauceNAO:
                 await asyncio.sleep(max(0.0, self.last + self.spacing - time.monotonic()))
                 self.last = time.monotonic()
                 fields = {"output_type": "2", "numres": "6", "db": "999", "dedupe": "2", "api_key": self.key}
-                response = await http.post(SAUCENAO, files={"file": ("image.png", png, "image/png")}, data=fields)
+                # A search whose answer was lost still counts toward the daily limit, so it isn't sent again.
+                response = await patiently(http.post, SAUCENAO, files={"file": ("image.png", png, "image/png")},
+                                           data=fields, lost_answers=False)
                 if response.status_code != 429:
                     break
                 message = response.json().get("header", {}).get("message") or ""
@@ -265,16 +341,19 @@ class E621Account:
         self.turn = asyncio.Lock()
         self.last = 0.0
 
-    async def request(self, method, path, **options):
+    async def request(self, method, path, failed=None, **options):
+        response = await patiently(self.send, method, path, failed=failed, **options)
+        if response.status_code == 429:
+            raise LimitReached("e621 reports its request limit")
+        return response
+
+    async def send(self, method, path, **options):
         async with self.turn:
             # Counted from the previous start, so the time e621 takes to answer is part of the pause.
             await asyncio.sleep(max(0.0, self.last + self.pause - time.monotonic()))
             self.last = time.monotonic()
-            response = await self.http.request(method, f"{E621}{path}", auth=self.auth,
-                                               headers=self.headers, **options)
-        if response.status_code == 429:
-            raise LimitReached("e621 reports its request limit")
-        return response
+            return await self.http.request(method, f"{E621}{path}", auth=self.auth,
+                                           headers=self.headers, **options)
 
     async def is_favorite(self, post):
         response = await self.request("GET", "/posts.json", params={"tags": f"id:{post} fav:{self.user}"})
@@ -296,10 +375,12 @@ class E621Account:
 
     async def favorite(self, post):
         """True when this added the favorite, False when it was already there."""
-        response = await self.request("POST", "/favorites.json", data={"post_id": post})
+        failed = []
+        response = await self.request("POST", "/favorites.json", data={"post_id": post}, failed=failed)
         # e621 answers 422 for a post that is already a favorite, and for other refusals.
         if response.status_code == 422 and await self.is_favorite(post):
-            return False
+            # After a try whose answer was lost, the favorite is almost surely that try's own.
+            return bool(failed)
         response.raise_for_status()
         return True
 
@@ -311,8 +392,8 @@ class E621Account:
 
 async def fluffle(http, png):
     for wait in LIMIT_WAITS:
-        response = await http.post(
-            FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
+        response = await patiently(
+            http.post, FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
         )
         if response.status_code != 429:
             response.raise_for_status()
@@ -344,7 +425,7 @@ async def tweet_photos(http, tweet, size=None):
 
     `size` is X's name for a photo size, such as "orig"; without it X sends its default size.
     """
-    response = await http.get(f"{FXTWITTER}/status/{tweet}")
+    response = await patiently(http.get, f"{FXTWITTER}/status/{tweet}")
     if response.status_code == 429:
         raise LimitReached("FxTwitter reports its request limit")
     if response.status_code == 404:
@@ -365,7 +446,7 @@ async def tweet_photos(http, tweet, size=None):
         if parts.scheme != "https" or parts.hostname != "pbs.twimg.com":
             raise ValueError(f"FxTwitter gave a photo on another host: {parts.hostname}")
         url = f"{photo['url'].split('?')[0]}?name={size}" if size else photo["url"]
-        image = await http.get(url)
+        image = await patiently(http.get, url)
         if image.status_code in (401, 403):
             raise TweetUnavailable(tweet)
         image.raise_for_status()
@@ -384,15 +465,15 @@ async def bsky_photos(http, post):
     account, key = post
     did = account
     if not did.startswith("did:"):
-        response = await http.get(f"{BSKY}/xrpc/com.atproto.identity.resolveHandle", params={"handle": account})
+        response = await patiently(http.get, f"{BSKY}/xrpc/com.atproto.identity.resolveHandle", params={"handle": account})
         if response.status_code == 400:
             return []  # the handle no longer exists
         response.raise_for_status()
         did = response.json()["did"]
     if did.startswith("did:plc:"):
-        document = await http.get(f"https://plc.directory/{did}")
+        document = await patiently(http.get, f"https://plc.directory/{did}")
     elif did.startswith("did:web:"):
-        document = await http.get(f"https://{did.removeprefix('did:web:')}/.well-known/did.json")
+        document = await patiently(http.get, f"https://{did.removeprefix('did:web:')}/.well-known/did.json")
     else:
         raise ValueError(f"Bluesky account {did} is of an unknown kind")
     if document.status_code in (404, 410):
@@ -409,16 +490,16 @@ async def bsky_photos(http, post):
     # The DID document is written by the account owner, so its server must be a public https name.
     if urlsplit(pds).scheme != "https" or literal or host == "localhost" or host.endswith(".localhost"):
         raise ValueError(f"Bluesky account {did} names an unusual server: {pds}")
-    record = await http.get(f"{pds}/xrpc/com.atproto.repo.getRecord",
-                            params={"repo": did, "collection": "app.bsky.feed.post", "rkey": key})
+    record = await patiently(http.get, f"{pds}/xrpc/com.atproto.repo.getRecord",
+                             params={"repo": did, "collection": "app.bsky.feed.post", "rkey": key})
     if record.status_code == 400:
         return []  # the post is deleted
     record.raise_for_status()
     embed = record.json()["value"].get("embed") or {}
     photos = []
     for picture in (embed.get("media") or embed).get("images") or []:
-        image = await http.get(f"{pds}/xrpc/com.atproto.sync.getBlob",
-                               params={"did": did, "cid": picture["image"]["ref"]["$link"]})
+        image = await patiently(http.get, f"{pds}/xrpc/com.atproto.sync.getBlob",
+                                params={"did": did, "cid": picture["image"]["ref"]["$link"]})
         image.raise_for_status()
         if len(image.content) > MAX_IMAGE_BYTES:
             raise ValueError(f"A picture of Bluesky post {key} is too large")
@@ -436,7 +517,7 @@ def source_of(message, posts, tweets, fa_posts=()):
     if isinstance(message.media, MessageMediaWebPage):
         return "link preview"
     if is_video(message):
-        return "video"
+        return "gif" if getattr(message, "gif", None) else "video"
     return "photo" if getattr(message, "photo", None) else "image file"
 
 
@@ -496,7 +577,7 @@ async def look_up(message, http, sauce, thumbs):
     # When X refuses the tweet, Telegram's preview is the only copy of its image we can get.
     if has_image and (refused or not (is_preview and (posts or tweets))):
         image = await message.download_media(bytes)
-        thumbs[message.id] = preview(image, 240, "JPEG")
+        thumbs[message.id] = await preview_later(image, 240, "JPEG")
         photos.append((f"/thumb/{message.id}", image))
         if refused:
             notes.append("used Telegram's preview instead")
@@ -506,7 +587,7 @@ async def look_up(message, http, sauce, thumbs):
     if is_video(message) and not (posts or fa_posts or tweets):
         still = await message.download_media(bytes, thumb=-1)
         if still:
-            thumbs[message.id] = preview(still, 240, "JPEG")
+            thumbs[message.id] = await preview_later(still, 240, "JPEG")
     if not (posts or fa_posts or tweets or photos or still):
         return None
     matches = [match(post, "link", None) for post in posts]
@@ -517,7 +598,7 @@ async def look_up(message, http, sauce, thumbs):
     async def search(image, last=True):
         """Searches one image; True when it led to a match. A miss is only counted when it is the `last` try."""
         nonlocal missed, closest
-        found, near, elsewhere = await find_post(http, sauce, preview(image))
+        found, near, elsewhere = await find_post(http, sauce, await preview_later(image))
         fa = next((row for row in elsewhere if fa_post_id(row["url"])), None)
         if found:
             matches.append(found)
@@ -556,9 +637,82 @@ async def look_up(message, http, sauce, thumbs):
         notes.append(f"SauceNAO not used: {sauce.off}")
     unique = list({(found.get("site"), found["post"]): found for found in matches}.values())
     images = [url for url, _ in photos] + ([f"/thumb/{message.id}"] if still else [])
+    # What tells a message holding a picture already saved in another one; see Live.alike in server.py.
+    looks = [found for image in [image for _, image in photos] + ([still] if still else [])
+             if (found := await look_later(image))]
     return {"source": source_of(message, posts, tweets, fa_posts), "images": images,
             "matches": unique, "closest": closest, "missed": missed, "notes": notes,
-            "tweets": list(tweets_found.values())}
+            "tweets": list(tweets_found.values()),
+            "file": file_key(message) if f"/thumb/{message.id}" in images else None, "looks": looks}
+
+
+def done_with(matches, missed):
+    """Whether every picture of a message is in your favorites or skipped, so its Telegram copy is no longer
+    needed."""
+    return not missed and any(found["state"] in ("favorited", "already", "skipped") for found in matches) and all(
+        found["state"] in ("favorited", "already", "skipped", "gone")
+        or (found["state"] == "would_favorite" and not waits(found, matches))
+        for found in matches)
+
+
+async def clear_message(client, chat, number):
+    """Deletes a message from Telegram, first keeping a copy of its picture in KEPT for its card and,
+    for an image, the original file in KEPT/originals. If a copy can't be kept, the error is raised and the
+    message stays. False when Telegram no longer had it."""
+    message = await client.get_messages(chat, ids=number)
+    if not message:
+        return False
+    picture = None
+    original = None  # the file extension of an image kept as it was sent
+    if is_video(message):
+        picture = await message.download_media(bytes, thumb=-1)
+    elif (message.file and (message.file.mime_type or "").startswith("image/")
+          and (message.file.size or 0) <= MAX_IMAGE_BYTES):
+        picture = await message.download_media(bytes)
+        original = (getattr(message.file, "ext", None) or mimetypes.guess_extension(message.file.mime_type)
+                    or ".bin")
+    if picture:
+        if original:
+            (KEPT / "originals").mkdir(parents=True, exist_ok=True)
+            (KEPT / "originals" / f"{number}{original}").write_bytes(picture)
+        KEPT.mkdir(parents=True, exist_ok=True)
+        (KEPT / f"{number}.jpg").write_bytes(await preview_later(picture, KEEP_SIDE, "JPEG"))
+    await client.delete_messages(chat, [number])
+    return True
+
+
+LOG_LIMIT = 1024 * 1024  # past this size log.txt becomes log.old.txt, so the two never pass about 2 MB
+
+
+def log(text):
+    """Adds a dated line to log.txt beside results.jsonl, so notices outlive the page and a restart.
+    A log that can't be written is left alone: it must never stop the program."""
+    path = RESULTS.with_name("log.txt")
+    try:
+        if path.exists() and path.stat().st_size > LOG_LIMIT:
+            os.replace(path, path.with_name("log.old.txt"))
+        with path.open("a", encoding="utf-8") as out:
+            out.write(f"{datetime.now().isoformat(sep=' ', timespec='seconds')} {text}\n")
+    except OSError:
+        pass
+
+
+def tell(text):
+    """A notice in terminal mode: shown, and kept in the log."""
+    print(text, file=sys.stderr)
+    log(text)
+
+
+def record_deleted(number):
+    with RESULTS.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"message": number, "deleted": True}) + "\n")
+
+
+def record_gifs(numbers):
+    """Marks checked messages as GIFs, which older checks saved as videos, and notes that the marking is done."""
+    with RESULTS.open("a", encoding="utf-8") as out:
+        out.writelines(json.dumps({"message": number, "gif": True}) + "\n" for number in numbers)
+        out.write(json.dumps({"gifs_marked": True}) + "\n")
 
 
 def in_e621_favorites(matches):
@@ -585,20 +739,52 @@ def print_result(result):
     if result["outcome"] == "failed":
         print(f"message {number}: failed, will retry next run ({result['error']})", file=sys.stderr)
         return
-    words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites"}
+    words = {"favorited": "favorited", "would_favorite": "would favorite", "already": "already in favorites",
+             "skipped": "skipped before, left alone", "undone": "undone before, left alone",
+             "gone": "no longer on the site"}
     for found in result["matches"]:
         probable = "" if found["trusted"] else " (probable, check it)"
-        print(f"message {number}: {words[found['state']]} {E621}/posts/{found['post']}{probable}")
+        on_fa = found.get("site") == "furaffinity"
+        url = f"{FA_SITE}/view/{found['post']}/" if on_fa else f"{E621}/posts/{found['post']}"
+        print(f"message {number}: {words[found['state']]} {url}{probable}")
     if result["missed"]:
         print(f"message {number}: {result['missed']} without a trusted e621 match")
     for note in result["notes"]:
         print(f"message {number}: {note}")
 
 
-async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSITION,
+def refused_posts(results_path=DEFAULT):
+    """(site, post) → "skipped" or "undone" for the posts last turned down on the page, read from results_path,
+    so a terminal --apply doesn't favorite them when another message finds them again."""
+    results_path = RESULTS if results_path is DEFAULT else results_path
+    refused = {}
+    if not results_path.exists():
+        return refused
+    found_in = {}  # message → the (site, post) of its matches, from the rows checked
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            if "undo" in row:  # older files wrote undos this way
+                row = {"message": row["message"], "post": row["undo"], "state": "undone"}
+            if "state" in row:
+                for site, post in found_in.get(row["message"], ()):
+                    # Older lines don't name the site, and apply to the post on any site.
+                    if post == row["post"] and ("site" not in row or row["site"] == site):
+                        if row["state"] in ("skipped", "undone"):
+                            refused[site, post] = row["state"]
+                        else:
+                            refused.pop((site, post), None)
+            elif row.get("matches"):
+                found_in[row["message"]] = [(found.get("site"), found["post"]) for found in row["matches"]]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a damaged line; the page reports these
+    return refused
+
+
+async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
               workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
-              results_path=RESULTS, thumbs=None, notice=lambda text: print(text, file=sys.stderr),
-              remember=None, auto=False, fa=None, refused=None):
+              results_path=DEFAULT, thumbs=None, notice=tell,
+              remember=None, auto=False, fa=None, refused=None, delete=None):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
 
     Without `apply`, matches are only marked "would_favorite" for someone to decide on later, except
@@ -609,10 +795,14 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
     it; seen_path keeps later finished messages from being searched again. With seen_path None,
     every message given is searched. `refused` maps (site, post) to "skipped" or "undone" for posts
     turned down in another message; a new find of one of them takes that state instead of being decided.
-    Every finished message is passed to `report` and appended to results_path.
+    Every finished message is passed to `report` and appended to results_path. `delete(message number)`, when
+    given, is awaited for each message whose pictures are all in your favorites, newly or from before.
     """
+    seen_path = SEEN if seen_path is DEFAULT else seen_path
+    position_path = POSITION if position_path is DEFAULT else position_path
+    results_path = RESULTS if results_path is DEFAULT else results_path
     remember = apply if remember is None else remember
-    seen = set(seen_path.read_text().split()) if seen_path and seen_path.exists() else set()
+    seen = set(seen_path.read_text(encoding="utf-8").split()) if seen_path and seen_path.exists() else set()
     e621 = e621 or E621Account(http, config)
     sauce = sauce or SauceNAO(config.get("saucenao_api_key"))
     thumbs = {} if thumbs is None else thumbs
@@ -632,7 +822,7 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
             finished.remove(last)
         if last is not None:
             temporary = position_path.with_suffix(".tmp")
-            temporary.write_text(f"{last}\n")
+            temporary.write_text(f"{last}\n", encoding="utf-8")
             os.replace(temporary, position_path)  # a crash mid-write can't damage the position
 
     def record(message, result):
@@ -640,7 +830,7 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
                   "apply": apply, **result}
         report(result)
         if results_path:
-            with results_path.open("a") as out:
+            with results_path.open("a", encoding="utf-8") as out:
                 out.write(json.dumps(result) + "\n")
 
     asked = {}  # (site, post) → the task deciding it, so a post saved in several messages is asked about once
@@ -708,8 +898,13 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
         counts["matched"] += len(found["matches"])
         counts["unmatched"] += found["missed"]
         record(message, {"outcome": outcome_of(found["matches"], found["tweets"]), **found})
+        if delete and done_with(found["matches"], found["missed"]):
+            try:
+                await delete(message.id)
+            except FAILURES as error:
+                notice(f"Message {message.id} stays in Telegram: {error}")
         if remember:
-            with seen_path.open("a") as out:
+            with seen_path.open("a", encoding="utf-8") as out:
                 out.write(f"{message.id}\n")
         finish(message.id)
 
@@ -727,19 +922,50 @@ async def run(messages, http, config, apply, seen_path=SEEN, position_path=POSIT
     return counts["matched"], counts["unmatched"], counts["failed"]
 
 
-def read_position(path=POSITION):
+def read_position(path=None):
     """The newest message with everything up to it finished, or 0 to start from the oldest."""
+    path = path or POSITION
     if not path.exists():
         return 0
     try:
-        return int(path.read_text())
+        return int(path.read_text(encoding="utf-8"))
     except ValueError:
         sys.exit(f"{path.name} should hold one message number. Delete it to start from the oldest message.")
 
 
+def use_folder(folder):
+    """Keeps the progress of a chat other than Saved Messages in its own folder: message numbers belong to one chat."""
+    global SEEN, POSITION, RESULTS, KEPT
+    folder.mkdir(parents=True, exist_ok=True)
+    SEEN, POSITION, RESULTS, KEPT = (folder / "seen.txt", folder / "position.txt", folder / "results.jsonl",
+                                     folder / "kept")
+
+
+async def chat_of(client, wanted):
+    """(chat to read, its name, folder for its progress or None) from config's telegram_chat: empty for Saved
+    Messages, otherwise a chat you are in, as its number, @name, t.me link or exact title."""
+    if not wanted or wanted == "me":
+        return "me", "Saved Messages", None
+    if isinstance(wanted, str) and re.fullmatch(r"-?\d+", wanted.strip()):
+        wanted = int(wanted)
+    try:
+        entity = await client.get_entity(wanted)
+    except (ValueError, RPCError):
+        # A private chat this session hasn't met yet: Telegram only gives it in the list of your chats.
+        entity = None
+        async for dialog in client.iter_dialogs():
+            if wanted in (dialog.id, dialog.name):
+                entity = dialog.entity
+                break
+        if entity is None:
+            sys.exit(f"telegram_chat in config.json: none of your chats is {wanted!r}. "
+                     "Use its number, @name, link or exact title.")
+    return await client.get_input_entity(entity), get_display_name(entity), HERE / "chats" / str(get_peer_id(entity))
+
+
 def load_config():
     try:
-        config = json.loads(CONFIG.read_text())
+        config = json.loads(CONFIG.read_text(encoding="utf-8-sig"))  # -sig: Notepad may start it with a BOM
     except FileNotFoundError:
         sys.exit("config.json is missing. Copy config.example.json to config.json and fill it in.")
     except ValueError as error:
@@ -770,24 +996,37 @@ async def main():
         # The session file logs in as you, like your phone does.
         os.chmod(f"{SESSION}.session", 0o600)
         async with httpx.AsyncClient(headers={"User-Agent": "tg-e621-favs/1.0"}, timeout=60) as http:
+            chat, name, folder = await chat_of(client, config.get("telegram_chat"))
+            if folder:
+                use_folder(folder)
             if args.ui:
                 import server
-                await server.serve(client, http, config)
+                await server.serve(client, http, config, chat, name)
                 return
-            total = (await client.get_messages("me", limit=0)).total
-            print(f"{total} messages in Saved Messages")
+            total = (await client.get_messages(chat, limit=0)).total
+            print(f"{total} messages in {name}")
             position = read_position()
             if position:
                 print(f"Continuing after message {position}")
-            # "me" = Saved Messages. Oldest first, so messages saved later simply come at the end.
-            messages = client.iter_messages("me", limit=args.limit, reverse=True, min_id=position)
-            matched, unmatched, failed = await run(messages, http, config, args.apply, workers=args.workers)
+
+            async def delete(number):
+                await clear_message(client, chat, number)
+                record_deleted(number)
+                print(f"message {number}: deleted from {name}")
+
+            # Oldest first, so messages saved later simply come at the end.
+            messages = client.iter_messages(chat, limit=args.limit, reverse=True, min_id=position)
+            matched, unmatched, failed = await run(
+                messages, http, config, args.apply, workers=args.workers, refused=refused_posts(),
+                delete=delete if args.apply and config.get("delete_after_favorite") else None)
     print(f"{matched} matched, {unmatched} without a match, {failed} failed")
     if not args.apply:
         print("Dry run: nothing was favorited. Add --apply to do it, or use --ui to choose each one.")
 
 
 if __name__ == "__main__":
+    # server.py imports favs: this must be the same module, or it would keep the paths use_folder changed here.
+    sys.modules.setdefault("favs", sys.modules[__name__])
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

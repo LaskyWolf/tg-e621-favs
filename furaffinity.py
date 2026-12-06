@@ -5,26 +5,34 @@ login cookies from the browser's own cookie file. Only those two cookies are rea
 """
 import asyncio
 import json
+import os
 import re
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 
 SITE = "https://www.furaffinity.net"
-# Firefox and browsers built on it, installed normally or as a Flatpak.
+# Firefox and browsers built on it: on Linux installed normally or as a Flatpak, then on Windows.
 BROWSER_FOLDERS = [
     "~/.mozilla/firefox", "~/.config/mozilla/firefox",
     "~/.var/app/org.mozilla.firefox/.mozilla/firefox", "~/.var/app/org.mozilla.firefox/config/mozilla/firefox",
     "~/.config/zen", "~/.zen", "~/.var/app/app.zen_browser.zen/.zen", "~/.var/app/app.zen_browser.zen/config/zen",
     "~/.librewolf", "~/.var/app/io.gitlab.librewolf-community/.librewolf",
     "~/.floorp", "~/.var/app/one.ablaze.floorp/.floorp",
+    "~/AppData/Roaming/Mozilla/Firefox/Profiles", "~/AppData/Roaming/zen/Profiles",
+    "~/AppData/Roaming/librewolf/Profiles", "~/AppData/Roaming/Floorp/Profiles",
 ]
+# The program's own Fur Affinity window (fa-browser) keeps its login here, unencrypted: on Linux, then Windows.
+WINDOW_FOLDERS = ["~/.config/tg-e621-favs-fur-affinity", "~/AppData/Roaming/tg-e621-favs-fur-affinity"]
+CHROMIUM_EPOCH = 11644473600 * 1_000_000  # Chromium counts microseconds from 1601, Firefox from 1970
 # Fur Affinity's rule for bots: only act while fewer registered users than this are online.
 MAX_USERS_ONLINE = 15000
+MISSING = "not in our database"  # Fur Affinity's page for a deleted submission
 PAUSE = 1
 MAX_REDIRECTS = 5
 BROWSER_TIMEOUT = 300
@@ -41,7 +49,8 @@ async def browser_choice(post, action):
         raise Unavailable("Invalid Fur Affinity action.")
     try:
         process = await asyncio.create_subprocess_exec(
-            BROWSER_APP / "node_modules" / "electron" / "dist" / "electron", BROWSER_APP / "main.cjs",
+            BROWSER_APP / "node_modules" / "electron" / "dist" / ("electron.exe" if os.name == "nt" else "electron"),
+            BROWSER_APP / "main.cjs",
             post, action, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
@@ -64,7 +73,8 @@ async def browser_choice(post, action):
         result = {}
     if isinstance(result, dict):
         state = result.get("state")
-        if state in (("favorited", "already") if action == "favorite" else ("undone",)):
+        # "gone": Fur Affinity no longer has the submission
+        if state in (("favorited", "already", "gone") if action == "favorite" else ("undone",)):
             return state
         if isinstance(result.get("error"), str):
             raise Unavailable(result["error"])
@@ -89,7 +99,8 @@ def read_cookie_file(path):
         shutil.copy(path, copy)
         if Path(f"{path}-wal").exists():
             shutil.copy(f"{path}-wal", f"{copy}-wal")
-        with sqlite3.connect(copy) as db:
+        # closing(): sqlite3's own `with` only commits, and Windows can't delete a file left open.
+        with closing(sqlite3.connect(copy)) as db:
             rows = db.execute(
                 "SELECT name, value, lastAccessed FROM moz_cookies"
                 " WHERE host IN ('.furaffinity.net', 'furaffinity.net', 'www.furaffinity.net')"
@@ -101,20 +112,42 @@ def read_cookie_file(path):
     return {"a": found["a"], "b": found["b"], "used": max(used for *_, used in rows)}
 
 
-def browser_login(folders=BROWSER_FOLDERS):
-    """The Fur Affinity login cookies used most recently in any Firefox-family profile."""
+def read_window_cookies(path):
+    """Like read_cookie_file, for the Chromium cookie file of the program's own Fur Affinity window."""
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder) / "Cookies"
+        shutil.copy(path, copy)
+        with closing(sqlite3.connect(copy)) as db:
+            rows = db.execute(
+                "SELECT name, value, last_access_utc FROM cookies"
+                " WHERE host_key IN ('.furaffinity.net', 'furaffinity.net', 'www.furaffinity.net')"
+                " AND name IN ('a', 'b')"
+            ).fetchall()
+    found = {name: value for name, value, _ in rows}
+    if not (found.get("a") and found.get("b")):
+        return None  # logged out, or the window keeps its cookies encrypted
+    return {"a": found["a"], "b": found["b"], "used": max(used for *_, used in rows) - CHROMIUM_EPOCH}
+
+
+def browser_login(folders=BROWSER_FOLDERS, windows=WINDOW_FOLDERS):
+    """The Fur Affinity login cookies used most recently in any Firefox-family profile or the program's own
+    Fur Affinity window."""
+    sources = [(read_cookie_file, path) for folder in folders
+               for path in Path(folder).expanduser().glob("*/cookies.sqlite")]
+    sources += [(read_window_cookies, path) for folder in windows
+                if (path := Path(folder).expanduser() / "Network" / "Cookies").exists()]
     logins = []
-    for folder in folders:
-        for path in Path(folder).expanduser().glob("*/cookies.sqlite"):
-            try:
-                login = read_cookie_file(path)
-            except (OSError, sqlite3.Error) as error:
-                print(f"Skipped the cookies of {path.parent.name}: {error}")
-                continue
-            if login:
-                logins.append(login)
+    for read, path in sources:
+        try:
+            login = read(path)
+        except (OSError, sqlite3.Error) as error:
+            print(f"Skipped the cookies of {path.parent.name}: {error}")
+            continue
+        if login:
+            logins.append(login)
     if not logins:
-        raise Unavailable("Log in to furaffinity.net in Firefox or Zen, then restart this program.")
+        raise Unavailable("Log in to furaffinity.net in Firefox or Zen, or press Favorite on FA once and sign in "
+                          "there, then restart this program.")
     newest = max(logins, key=lambda login: login["used"])
     return {"a": newest["a"], "b": newest["b"]}
 
@@ -187,9 +220,12 @@ class Account:
         """Favorites a submission when liked(views, favorites) is true, with one page read.
 
         Returns (state, (views, favorites) or None): "already" when it is a favorite, "favorited" when added now,
-        "would_favorite" when it isn't liked enough or the page shows no counts.
+        "would_favorite" when it isn't liked enough or the page shows no counts, "gone" when Fur Affinity no
+        longer has it.
         """
         html = await self.page(post)
+        if MISSING in html and f"/fav/{post}/" not in html and f"/unfav/{post}/" not in html:
+            return "gone", None
         counts = stats(html)
         if f"/unfav/{post}/" in html:
             return "already", counts

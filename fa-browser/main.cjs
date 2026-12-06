@@ -53,6 +53,7 @@ async function run() {
           url: location.href,
           links: Array.from(document.links, (link) => link.href),
           users: document.body?.textContent.match(/([\\d,]+)\\s+registered\\b/i)?.[1],
+          text: document.body?.textContent.slice(0, 20000) ?? "",
         })`,
       }]);
     } catch (error) {
@@ -62,6 +63,7 @@ async function run() {
     }
     if (page.url !== contents.getURL()) continue;
     const state = submissionState(page, post);
+    if (state.missing) return action === "favorite" ? "gone" : "undone";
     if (state.returnToPost) {
       if (returned) throw new Error("Fur Affinity redirected away from the submission. Check the post in your browser.");
       returned = true;
@@ -88,12 +90,30 @@ async function run() {
 }
 
 app.on("window-all-closed", () => {});
+
+/** Closes this window when the program that opened it stops, so it never keeps holding the login. */
+function followParent() {
+  const parent = process.ppid;
+  setInterval(() => {
+    try {
+      process.kill(parent, 0);
+    } catch {
+      app.exit(0);
+    }
+  }, 2000).unref();
+}
+
 async function main() {
   let result;
   try {
     const profile = join(app.getPath("appData"), "tg-e621-favs-fur-affinity");
     mkdirSync(profile, { recursive: true, mode: 0o700 });
     app.setPath("userData", profile);
+    // Two windows can't share the saved login: the second one would ask you to sign in again.
+    if (!app.requestSingleInstanceLock()) {
+      throw new Error("Another Fur Affinity window is still open. Close it, then try again.");
+    }
+    followParent();
     await app.whenReady();
     result = { state: await run() };
   } catch (error) {
