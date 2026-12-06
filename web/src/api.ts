@@ -273,6 +273,7 @@ export interface Hub {
   chats: ChatInfo[];
   active: ChatId | null;
   delete_after: boolean;
+  delete_skipped: boolean;
   e621_user: string | null;
 }
 
@@ -296,6 +297,7 @@ export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
 export const startOver = () => hubSend("restart");
 export const retryHub = () => hubSend("retry");
-export const chooseChats = (ids: ChatId[], deleteAfter: boolean) => hubSend("choose", { ids, delete_after: deleteAfter });
+export const chooseChats = (ids: ChatId[], deleteAfter: boolean, deleteSkipped: boolean) =>
+  hubSend("choose", { ids, delete_after: deleteAfter, delete_skipped: deleteSkipped });
 export const activateChat = (id: ChatId) => hubSend("activate", { id });
 export const logOut = () => hubSend("logout");

@@ -173,6 +173,7 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
   const [chats, setChats] = useState<ChatInfo[] | null>(null);
   const [picked, setPicked] = useState<Set<ChatId>>(() => new Set(hub.chats.length ? hub.chats.map((c) => c.id) : ["me"]));
   const [deleteAfter, setDeleteAfter] = useState(hub.delete_after);
+  const [deleteSkipped, setDeleteSkipped] = useState(hub.delete_skipped);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,7 +206,7 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
     setBusy(true);
     setError(null);
     try {
-      onHub(await chooseChats([...picked], deleteAfter));
+      onHub(await chooseChats([...picked], deleteAfter, deleteAfter && deleteSkipped));
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -238,8 +239,16 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
       <label className="check">
         <input type="checkbox" checked={deleteAfter} onChange={(event) => setDeleteAfter(event.target.checked)} />
         <span>
-          Delete a message from Telegram after I favorite or skip its picture
+          Delete a message from Telegram after I favorite its picture
           <small>Off by default. Telegram does not bring a deleted message back; the card keeps a copy of the picture.</small>
+        </span>
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={deleteAfter && deleteSkipped} disabled={!deleteAfter}
+               onChange={(event) => setDeleteSkipped(event.target.checked)} />
+        <span>
+          Also delete it when I skip the picture
+          <small>Leave this off to keep skipped pictures in Telegram.</small>
         </span>
       </label>
       <div className="actions">

@@ -570,11 +570,12 @@ async def look_up(message, http, thumbs):
             "file": file_key(message) if f"/thumb/{message.id}" in images else None, "looks": looks}
 
 
-def done_with(matches, missed):
-    """Whether every picture of a message is in your favorites or skipped, so its Telegram copy is no longer
-    needed."""
-    return not missed and any(found["state"] in ("favorited", "already", "skipped") for found in matches) and all(
-        found["state"] in ("favorited", "already", "skipped", "gone")
+def done_with(matches, missed, skips=True):
+    """Whether every picture of a message is in your favorites (or skipped, when `skips`), so its Telegram copy is
+    no longer needed."""
+    finished = ("favorited", "already", "skipped") if skips else ("favorited", "already")
+    return not missed and any(found["state"] in finished for found in matches) and all(
+        found["state"] in (*finished, "gone")
         or (found["state"] == "would_favorite" and not waits(found, matches))
         for found in matches)
 
@@ -708,7 +709,7 @@ def refused_posts(results_path=DEFAULT):
 async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
               workers=DEFAULT_WORKERS, e621=None, report=print_result,
               results_path=DEFAULT, thumbs=None, notice=tell,
-              remember=None, auto=False, fa=None, refused=None, delete=None):
+              remember=None, auto=False, fa=None, refused=None, delete=None, delete_skipped=True):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
 
     Without `apply`, matches are only marked "would_favorite" for someone to decide on later, except
@@ -821,7 +822,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
         counts["matched"] += len(found["matches"])
         counts["unmatched"] += found["missed"]
         record(message, {"outcome": outcome_of(found["matches"], found["tweets"]), **found})
-        if delete and done_with(found["matches"], found["missed"]):
+        if delete and done_with(found["matches"], found["missed"], delete_skipped):
             try:
                 await delete(message.id)
             except FAILURES as error:
@@ -945,7 +946,8 @@ async def main():
             messages = client.iter_messages(chat, limit=args.limit, reverse=True, min_id=position)
             matched, unmatched, failed = await run(
                 messages, http, config, args.apply, workers=args.workers, refused=refused_posts(),
-                delete=delete if args.apply and config.get("delete_after_favorite") else None)
+                delete=delete if args.apply and config.get("delete_after_favorite") else None,
+                delete_skipped=bool(config.get("delete_after_skip", True)))
     print(f"{matched} matched, {unmatched} without a match, {failed} failed")
     if not args.apply:
         print("Dry run: nothing was favorited. Add --apply to do it, or use --ui to choose each one.")

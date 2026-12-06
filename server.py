@@ -86,7 +86,7 @@ class Live:
 
     fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
 
-    chat, chat_name, delete_after = "me", "Saved Messages", False
+    chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
 
     def __init__(self, client, http, config, chat="me", chat_name="Saved Messages"):
@@ -95,6 +95,8 @@ class Live:
         self.config = config
         self.chat, self.chat_name = chat, chat_name
         self.delete_after = bool(config.get("delete_after_favorite"))
+        # Before this was a separate choice, deleting also covered skipped pictures.
+        self.delete_skipped = bool(config.get("delete_after_skip", self.delete_after))
         self.e621 = favs.E621Account(http, config)
         try:
             self.fa, self.fa_off = furaffinity.Account(http, furaffinity.browser_login()), None
@@ -331,13 +333,13 @@ class Live:
         self.set_deleted(message)
 
     async def clear_done(self, messages):
-        """Deletes from Telegram the messages whose pictures are now all in your favorites or skipped, when
-        config.json asks."""
+        """Deletes from Telegram the messages whose pictures are now all in your favorites (or skipped, when
+        the chat choice says so)."""
         if not self.delete_after:
             return
         for message in messages:
             row = self.rows.get(message)
-            if not row or row.get("deleted") or not favs.done_with(row["matches"], row.get("missed", 0)):
+            if not row or row.get("deleted") or not favs.done_with(row["matches"], row.get("missed", 0), self.delete_skipped):
                 continue
             try:
                 await self.delete_message(message)
@@ -349,7 +351,7 @@ class Live:
         if not self.delete_after:
             return []
         return [message for message, row in self.rows.items()
-                if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0))]
+                if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0), self.delete_skipped)]
 
     async def clear_leftover(self, limit=None):
         """Deletes from Telegram the messages checked before, whose pictures are all in your favorites or skipped;
@@ -554,7 +556,8 @@ class Live:
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice(f"Checked {len(misses)} misses again.")
         except asyncio.CancelledError:
             self.notice("Stopped checking misses.")
@@ -581,7 +584,8 @@ class Live:
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
                            e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice("Checked the saved videos.")
         except asyncio.CancelledError:
             self.notice("Stopped checking videos.")
@@ -618,7 +622,8 @@ class Live:
             await favs.run(messages(), self.http, self.config, False, workers=self.workers,
                            e621=self.e621, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=True, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice("Run finished.")
         except asyncio.CancelledError:
             self.notice("Stopped. Start again to continue from the same place.")
@@ -728,7 +733,7 @@ def make_app(live, token, port=PORT, hub=None):
             if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
                 raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
             count = min(len(live.leftover()), limit or len(live.leftover()))
-            live.notice(f"Deleting {count} favorited or skipped messages from Telegram.")
+            live.notice(f"Deleting {count} messages from Telegram.")
             live.task = asyncio.create_task(live.clear_leftover(limit))
         elif data.get("videos") is True:
             live.notice(f"Checking the saved videos with {workers} at once.")
@@ -1137,7 +1142,7 @@ def make_app(live, token, port=PORT, hub=None):
         app.router.add_post("/api/hub/phone", step(lambda d: hub.send_phone(str(d.get("phone", "")))))
         app.router.add_post("/api/hub/code", step(lambda d: hub.send_code(str(d.get("code", "")))))
         app.router.add_post("/api/hub/password", step(lambda d: hub.send_password(str(d.get("password", "")))))
-        app.router.add_post("/api/hub/choose", step(lambda d: hub.choose(d.get("ids") or [], d.get("delete_after") is True)))
+        app.router.add_post("/api/hub/choose", step(lambda d: hub.choose(d.get("ids") or [], d.get("delete_after") is True, d.get("delete_skipped") is True)))
         app.router.add_post("/api/hub/activate", step(lambda d: hub.activate(d.get("id"))))
         app.router.add_post("/api/hub/restart", start_over)
         app.router.add_post("/api/hub/retry", retry)

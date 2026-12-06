@@ -227,6 +227,14 @@ class Chats(HubCase):
         self.assertTrue(saved["delete_after_favorite"])
         self.assertEqual((hub.active, hub.live.chat), (-10, -10))
 
+    async def test_skipped_pictures_are_deleted_only_when_asked_and_with_favorites(self):
+        hub = await self.signed_in()
+        await hub.choose([-10], False, True)
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], False)
+        await hub.choose([-10], True, True)
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], True)
+        self.assertEqual((hub.state()["delete_after"], hub.state()["delete_skipped"]), (True, True))
+
     async def test_choosing_nothing_or_an_unknown_chat_is_refused(self):
         hub = await self.signed_in()
         with self.assertRaisesRegex(hubmodule.HubError, "at least one"):

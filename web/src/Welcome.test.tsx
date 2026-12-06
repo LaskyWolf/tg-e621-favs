@@ -4,7 +4,7 @@ import Welcome from "./Welcome";
 import type { Hub } from "./api";
 
 const hub = (over: Partial<Hub>): Hub => ({
-  step: "keys", problem: null, account: null, chats: [], active: null, delete_after: false, e621_user: null, ...over,
+  step: "keys", problem: null, account: null, chats: [], active: null, delete_after: false, delete_skipped: false, e621_user: null, ...over,
 });
 
 afterEach(() => {

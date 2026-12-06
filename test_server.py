@@ -337,11 +337,24 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 deleted.append(ids)
 
         self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = True
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
             response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [[1]])
             self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
+
+    async def test_skipping_keeps_the_message_when_only_favorites_are_deleted(self):
+        deleted = []
+
+        class Client:
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = False
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+        self.assertEqual((response.status, deleted), (200, []))
 
     async def test_nothing_is_deleted_unless_config_asks(self):
         class Client:

@@ -46,7 +46,7 @@ The first time, the page walks through three steps:
 
 1. **Accounts**: your Telegram `api_id` and `api_hash` (create an app at [my.telegram.org](https://my.telegram.org), any name), and your e621 username and API key (Account > Manage API Access). The page checks the e621 key before it goes on.
 2. **Telegram**: your phone number, the code Telegram sends to its app, and your two-step password if the account has one.
-3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite or skip its picture* to turn on [deleting](#deleting-favorited-messages).
+3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite its picture* to turn on [deleting](#deleting-favorited-messages). *Also delete it when I skip the picture* is a second choice under it; leave it off to keep skipped pictures.
 
 Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The bar above the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. If Telegram can't be reached, the page says so and offers **Try again**.
 
@@ -99,11 +99,11 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
-Messages checked before this was on, or before it covered posts already in your favorites or skipped ones, stay until you press **Delete favorited and skipped from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
+Messages checked before this was on, or before it covered posts already in your favorites or skipped ones, stay until you press **Delete favorited from Telegram** on the page. The button shows how many there are and appears only when there is something to delete.
 
 Before deleting, the program keeps a copy of the picture in `kept/` (or `chats/<number>/kept/`), so the card still shows it, with the note "Deleted from Telegram after favoriting or skipping". **Undo** still removes the favorite, but the message does not come back to Telegram. In a channel, your account must be allowed to delete messages there.
 
