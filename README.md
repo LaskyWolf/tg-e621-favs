@@ -191,6 +191,10 @@ On Windows the program doesn't restrict who can open these two files: depending 
 
 The page only answers this computer, and only accepts commands from itself.
 
+### Before every commit
+
+This repository is public. Everyone who changes this program must check what they are about to commit (`git diff --staged`) and leave out personal data: names, emails, phone numbers, chat names or numbers, usernames, tokens, API keys, local paths, and numbers about their own favorites, chats or computer. Tests and examples use made-up data only.
+
 ## Tests
 
 ```bash
