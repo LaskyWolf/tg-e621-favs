@@ -23,7 +23,7 @@ DIST = favs.HERE / "web" / "dist"
 TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when it has none to give
 # A choice saved before choices named their site (None for e621): it applies to the post on any site.
 ANY_SITE = object()
-POINTER = favs.HERE / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
+POINTER = favs.DATA / "telegram-pointer.txt"  # the reply that "Show in Telegram" left in the chat
 DELETED_NOTE = "Deleted from Telegram after favoriting or skipping"
 
 
@@ -1106,7 +1106,7 @@ def make_app(live, token):
     return app
 
 
-async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
+async def serve(client, http, config, chat="me", chat_name="Saved Messages", open_browser=True, port=None):
     global POINTER
     POINTER = favs.RESULTS.with_name(POINTER.name)  # the chat's own folder, or this one for Saved Messages
     live = Live(client, http, config, chat, chat_name)
@@ -1130,10 +1130,12 @@ async def serve(client, http, config, chat="me", chat_name="Saved Messages"):
     # Open requests get one second to finish on quit; picture previews can queue far longer behind e621's limit.
     runner = web.AppRunner(app, shutdown_timeout=1)
     await runner.setup()
-    await web.TCPSite(runner, HOST, PORT).start()
-    url = f"http://{HOST}:{PORT}"
+    port = port or PORT
+    await web.TCPSite(runner, HOST, port).start()
+    url = f"http://{HOST}:{port}"
     print(f"Live page: {url}  (press Ctrl+C here to quit)")
-    webbrowser.open(url)
+    if open_browser:
+        webbrowser.open(url)
     # Ctrl+C ends the wait instead of interrupting the loop, so a second press can't cut the shutdown short.
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

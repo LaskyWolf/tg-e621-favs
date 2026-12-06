@@ -43,15 +43,24 @@ class Unavailable(Exception):
     """Fur Affinity can't be used right now; the message says why and what to do."""
 
 
+def browser_command():
+    """The command that opens the Fur Affinity window, before its two arguments. The installed app sets
+    TLB_FA_COMMAND (a JSON list) to run its own program in window mode; from the source folder it is the
+    Electron in fa-browser."""
+    installed = os.environ.get("TLB_FA_COMMAND")
+    if installed:
+        return json.loads(installed)
+    electron = BROWSER_APP / "node_modules" / "electron" / "dist" / ("electron.exe" if os.name == "nt" else "electron")
+    return [electron, BROWSER_APP / "main.cjs"]
+
+
 async def browser_choice(post, action):
     """Run one explicit favorite change in a visible, separate browser session."""
     if not re.fullmatch(r"[0-9]+", post) or action not in ("favorite", "undo"):
         raise Unavailable("Invalid Fur Affinity action.")
     try:
         process = await asyncio.create_subprocess_exec(
-            BROWSER_APP / "node_modules" / "electron" / "dist" / ("electron.exe" if os.name == "nt" else "electron"),
-            BROWSER_APP / "main.cjs",
-            post, action, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            *browser_command(), post, action, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
         raise Unavailable("Fur Affinity's window is unavailable. Run npm ci --prefix fa-browser, then try again.") from error
