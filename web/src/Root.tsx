@@ -45,27 +45,33 @@ export default function Root() {
   };
 
   return (
-    <>
-      <nav className="chatbar" aria-label="Chats">
-        <label>
-          <span>Chat</span>
-          <select
-            value={String(hub.active)}
-            onChange={(event) => {
-              const chosen = hub.chats.find((chat) => String(chat.id) === event.target.value);
-              if (chosen) void change(() => activateChat(chosen.id as ChatId));
-            }}
-          >
+    <div className="shell">
+      <aside className="rail" aria-label="Chats">
+        <h1>Telegram Like bot</h1>
+        <section>
+          <h2>Chats</h2>
+          <ul>
             {hub.chats.map((chat) => (
-              <option key={String(chat.id)} value={String(chat.id)}>{chat.name}</option>
+              <li key={String(chat.id)}>
+                <button
+                  aria-current={chat.id === hub.active}
+                  onClick={() => chat.id !== hub.active && void change(() => activateChat(chat.id as ChatId))}
+                >
+                  {chat.name}
+                </button>
+              </li>
             ))}
-          </select>
-        </label>
-        <button onClick={() => setChoosing(true)}>Choose chats</button>
-        <button className="link" onClick={signOut}>Sign out{hub.account ? ` (${hub.account})` : ""}</button>
-        {error && <span role="alert" className="chatbar-error">{error}</span>}
-      </nav>
-      <App key={String(hub.active)} />
-    </>
+          </ul>
+          <button className="add" onClick={() => setChoosing(true)}>Choose chats</button>
+        </section>
+        <div className="rail-foot">
+          {error && <span role="alert" className="rail-error">{error}</span>}
+          <button onClick={signOut}>Sign out{hub.account ? ` (${hub.account})` : ""}</button>
+        </div>
+      </aside>
+      <div className="work">
+        <App key={String(hub.active)} />
+      </div>
+    </div>
   );
 }

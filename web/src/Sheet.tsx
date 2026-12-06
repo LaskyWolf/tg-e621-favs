@@ -359,7 +359,7 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
 
   return (
     <article
-      className={`sheet${onToggle ? " sheet-pickable" : ""}${leftOut ? " sheet-left-out" : ""}`}
+      className={`sheet sheet-${sticker}${onToggle ? " sheet-pickable" : ""}${leftOut ? " sheet-left-out" : ""}`}
       aria-label={`Message ${row.message}: ${outcomeLabel[sticker]}${leftOut ? ", left out of the download" : ""}`}
       onClick={
         onToggle &&
