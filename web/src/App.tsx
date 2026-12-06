@@ -375,6 +375,16 @@ export default function App() {
             <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
           </div>
         ))}
+        <div className="counter counter-sauce">
+          <span>SauceNAO today</span>
+          {state?.sauce.off ? (
+            <strong className="small">{state.sauce.off}</strong>
+          ) : (
+            <strong>
+              {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
+            </strong>
+          )}
+        </div>
       </section>
 
       <div className="progress">

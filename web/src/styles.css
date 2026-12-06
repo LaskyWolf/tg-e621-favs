@@ -234,10 +234,21 @@ select:disabled {
   color: #fff;
 }
 
+.counter strong.small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  max-width: 220px;
+}
+
 .counter small {
   font-size: 13px;
   font-weight: 400;
   color: var(--text-muted);
+}
+
+.counter-sauce {
+  margin-left: auto;
 }
 
 .dot {
@@ -791,6 +802,10 @@ button.link:hover:not(:disabled) {
   .counter strong {
     margin-top: 0;
     font-size: 15px;
+  }
+
+  .counter-sauce {
+    margin-left: 0;
   }
 
   .chips {

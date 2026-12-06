@@ -138,6 +138,14 @@ class Login(HubCase):
         self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
         self.assertEqual(hub.state()["step"], "phone")
 
+    async def test_the_saucenao_key_is_optional(self):
+        hub = self.make()
+        await hub.load()
+        await hub.save_keys("1234567", "hash", "ann", "key")
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "")
+        await hub.save_keys("1234567", "hash", "ann", "key", " sauce ")
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "sauce")
+
     async def test_e621_refusing_the_key_keeps_nothing(self):
         self.http = self.e621(401)
         hub = self.make()

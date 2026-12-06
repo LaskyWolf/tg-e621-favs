@@ -43,6 +43,7 @@ KEPT = DATA / "kept"  # pictures of messages deleted from Telegram, so their car
 DEFAULT = object()  # "the current chat's file", for arguments where None means "no file"
 
 FLUFFLE = "https://api.fluffle.xyz/exact-search-by-file"
+SAUCENAO = "https://saucenao.com/search.php"
 E621 = "https://e621.net"
 FXTWITTER = "https://api.fxtwitter.com"
 BSKY = "https://public.api.bsky.app"
@@ -54,6 +55,7 @@ TWEET_HOSTS = ("x.com", "twitter.com", "fxtwitter.com", "fixupx.com", "vxtwitter
 MIN_FLUFFLE_SCORE = 0.9
 # Results Fluffle returns across all its sites (8 to 32), so other sites' copies can't crowd out e621.
 FLUFFLE_LIMIT = 32
+MIN_SAUCENAO_SIMILARITY = 90.0
 PREVIEW_SIDE = 512
 KEEP_SIDE = 1600
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
@@ -64,6 +66,9 @@ LIMIT_WAITS = (30, 60, 120, 300)
 # Seconds to wait before each new try after a timeout, a dropped connection or a server error.
 RETRY_WAITS = (2, 5, 10)
 TEMPORARY = {500, 502, 503, 504}
+# SauceNAO allows 4 searches every 30 seconds on a free account.
+SAUCE_SPACING = 8
+SAUCE_SHORT_WAIT = 30
 # Page runs favorite a match without asking when it is a near-copy (or a direct link) of a post that
 # people like: on e621 a score of at least AUTO_MIN_SCORE, on Fur Affinity favorites from at least
 # AUTO_FA_MIN_RATIO of its views. Below AUTO_FA_MIN_VIEWS views the ratio says too little, so it waits for you.
@@ -146,7 +151,6 @@ def auto_match(found):
     """
     if found["via"] == "link":
         return True
-    # "saucenao" rows come from runs made before SauceNAO was dropped; their score is a percent.
     return found["score"] >= AUTO_MIN_MATCH * (100 if found["via"] == "saucenao" else 1)
 
 
@@ -190,17 +194,43 @@ def fluffle_result(body):
     return picked, best, elsewhere
 
 
-async def patiently(send, *args, failed=None, **options):
+def saucenao_result(body):
+    """(trusted match or None, closest e621 candidate or None, tweets) from a SauceNAO answer.
+
+    Tweets come in Fluffle's result shape, and only at a trusted similarity.
+    """
+    if body["header"]["status"] < 0:
+        raise ValueError("SauceNAO could not search this image")
+    best = None
+    tweets = []
+    for row in body.get("results") or []:
+        score = float(row["header"]["similarity"])
+        data = row["data"]
+        tweet = next(filter(tweet_id, data.get("ext_urls") or []), None)
+        if tweet and score >= MIN_SAUCENAO_SIMILARITY:
+            tweets.append({"platform": "twitter", "url": tweet, "match": "exact", "distance": score / 100,
+                           "via": "saucenao", "thumbnail": {"url": row["header"].get("thumbnail")}})
+        post = str(data.get("e621_id") or "")
+        if not post.isdigit():
+            post = next(filter(None, (e621_post_id(url) for url in data.get("ext_urls") or [])), None)
+        if post and (best is None or score > best["score"]):
+            best = match(post, "saucenao", score, score >= MIN_SAUCENAO_SIMILARITY)
+    return (best if best and best["trusted"] else None), best, tweets
+
+
+async def patiently(send, *args, lost_answers=True, failed=None, **options):
     """`await send(*args, **options)`, tried again after RETRY_WAITS when the answer is a timeout, a
     dropped connection or a server error (500, 502, 503, 504). The last try's answer or error is kept.
 
-    Each failed try is added to `failed`, a list, when given.
+    With `lost_answers=False`, a request that may have reached the service but whose answer never came
+    is not sent again: SauceNAO counts such a search. Each failed try is added to `failed`, a list, when given.
     """
     for wait in (*RETRY_WAITS, None):
         try:
             response = await send(*args, **options)
         except httpx.TransportError as error:
-            if wait is None:
+            never_sent = isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout))
+            if wait is None or not (lost_answers or never_sent):
                 raise
             problem = error
         else:
@@ -258,6 +288,47 @@ def file_key(message):
     if document := getattr(message, "document", None):
         return f"file:{document.id}"
     return None
+
+
+class SauceNAO:
+    """Searches spaced to the free account's limits; switches off for the run at the daily limit."""
+
+    def __init__(self, key, spacing=SAUCE_SPACING, short_wait=SAUCE_SHORT_WAIT):
+        self.key = key or None
+        self.off = None if self.key else "no API key in config.json"
+        self.remaining = None
+        self.spacing = spacing
+        self.short_wait = short_wait
+        self.turn = asyncio.Lock()
+        self.last = 0.0
+
+    async def search(self, http, png):
+        if self.off:
+            return None, None, []
+        async with self.turn:
+            for attempt in range(2):
+                await asyncio.sleep(max(0.0, self.last + self.spacing - time.monotonic()))
+                self.last = time.monotonic()
+                fields = {"output_type": "2", "numres": "6", "db": "999", "dedupe": "2", "api_key": self.key}
+                # A search whose answer was lost still counts toward the daily limit, so it isn't sent again.
+                response = await patiently(http.post, SAUCENAO, files={"file": ("image.png", png, "image/png")},
+                                           data=fields, lost_answers=False)
+                if response.status_code != 429:
+                    break
+                message = response.json().get("header", {}).get("message") or ""
+                if "Daily" in message or attempt:
+                    self.off = "daily limit reached, back tomorrow"
+                    return None, None, []
+                await asyncio.sleep(self.short_wait)
+            if response.status_code in (401, 403):
+                self.off = "SauceNAO refused the API key"
+                return None, None, []
+            response.raise_for_status()
+            body = response.json()
+            remaining = body["header"].get("long_remaining")
+            if remaining is not None:
+                self.remaining = int(remaining)
+            return saucenao_result(body)
 
 
 class E621Account:
@@ -335,15 +406,21 @@ async def fluffle(http, png):
     raise LimitReached("Fluffle keeps reporting its request limit")
 
 
-async def find_post(http, png):
+async def find_post(http, sauce, png):
     """(match or None, closest candidate or None, other sites that have the image, best first).
+
+    SauceNAO only searches images without a trusted Fluffle match; a trusted SauceNAO match wins
+    over an untrusted Fluffle one.
     """
     found, closest, elsewhere = await fluffle(http, png)
     if found and found["trusted"]:
         return found, None, []
+    sauce_found, sauce_closest, sauce_tweets = await sauce.search(http, png)
+    if sauce_found:
+        return sauce_found, None, []
     if found:
         return found, None, []
-    return None, closest, elsewhere
+    return None, closest or sauce_closest, elsewhere + sauce_tweets
 
 
 async def tweet_photos(http, tweet, size=None):
@@ -472,7 +549,7 @@ async def video_frame(message):
     return frame if ffmpeg.returncode == 0 and frame else None
 
 
-async def look_up(message, http, thumbs):
+async def look_up(message, http, sauce, thumbs):
     """What a message leads to, or None when it has neither an image nor a link we understand.
 
     Returns {source, images, matches, closest, missed, notes}. `thumbs` receives a small JPEG of
@@ -524,7 +601,7 @@ async def look_up(message, http, thumbs):
     async def search(image, last=True):
         """Searches one image; True when it led to a match. A miss is only counted when it is the `last` try."""
         nonlocal missed, closest
-        found, near, elsewhere = await find_post(http, await preview_later(image))
+        found, near, elsewhere = await find_post(http, sauce, await preview_later(image))
         fa = next((row for row in elsewhere if fa_post_id(row["url"])), None)
         if found:
             matches.append(found)
@@ -559,6 +636,8 @@ async def look_up(message, http, thumbs):
         else:
             missed += 1
             notes.append("the video itself could not be searched (too big, or ffmpeg is missing)")
+    if missed and sauce.off:
+        notes.append(f"SauceNAO not used: {sauce.off}")
     unique = list({(found.get("site"), found["post"]): found for found in matches}.values())
     images = [url for url, _ in photos] + ([f"/thumb/{message.id}"] if still else [])
     # What tells a message holding a picture already saved in another one; see Live.alike in server.py.
@@ -706,7 +785,7 @@ def refused_posts(results_path=DEFAULT):
 
 
 async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
-              workers=DEFAULT_WORKERS, e621=None, report=print_result,
+              workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
               results_path=DEFAULT, thumbs=None, notice=tell,
               remember=None, auto=False, fa=None, refused=None, delete=None):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
@@ -728,6 +807,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
     remember = apply if remember is None else remember
     seen = set(seen_path.read_text(encoding="utf-8").split()) if seen_path and seen_path.exists() else set()
     e621 = e621 or E621Account(http, config)
+    sauce = sauce or SauceNAO(config.get("saucenao_api_key"))
     thumbs = {} if thumbs is None else thumbs
     counts = Counter()
     slots = asyncio.Semaphore(workers)
@@ -794,7 +874,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
 
     async def handle(message):
         try:
-            found = await look_up(message, http, thumbs)
+            found = await look_up(message, http, sauce, thumbs)
             if found is None:
                 finish(message.id)
                 return

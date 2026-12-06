@@ -68,6 +68,7 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
       <form onSubmit={submit((form) => saveKeys({
         api_id: field(form, "api_id"), api_hash: field(form, "api_hash"),
         e621_user: field(form, "e621_user"), e621_key: field(form, "e621_key"),
+        saucenao_key: field(form, "saucenao_key"),
       }))}>
         <h1>Connect your accounts</h1>
         <p className="lead">
@@ -102,6 +103,18 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
           <label>
             <span>API key</span>
             <input name="e621_key" type="password" autoComplete="off" required />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>SauceNAO (optional)</legend>
+          <p className="hint">
+            SauceNAO searches the pictures Fluffle could not match, and can find some that were resized or retouched.
+            The key is on <a href="https://saucenao.com/user.php?page=search-api" target="_blank" rel="noreferrer">your SauceNAO
+            account</a>. Leave it empty to search with Fluffle only.
+          </p>
+          <label>
+            <span>SauceNAO API key</span>
+            <input name="saucenao_key" type="password" autoComplete="off" />
           </label>
         </fieldset>
         <button className="primary" disabled={busy}>Continue</button>
