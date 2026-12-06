@@ -10,7 +10,7 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 | Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Check videos** searches the videos and GIFs saved before this, once |
 | e621 post link | Favorited directly, with no search |
 | Fur Affinity submission link | Shown as a Fur Affinity card, with no search |
-| Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X refuses the tweet (private or age-restricted), Telegram's preview image is searched instead |
+| Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X doesn't give the tweet's photos (it is private, age-restricted or deleted), Telegram's preview image is searched instead |
 | Any other link with a Telegram preview image | The preview image is searched |
 | Any other link without a preview, or plain text | Ignored |
 
@@ -99,7 +99,7 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way: a picture you turned down counts as done. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 

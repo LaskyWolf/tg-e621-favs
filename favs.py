@@ -484,30 +484,30 @@ async def look_up(message, http, thumbs):
     tweets = list(dict.fromkeys(tweet for url in urls if (tweet := tweet_id(url))))
     photos = []  # (url the page shows, image bytes)
     notes = []
-    refused = False
+    unread = False  # a tweet whose photos X didn't give: refused, deleted, or only a video
     missed = 0
     for tweet in tweets:
         try:
             found = await tweet_photos(http, tweet)
         except TweetUnavailable:
-            refused = True
+            unread = True
             notes.append("X refused the tweet (private or age-restricted)")
             continue
         photos += [(f"{url.split('?')[0]}?name=small", content) for url, content in found]
-        missed += not found
+        unread = unread or not found
     file = message.file
     has_image = (file and (file.mime_type or "").startswith("image/")
                  and (file.size or 0) <= MAX_IMAGE_BYTES)
     is_preview = isinstance(message.media, MessageMediaWebPage)
     # The preview of a link we already understand adds nothing, and can be a collage of its photos.
-    # When X refuses the tweet, Telegram's preview is the only copy of its image we can get.
-    if has_image and (refused or not (is_preview and (posts or tweets))):
+    # When X doesn't give the tweet's photos, Telegram's preview is the only copy of its image we can get.
+    if has_image and (unread or not (is_preview and (posts or tweets))):
         image = await message.download_media(bytes)
         thumbs[message.id] = await preview_later(image, 240, "JPEG")
         photos.append((f"/thumb/{message.id}", image))
-        if refused:
+        if unread:
             notes.append("used Telegram's preview instead")
-    elif refused:
+    elif unread:
         missed += 1
     still = None  # a video's preview picture, searched after the photos
     if is_video(message) and not (posts or fa_posts or tweets):
@@ -548,8 +548,10 @@ async def look_up(message, http, thumbs):
                                            "thumb": (row.get("thumbnail") or {}).get("url")}
         return False
 
-    for _, image in photos:
-        await search(image)
+    for url, image in photos:
+        # Telegram's picture of a linked e621 or Fur Affinity post is that post: it is searched to find an
+        # e621 copy of a Fur Affinity submission, but finding none leaves nothing missing.
+        await search(image, last=not (url == f"/thumb/{message.id}" and (posts or fa_posts)))
     if still and not await search(still, last=False):
         # The preview is often a title card or a blurred first frame; the middle of the video is likelier
         # to look like the post's own preview.
@@ -568,6 +570,14 @@ async def look_up(message, http, thumbs):
             "matches": unique, "closest": closest, "missed": missed, "notes": notes,
             "tweets": list(tweets_found.values()),
             "file": file_key(message) if f"/thumb/{message.id}" in images else None, "looks": looks}
+
+
+def settle_missed(row):
+    """Cards checked before Telegram's picture of a link stopped counting as missing: when it was the only
+    picture searched and the card has a match, nothing is missing. It is the linked post, or the picture
+    of a tweet X didn't give."""
+    if row.get("missed") and row.get("matches") and row.get("images") == [f"/thumb/{row['message']}"]:
+        row["missed"] = 0
 
 
 def done_with(matches, missed):

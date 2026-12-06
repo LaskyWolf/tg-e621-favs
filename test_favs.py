@@ -875,6 +875,22 @@ class Flow(unittest.TestCase):
             self.assertEqual(self.searches(), 1)
             self.assertIn("used Telegram's preview instead", self.rows[0]["notes"])
 
+    def test_deleted_tweet_falls_back_to_the_telegram_preview(self):
+        urls = ["https://x.com/a/status/5"]
+        media = MessageMediaWebPage(webpage=None)
+        self.assertEqual(self.go(self.tweets({"code": 404}), [message(1, urls=urls, media=media)]), (1, 0, 0))
+        self.assertEqual((self.searches(), self.rows[0]["missed"]), (1, 0))
+        self.assertIn("used Telegram's preview instead", self.rows[0]["notes"])
+
+    def test_the_telegram_picture_of_a_linked_post_found_nowhere_else_leaves_nothing_missing(self):
+        links = (["https://www.furaffinity.net/view/5/"], MessageMediaWebPage(webpage=None)), \
+                (["https://e621.net/posts/42"], None)  # an attached picture is searched even with a link
+        for urls, media in links:
+            self.go(self.only_on(), [message(1, urls=urls, media=media)], apply=False)
+            self.assertEqual((self.searches(), self.rows[0]["missed"]), (1, 0))
+            self.assertTrue(favs.done_with([{**self.rows[0]["matches"][0], "state": "already"}],
+                                           self.rows[0]["missed"]))
+
     def test_refused_tweet_without_a_preview_is_a_finished_miss(self):
         urls = ["https://x.com/a/status/5"]
         self.assertEqual(self.go(self.tweets({}, 401), [message(1, None, urls=urls)]), (0, 1, 0))
