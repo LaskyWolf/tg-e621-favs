@@ -323,7 +323,7 @@ interface Props {
   /** Shows the card of another message, such as the one a duplicate copies. */
   onFind?: (message: number) => void;
   /** Deletes a duplicate from Telegram, after asking. */
-  onDelete?: (message: number, original: number) => void;
+  onDelete?: (message: number, original: number, same: boolean) => void;
 }
 
 const choicesFor: Partial<Record<Outcome, Choice[]>> = {
@@ -491,7 +491,7 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
         )}
         {row.duplicate && !row.deleted && onDelete && (
           <button className="pen pen-delete" title="Deletes this message from Telegram; the card keeps a copy of the picture"
-                  onClick={() => onDelete(row.message, row.duplicate!.of)}>
+                  onClick={() => onDelete(row.message, row.duplicate!.of, row.duplicate!.same)}>
             Delete from Telegram
           </button>
         )}

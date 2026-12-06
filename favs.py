@@ -229,6 +229,14 @@ def preview(image, side=PREVIEW_SIDE, kind="PNG"):
 # Two pictures whose looks differ in at most this many of their 64 points are shown as the same picture.
 # Resizing and Telegram's recompression change a few points at most; another picture changes about half.
 SAME_LOOK = 3
+# A look with at most this many points unlike the others is of a picture of almost one color, such as a black
+# video frame. Unlike pictures of one color share it, so it can't tell them apart and isn't compared.
+PLAIN_LOOK = 2
+
+
+def plain(look):
+    points = int(look, 16).bit_count()
+    return min(points, 64 - points) <= PLAIN_LOOK
 
 
 def look(image):

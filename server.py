@@ -80,6 +80,19 @@ class LimitedDict(dict):
             del self[next(iter(self))]
 
 
+def found_posts(row):
+    """The posts a card found, as (site, post)."""
+    return frozenset((found.get("site") or "e621", found["post"])
+                     for found in row.get("matches", ()) if found.get("post"))
+
+
+def other_versions(row, other):
+    """Whether two cards found posts on the same site and none in common, so their pictures, however alike,
+    are not the same: two pages of a set, or a version with another face."""
+    mine, theirs = found_posts(row), found_posts(other)
+    return bool({site for site, _ in mine} & {site for site, _ in theirs}) and not mine & theirs
+
+
 class Live:
     """Everything the page can see. Each row change gets a new sequence number, so the page only
     asks for what changed since its last look."""
@@ -184,47 +197,67 @@ class Live:
         # (which quarter, its 16 bits) → (message, look as a number) for the looks that have them. Two looks at
         # most SAME_LOOK (under 4) points apart share at least one quarter, so these are the only ones to compare.
         self.by_quarter = {}
-        self.linked = {}  # message → (file, looks) as last linked, so a row put again for a choice costs nothing
+        # message → (file, looks, posts) as last linked, so a row put again for a choice costs nothing
+        self.linked = {}
         self.originals = {}  # message → (not the same file, the message it copies), the smaller the better
+        self.copied_by = {}  # message → the later messages it is the original of
 
     def link_duplicates(self, row):
         """Notes in the row the oldest earlier message with the same picture, preferring the same file to a
-        look-alike, and this message in the later ones with the same picture when it is a better original than
-        theirs. A message's file and look don't change when it is checked again, so what was linked stays."""
+        look-alike, and links again the later ones with the same picture. A message's file and look don't
+        change, but a check can find other posts, and two look-alikes with other posts are other pictures."""
         message = row["message"]
-        known = (row.get("file"), tuple(row.get("looks", ())))
+        known = (row.get("file"), tuple(row.get("looks", ())), found_posts(row))
         if self.linked.get(message) != known:
             self.linked[message] = known
             if row.get("file"):
                 self.by_file.setdefault(row["file"], set()).add(message)
             for look in row.get("looks", ()):
-                bits = int(look, 16)
-                for quarter in range(4):
-                    self.by_quarter.setdefault((quarter, bits >> 16 * quarter & 0xFFFF), set()).add((message, bits))
+                if not favs.plain(look):
+                    bits = int(look, 16)
+                    for quarter in range(4):
+                        key = (quarter, bits >> 16 * quarter & 0xFFFF)
+                        self.by_quarter.setdefault(key, set()).add((message, bits))
             alike = self.alike(row)
-            earlier = [(not same, other) for other, same in alike.items() if other < message]
-            self.originals[message] = min(earlier) if earlier else None
-            for other, same in alike.items():
-                if other > message and (not self.originals.get(other) or (not same, message) < self.originals[other]):
-                    self.originals[other] = (not same, message)
-                    if later := self.rows.get(other):
-                        later["duplicate"] = {"of": message, "same": same}
+            self.set_original(message, alike)
+            # The later look-alikes, and the copies of this message from before it found other posts.
+            for other in sorted({other for other in alike if other > message} | self.copied_by.get(message, set())):
+                if later := self.rows.get(other):
+                    before = self.originals.get(other)
+                    self.set_original(other, self.alike(later))
+                    if self.originals.get(other) != before:
+                        self.show_original(later)
                         self.seq += 1
                         later["seq"] = self.seq
-        if original := self.originals.get(message):
+        self.show_original(row)
+
+    def set_original(self, message, alike):
+        if before := self.originals.get(message):
+            self.copied_by.get(before[1], set()).discard(message)
+        earlier = [(not same, other) for other, same in alike.items() if other < message]
+        self.originals[message] = original = min(earlier) if earlier else None
+        if original:
+            self.copied_by.setdefault(original[1], set()).add(message)
+
+    def show_original(self, row):
+        if original := self.originals.get(row["message"]):
             row["duplicate"] = {"of": original[1], "same": not original[0]}
         else:
             row.pop("duplicate", None)
 
     def alike(self, row):
         """The other messages with the same picture → True for the same Telegram file, False for one that
-        only looks the same (it can also be a version of it, with other colors for example)."""
+        only looks the same (it can also be a version of it, with other colors for example). A look-alike
+        whose card found other posts on the same site is another picture, such as the next page of a set."""
         found = dict.fromkeys(self.by_file.get(row.get("file"), ()), True)
         for look in row.get("looks", ()):
+            if favs.plain(look):
+                continue
             bits = int(look, 16)
             for quarter in range(4):
                 for other, theirs in self.by_quarter.get((quarter, bits >> 16 * quarter & 0xFFFF), ()):
-                    if other not in found and (bits ^ theirs).bit_count() <= favs.SAME_LOOK:
+                    if (other not in found and (bits ^ theirs).bit_count() <= favs.SAME_LOOK
+                            and not other_versions(row, self.rows.get(other, {}))):
                         found[other] = False
         found.pop(row["message"], None)
         return found
