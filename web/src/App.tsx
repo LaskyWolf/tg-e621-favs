@@ -365,151 +365,153 @@ export default function App() {
         </p>
       )}
 
-      <section className="counters" aria-label="Totals">
-        <div className="counter">
-          <span>{state?.chat || "Chat"}</span>
-          <strong>{total === null ? "–" : number.format(total)}</strong>
-        </div>
-        {counterOrder.map((key) => (
-          <div className="counter" key={key}>
-            <span>
-              <i className={`dot dot-${key}`} aria-hidden="true" />
-              {outcomeLabel[key]}
-            </span>
-            <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
+      <div className="board-head">
+        <section className="counters" aria-label="Totals">
+          <div className="counter">
+            <span>{state?.chat || "Chat"}</span>
+            <strong>{total === null ? "–" : number.format(total)}</strong>
           </div>
-        ))}
-        <div className="counter counter-sauce">
-          <span>SauceNAO today</span>
-          {state?.sauce.off ? (
-            <strong className="small">{state.sauce.off}</strong>
-          ) : (
-            <strong>
-              {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
-            </strong>
-          )}
-        </div>
-      </section>
-
-      <div
-        className="progress"
-        role="progressbar"
-        aria-label="Messages checked"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={Math.round(percent)}
-      >
-        {[false, true].map((filled) => (
-          // The filled copy sits on top, cut at the percentage, so the text changes color where the fill passes.
-          <div
-            key={String(filled)}
-            className={filled ? "progress-row progress-fill" : "progress-row"}
-            aria-hidden={filled || undefined}
-            style={filled ? { clipPath: `inset(0 ${100 - percent}% 0 0)` } : undefined}
-          >
-            <span>
-              {done === null || total === null ? "–" : `${number.format(done)} / ${number.format(total)} messages checked`}
-            </span>
-            <span>{percent.toFixed(0)}%</span>
+          {counterOrder.map((key) => (
+            <div className="counter" key={key}>
+              <span>
+                <i className={`dot dot-${key}`} aria-hidden="true" />
+                {outcomeLabel[key]}
+              </span>
+              <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
+            </div>
+          ))}
+          <div className="counter counter-sauce">
+            <span>SauceNAO today</span>
+            {state?.sauce.off ? (
+              <strong className="small">{state.sauce.off}</strong>
+            ) : (
+              <strong>
+                {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
+              </strong>
+            )}
           </div>
-        ))}
-      </div>
-      {latest && <p className="notice">{latest}</p>}
+        </section>
 
-      <nav className="chips" aria-label="Show">
-        <div className="chips-tabs">
-          {filters
-            .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
-            .map((f) => (
-              <button
-                key={f}
-                className={filter === f && !searched ? "on" : ""}
-                aria-pressed={filter === f && !searched}
-                onClick={() => {
-                  setSearched(null);
-                  setQuery("");
-                  setFilter(f);
-                  setShown(PAGE);
-                  setFirstShown(null);
-                }}
-              >
-                {f === "all" ? "All" : outcomeLabel[f]}
-              </button>
-            ))}
-        </div>
-        <div className="chips-tools">
-          <label className="sort">
-            Sort
-            <select
-              value={sort}
-              onChange={(event) => {
-                const next = event.target.value as Sort;
-                setSort(next);
-                setShown(PAGE);
-                setFirstShown(null);
-                try {
-                  localStorage.setItem(SORT_KEY, next);
-                } catch (problem) {
-                  console.warn("Could not remember the order after a reload.", problem);
-                }
-              }}
+        <div
+          className="progress"
+          role="progressbar"
+          aria-label="Messages checked"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(percent)}
+        >
+          {[false, true].map((filled) => (
+            // The filled copy sits on top, cut at the percentage, so the text changes color where the fill passes.
+            <div
+              key={String(filled)}
+              className={filled ? "progress-row progress-fill" : "progress-row"}
+              aria-hidden={filled || undefined}
+              style={filled ? { clipPath: `inset(0 ${100 - percent}% 0 0)` } : undefined}
             >
-              {sorts.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
+              <span>
+                {done === null || total === null ? "–" : `${number.format(done)} / ${number.format(total)} messages checked`}
+              </span>
+              <span>{percent.toFixed(0)}%</span>
+            </div>
+          ))}
+        </div>
+        {latest && <p className="notice">{latest}</p>}
+
+        <nav className="chips" aria-label="Show">
+          <div className="chips-tabs">
+            {filters
+              .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
+              .map((f) => (
+                <button
+                  key={f}
+                  className={filter === f && !searched ? "on" : ""}
+                  aria-pressed={filter === f && !searched}
+                  onClick={() => {
+                    setSearched(null);
+                    setQuery("");
+                    setFilter(f);
+                    setShown(PAGE);
+                    setFirstShown(null);
+                  }}
+                >
+                  {f === "all" ? "All" : outcomeLabel[f]}
+                </button>
               ))}
-            </select>
-          </label>
-          <div className="chips-right">
+          </div>
+          <div className="chips-tools">
             <label className="sort">
-              Type
+              Sort
               <select
-                value={kind}
+                value={sort}
                 onChange={(event) => {
-                  const next = event.target.value as Kind;
-                  setKind(next);
+                  const next = event.target.value as Sort;
+                  setSort(next);
                   setShown(PAGE);
                   setFirstShown(null);
                   try {
-                    localStorage.setItem(KIND_KEY, next);
+                    localStorage.setItem(SORT_KEY, next);
                   } catch (problem) {
-                    console.warn("Could not remember the type after a reload.", problem);
+                    console.warn("Could not remember the order after a reload.", problem);
                   }
                 }}
               >
-                {kinds.map(([value, label]) => (
+                {sorts.map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
                   </option>
                 ))}
               </select>
             </label>
-            <form
-              className="find"
-              role="search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void onSearch(query);
-              }}
-            >
-              <input
-                type="search"
-                name="find"
-                aria-label="Find a message or post number"
-                placeholder="# message or post"
-                inputMode="numeric"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  if (!event.target.value) setSearched(null);
+            <div className="chips-right">
+              <label className="sort">
+                Type
+                <select
+                  value={kind}
+                  onChange={(event) => {
+                    const next = event.target.value as Kind;
+                    setKind(next);
+                    setShown(PAGE);
+                    setFirstShown(null);
+                    try {
+                      localStorage.setItem(KIND_KEY, next);
+                    } catch (problem) {
+                      console.warn("Could not remember the type after a reload.", problem);
+                    }
+                  }}
+                >
+                  {kinds.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <form
+                className="find"
+                role="search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void onSearch(query);
                 }}
-              />
-              <button type="submit">Find</button>
-            </form>
+              >
+                <input
+                  type="search"
+                  name="find"
+                  aria-label="Find a message or post number"
+                  placeholder="# message or post"
+                  inputMode="numeric"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    if (!event.target.value) setSearched(null);
+                  }}
+                />
+                <button type="submit">Find</button>
+              </form>
+            </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+      </div>
 
       <main>
         {!state && !offline ? (

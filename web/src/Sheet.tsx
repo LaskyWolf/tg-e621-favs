@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import blueskyIcon from "./icons/bluesky.svg";
+import e621Icon from "./icons/e621.svg";
+import faIcon from "./icons/furaffinity.svg";
+import xIcon from "./icons/x.svg";
 import { downloadedElsewhere, e621First, percent, showInTelegram, zipped, type Choice, type Match, type Outcome, type Row, type Tweet } from "./api";
 
 export const outcomeLabel: Record<Outcome, string> = {
@@ -76,6 +80,18 @@ function tweetHow(tweet: Tweet): string {
 
 function onBluesky(tweet: Tweet): boolean {
   return new URL(tweet.url).hostname.endsWith("bsky.app");
+}
+
+const siteIcons: Record<string, string> = { e621: e621Icon, "Fur Affinity": faIcon, Twitter: xIcon, Bluesky: blueskyIcon };
+
+/** A link to the post on its site, drawn as a button with the site's icon. */
+function SiteLink({ href, site }: { href: string; site: string }) {
+  return (
+    <a className="site-link" href={href} target="_blank" rel="noreferrer">
+      <span className="site-icon" style={{ maskImage: `url("${siteIcons[site]}")` }} aria-hidden="true" />
+      Open on {site}
+    </a>
+  );
 }
 
 function place(tweet: Tweet): string {
@@ -246,6 +262,17 @@ function Viewer({ mine, match, matches = [], video, gone = false, message, onClo
       aria-label="Both pictures, larger"
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
+      onKeyDown={(event) => {
+        if ((event.key !== "ArrowRight" && event.key !== "ArrowLeft") || event.target instanceof HTMLVideoElement) return;
+        // The cards' own open buttons, in the order they hang on the wall.
+        const buttons = [...document.querySelectorAll<HTMLButtonElement>("article.sheet > button.pics:not(:disabled)")];
+        const here = buttons.indexOf(dialog.current?.closest("article")?.querySelector("button.pics") as HTMLButtonElement);
+        const next = buttons[here + (event.key === "ArrowRight" ? 1 : -1)];
+        if (here < 0 || !next) return;
+        event.preventDefault();
+        dialog.current?.close();
+        next.click();
+      }}
     >
       <button className="viewer-close" onClick={() => dialog.current?.close()} aria-label="Close">
         ✕
@@ -479,13 +506,9 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       </div>
       <footer className="foot">
         {main ? (
-          <a href={pageOf(main)} target="_blank" rel="noreferrer">
-            Open on {siteName(main)}
-          </a>
+          <SiteLink href={pageOf(main)} site={siteName(main)} />
         ) : tweet ? (
-          <a href={tweet.url} target="_blank" rel="noreferrer">
-            Open on {place(tweet)}
-          </a>
+          <SiteLink href={tweet.url} site={place(tweet)} />
         ) : (
           <span />
         )}
