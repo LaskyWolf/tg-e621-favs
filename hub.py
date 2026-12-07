@@ -84,6 +84,11 @@ class Hub:
         """Reads the settings and, when a login is saved, connects: someone who used the program before
         goes straight to the board."""
         self.read_config()
+        if "auto_rule" in self.config:
+            try:
+                favs.set_auto_rule(self.config["auto_rule"])
+            except ValueError as error:
+                print(f"The saved automatic-favorite rule is ignored: {error}")
         self.problem = None
         if not self.has_keys():
             return

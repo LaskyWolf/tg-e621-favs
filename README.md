@@ -7,7 +7,7 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 | In the message | What happens |
 |---|---|
 | Image, photo or image file | Searched |
-| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Check videos** searches the videos and GIFs saved before this, once |
+| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Start check** also searches the videos and GIFs saved before videos were searched |
 | e621 post link | Favorited directly, with no search |
 | Fur Affinity submission link | Shown as a Fur Affinity card, with no search |
 | Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X doesn't give the tweet's photos (it is private, age-restricted or deleted), Telegram's preview image is searched instead |
@@ -63,7 +63,8 @@ On Windows, double-click `start.bat` instead. It builds the page if it is missin
 
 The page opens at http://127.0.0.1:8621.
 
-- **Start checking** looks up your messages. It never favorites anything by itself.
+- **Start check** looks up your new messages, then the older videos and GIFs. It never favorites anything by itself. The menu beside it sets how many it checks at once: 2, 4 or 8. While a check runs, the button becomes **Stop**.
+- Three lamps at the right of the toolbar show what runs: green while checking, teal while auto-favoriting (red while **Nuke all review** runs), yellow while checking again. The words beside them say the same; when the window is narrow, hover the lamps to read them.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
 - **Sort** changes the order of every tab: newest or oldest message, highest e621 score, most similar match, or the pictures saved most often in Telegram. Cards without that number go last. The page remembers your choice.
 - Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
@@ -79,7 +80,7 @@ The page opens at http://127.0.0.1:8621.
 - Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
 - A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
 - A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
-- **Check misses again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
+- **Check again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
 - **No match** has the same picking and **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **No match**.
 - **Stop** is always safe. Start again to continue from the same place.
 
@@ -102,7 +103,7 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, the userscript, an automatic favorite, **Nuke all review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
@@ -139,7 +140,7 @@ The **Twitter & Bluesky only** tab lists the pictures that are on Twitter or Blu
 - **Download as zip** saves one `twitter.zip` with the original-size pictures of each picked post, named `artist_post_picture.jpg`. A post with several pictures gives all of them. Bluesky originals come from the artist's own Bluesky server, as uploaded.
 - When a post is deleted, private or out of reach, the zip holds your Telegram copy instead (`telegram_<message>.jpg`) and lists why in `not downloaded.txt`.
 - The zip is made while it downloads, so a long list takes a while: X and Bluesky are asked for one post at a time.
-- Older misses only have a note such as "Found on Bluesky, not on e621". Press **Check misses again** to move them here: it checks those misses first, so you can press **Stop** once they have moved.
+- Older misses only have a note such as "Found on Bluesky, not on e621". Press **Check again** to move them here: it checks those misses first, so you can press **Stop** once they have moved.
 
 ## Without the page
 
@@ -196,9 +197,9 @@ Checks started from the page favorite a match without asking when both are true:
 
 Fluffle calls a match under 90% only probable, so a near-copy from 85% to 90% may be a different version of the picture. Check **Favorited** after a run and use **Undo** on the wrong ones.
 
-Everything else waits in **To review**. **Auto-favorite waiting** applies the same rule to the matches already waiting. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start checking** or **Check misses again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button. A terminal run without `--apply` never favorites. Change `AUTO_MIN_MATCH`, `AUTO_MIN_SCORE`, `AUTO_FA_MIN_RATIO` and `AUTO_FA_MIN_VIEWS` in `favs.py` to use other numbers.
+Everything else waits in **To review**. **Auto-favorites** opens a window with the rule's values (closeness, e621 score, Fur Affinity favorites per view and views), already filled in. Change them if you like, then apply them to the matches already waiting; the program keeps the new values. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start check** or **Check again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button. A terminal run without `--apply` never favorites.
 
-**Nuke review** (the red button) skips the rule and favorites every match waiting in **To review**, after a confirmation. Use it only when you accept the matches you haven't looked at; each card keeps its **Undo**.
+Hold **Ctrl+Shift** and **Auto-favorites** becomes **Nuke all review** (red). It skips the rule and favorites every match waiting in **To review**, after a confirmation. Use it only when you accept the matches you haven't looked at; each card keeps its **Undo**.
 
 ## Keep private
 

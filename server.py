@@ -145,6 +145,8 @@ class Live:
         self.http = http
         self.config = config
         self.chat, self.chat_name = chat, chat_name
+        self.job = None  # "check", "recheck" or "clear": what the running task does, for the page's lamps
+        self.nuking = False
         self.delete_after = bool(config.get("delete_after_favorite"))
         # Before this was a separate choice, deleting also covered skipped pictures.
         self.delete_skipped = bool(config.get("delete_after_skip", self.delete_after))
@@ -681,6 +683,12 @@ class Live:
         self.notice(f"{text} with an error: {reason}")
         raise error
 
+    async def check_all(self):
+        """A check of the new messages, then of the videos and GIFs saved before videos were searched."""
+        await self.run()
+        if not asyncio.current_task().cancelling():  # run() reports a Stop itself and returns
+            await self.check_videos()
+
     async def run(self):
         try:
             await self.reconnect()
@@ -720,8 +728,8 @@ class Live:
             "total": self.total, "done": self.done, "position": favs.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
             "counts": self.counts(), "notices": self.notices, "to_clear": len(self.leftover()),
-            "auto_rule": {"match": favs.AUTO_MIN_MATCH, "score": favs.AUTO_MIN_SCORE,
-                          "fa_ratio": favs.AUTO_FA_MIN_RATIO, "fa_views": favs.AUTO_FA_MIN_VIEWS},
+            "auto_rule": favs.auto_rule(), "job": self.job if self.task and not self.task.done() else None,
+            "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),
             "seq": self.seq, "rows": changed, "history": len(self.rows),
         }
 
@@ -794,6 +802,15 @@ def make_app(live, token, port=PORT, hub=None):
             if live.auto_task and not live.auto_task.done():
                 raise web.HTTPConflict(text="Auto-favoriting is already going.")
             everything = data.get("nuke") is True
+            if "rule" in data:
+                try:
+                    favs.set_auto_rule(data["rule"])
+                except ValueError as error:
+                    raise web.HTTPBadRequest(text=str(error)) from error
+                if hub:
+                    hub.config["auto_rule"] = favs.auto_rule()
+                    hub.save_config()
+            live.nuking = everything
             live.notice("Favoriting every waiting match." if everything else "Auto-favoriting the waiting matches.")
             live.auto_task = asyncio.create_task(live.auto_favorite(everything))
             return web.json_response(live.state(live.seq))
@@ -807,17 +824,21 @@ def make_app(live, token, port=PORT, hub=None):
             if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
                 raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
             count = min(len(live.leftover()), limit or len(live.leftover()))
+            live.job = "clear"
             live.notice(f"Deleting {count} messages from Telegram.")
             live.task = asyncio.create_task(live.clear_leftover(limit))
         elif data.get("videos") is True:
+            live.job = "check"
             live.notice(f"Checking the saved videos with {workers} at once.")
             live.task = asyncio.create_task(live.check_videos())
         elif data.get("misses") is True:
+            live.job = "recheck"
             live.notice(f"Checking {live.counts()['no_match']} misses again with {workers} at once.")
             live.task = asyncio.create_task(live.recheck())
         else:
+            live.job = "check"
             live.notice(f"Started checking with {workers} at once.")
-            live.task = asyncio.create_task(live.run())
+            live.task = asyncio.create_task(live.check_all())
         return web.json_response(live.state(live.seq))
 
     async def stop(request):

@@ -769,6 +769,30 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         state = await (await self.post("/api/stop", {})).json()
         self.assertFalse(state["running"])
 
+    async def test_auto_favoriting_can_take_a_new_rule_and_nuking_says_so(self):
+        before = favs.auto_rule()
+        self.addCleanup(favs.set_auto_rule, before)
+        self.live.auto_favorite = lambda *_: asyncio.Event().wait()
+        response = await self.post("/api/start", {"auto": True, "rule": {**before, "match": 2}})
+        self.assertEqual((response.status, favs.auto_rule()), (400, before))  # refused: nothing changes
+        rule = {"match": 0.9, "score": 100, "fa_ratio": 0.05, "fa_views": 50}
+        state = await (await self.post("/api/start", {"auto": True, "rule": rule})).json()
+        self.assertEqual((state["auto_rule"], state["nuking"]), (rule, False))
+        await self.post("/api/stop", {"auto": True})
+        state = await (await self.post("/api/start", {"nuke": True})).json()
+        self.assertTrue(state["nuking"])
+        await self.post("/api/stop", {"auto": True})
+
+    async def test_the_page_learns_which_job_runs(self):
+        self.live.check_all = self.live.recheck = lambda: asyncio.Event().wait()
+        state = await (await self.post("/api/start", {})).json()
+        self.assertEqual(state["job"], "check")
+        state = await (await self.post("/api/stop", {})).json()
+        self.assertIsNone(state["job"])
+        state = await (await self.post("/api/start", {"misses": True})).json()
+        self.assertEqual(state["job"], "recheck")
+        await self.post("/api/stop", {})
+
     async def choose(self, action, message=1, post="7"):
         return await self.post("/api/choose", {"message": message, "post": post, "action": action})
 

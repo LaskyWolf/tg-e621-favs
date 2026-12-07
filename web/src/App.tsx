@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { choose, copies, deleteDuplicate, downloadedElsewhere, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, percent as similarity, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
+import AutoRuleDialog from "./AutoRule";
+import { choose, copies, deleteDuplicate, downloadedElsewhere, fetchState, findRows, hasNumber, kindOf, mergeRows, searchNumber, openOnFa, predict, rowsFor, sortRows, start, stop, zipOf, zipSelection, zipped, type Choice, type Kind, type Match, type Outcome, type Sort, type State, type Row } from "./api";
 import Sheet, { outcomeLabel } from "./Sheet";
 
 const POLL_MS = 1500;
@@ -64,6 +65,21 @@ export default function App() {
   const [rows, setRows] = useState<Row[]>([]);
   const [offline, setOffline] = useState(false);
   const [workers, setWorkers] = useState(4);
+  const [askingRule, setAskingRule] = useState(false);
+  // Holding Ctrl+Shift turns Auto-favorites into Nuke all review.
+  const [nukeKeys, setNukeKeys] = useState(false);
+  useEffect(() => {
+    const track = (event: KeyboardEvent) => setNukeKeys(event.ctrlKey && event.shiftKey);
+    const release = () => setNukeKeys(false);
+    window.addEventListener("keydown", track);
+    window.addEventListener("keyup", track);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", track);
+      window.removeEventListener("keyup", track);
+      window.removeEventListener("blur", release);
+    };
+  }, []);
   const [filter, setFilter] = useState<Filter>("all");
   const [shown, setShown] = useState(PAGE);
   const [firstShown, setFirstShown] = useState<number | null>(null);
@@ -247,32 +263,51 @@ export default function App() {
   const done = state?.done ?? null;
   const percent = total && done !== null ? Math.min(100, (done / total) * 100) : 0;
   const latest = state?.notices.at(-1);
+  const job = running ? state?.job ?? "check" : null;
+  const nuking = autoRunning && (state?.nuking ?? false);
   const statusText = offline
     ? "Can't reach the program"
     : !state
       ? "Connecting…"
-      : [running && `Checking · ${state.workers} at once`, autoRunning && "Auto-favoriting"]
+      : [
+          job === "recheck" ? `Checking again · ${state.workers} at once`
+            : job === "clear" ? "Deleting from Telegram"
+            : job && `Checking · ${state.workers} at once`,
+          autoRunning && (nuking ? "Nuking review" : "Auto-favoriting"),
+        ]
           .filter(Boolean)
           .join(" · ") || "Stopped";
+  const waiting = state?.counts.would_favorite ?? 0;
 
   return (
     <div className="wall">
       <header className="bar">
         <div className="controls">
-          <button className="primary" onClick={() => act(() => start(workers))} disabled={running || !state || offline}>
-            Start checking
-          </button>
-          <button onClick={() => act(() => stop())} disabled={!running}>
-            Stop
-          </button>
+          {running ? (
+            <button className="primary" onClick={() => act(() => stop())}>
+              Stop
+            </button>
+          ) : (
+            <button className="primary" onClick={() => act(() => start(workers))} disabled={!state || offline}>
+              Start check
+            </button>
+          )}
+          <label className="workers">
+            <span className="visually-hidden">Checks at one time</span>
+            <select value={workers} onChange={(e) => setWorkers(Number(e.target.value))} disabled={running}
+                    title="Checks at one time">
+              {[2, 4, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n} at once
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             onClick={() => act(() => start(workers, "misses"))}
             disabled={running || !state || offline || state.counts.no_match === 0}
           >
-            Check misses again{state && state.counts.no_match > 0 ? ` (${number.format(state.counts.no_match)})` : ""}
-          </button>
-          <button onClick={() => act(() => start(workers, "videos"))} disabled={running || !state || offline}>
-            Check videos
+            Check again{state && state.counts.no_match > 0 ? ` (${number.format(state.counts.no_match)})` : ""}
           </button>
           {state && state.to_clear > 0 && (
             <button
@@ -293,29 +328,12 @@ export default function App() {
           )}
           {autoRunning ? (
             <button onClick={() => act(() => stop(true))} disabled={offline}>
-              Stop auto-favoriting
+              {nuking ? "Stop nuking" : "Stop auto-favoriting"}
             </button>
-          ) : (
-            <>
-            <button
-              onClick={() => {
-                const rule = state?.auto_rule;
-                const text =
-                  rule &&
-                  `Favorite every match to review that is ${similarity(rule.match)}% or closer to an e621 post that scores ` +
-                    `${rule.score} or more, or to a Fur Affinity post favorited by ${similarity(rule.fa_ratio)}% of its ` +
-                    `views (at least ${rule.fa_views} views)? Each card keeps its Undo button.`;
-                if (text && window.confirm(text))
-                  act(() => start(workers, "auto"));
-              }}
-              disabled={!state || offline || state.counts.would_favorite === 0}
-            >
-              Auto-favorite waiting
-            </button>
+          ) : nukeKeys ? (
             <button
               className="nuke"
               onClick={() => {
-                const waiting = state?.counts.would_favorite ?? 0;
                 if (
                   window.confirm(
                     `Favorite all ${number.format(waiting)} matches waiting in review, whatever their score or ` +
@@ -324,29 +342,37 @@ export default function App() {
                 )
                   act(() => start(workers, "nuke"));
               }}
-              disabled={!state || offline || state.counts.would_favorite === 0}
+              disabled={!state || offline || waiting === 0}
             >
-              Nuke review
+              Nuke all review
             </button>
-            </>
+          ) : (
+            <button
+              onClick={() => setAskingRule(true)}
+              disabled={!state || offline || waiting === 0}
+              title="Hold Ctrl+Shift for Nuke all review"
+            >
+              Auto-favorites
+            </button>
           )}
-          <label className="workers">
-            At once
-            <select value={workers} onChange={(e) => setWorkers(Number(e.target.value))} disabled={running}>
-              {[1, 2, 4, 6, 8].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
         </div>
         <p className="status" aria-live="polite" title={statusText}>
-          <span className={`lamp${running || autoRunning ? " lamp-on" : ""}`} aria-hidden="true" />
+          <span className={`lamp lamp-check${job && job !== "recheck" ? " lamp-on" : ""}`} aria-hidden="true" />
+          <span className={`lamp lamp-auto${autoRunning ? " lamp-on" : ""}${nuking ? " lamp-nuke" : ""}`}
+                aria-hidden="true" />
+          <span className={`lamp lamp-again${job === "recheck" ? " lamp-on" : ""}`} aria-hidden="true" />
           <span className="status-text">{statusText}</span>
         </p>
       </header>
 
+      {askingRule && state && (
+        <AutoRuleDialog
+          rule={state.auto_rule}
+          waiting={waiting}
+          onStart={(rule) => act(() => start(workers, "auto", rule))}
+          onClose={() => setAskingRule(false)}
+        />
+      )}
       {offline && (
         <p className="banner" role="alert">
           The page lost the program. Close the app and open it again, then reload this page.
@@ -525,7 +551,7 @@ export default function App() {
               <>
                 <h2>No sheets on the wall yet</h2>
                 <p>
-                  Press <strong>Start checking</strong> to look up the pictures of this chat on e621. Nothing is favorited
+                  Press <strong>Start check</strong> to look up the pictures of this chat on e621. Nothing is favorited
                   until you say so: each match waits here with a dashed red ring and <strong>Favorite</strong> and{" "}
                   <strong>Skip</strong> buttons.
                 </p>

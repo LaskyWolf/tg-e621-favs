@@ -77,7 +77,11 @@ export interface State {
   /** The chat being checked, by name. */
   chat: string;
   /** Page runs favorite a match on their own at this Fluffle closeness (0 to 1) and e621 score. */
-  auto_rule: { match: number; score: number; fa_ratio: number; fa_views: number };
+  auto_rule: AutoRule;
+  /** What the running check does: "check" new messages and videos, "recheck" the misses, or "clear" Telegram. */
+  job: "check" | "recheck" | "clear" | null;
+  /** The auto-favoriting going on favorites every waiting match, whatever the rule. */
+  nuking: boolean;
 }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="token"]')?.content ?? "";
@@ -122,13 +126,22 @@ export type Choice = "favorite" | "skip" | "undo" | "done";
 
 /** `misses`: search the earlier misses again instead of continuing with new messages. `clear`: delete from
  * Telegram the checked messages whose pictures are all in your favorites. */
+/** The thresholds of the automatic favorites: closeness and Fur Affinity ratio as fractions of 1. */
+export interface AutoRule {
+  match: number;
+  score: number;
+  fa_ratio: number;
+  fa_views: number;
+}
+
 export const start = (
   workers: number,
   job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" = "messages",
+  rule?: AutoRule,
 ) =>
   send("/api/start", {
     workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
-    clear: job === "clear",
+    clear: job === "clear", ...(rule ? { rule } : {}),
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });

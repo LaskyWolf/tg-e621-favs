@@ -145,7 +145,7 @@ select:disabled {
 .status {
   margin-left: auto;
   flex: 0 1000 auto;
-  min-width: 8px;
+  min-width: calc(3 * 8px + 2 * var(--space-2));
   height: 1.4em;
   overflow: hidden;
   display: flex;
@@ -172,9 +172,20 @@ select:disabled {
   background: var(--grey);
 }
 
-.lamp-on {
-  background: #6fc58a;
-  box-shadow: 0 0 0 3px rgba(111, 197, 138, 0.2);
+/* Three lamps: green while checking, teal while auto-favoriting (red while nuking), yellow while checking again. The
+   status words say the same, and each lamp is dim when off. */
+.lamp-check.lamp-on { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+.lamp-auto.lamp-on { background: #2dd4bf; box-shadow: 0 0 6px #2dd4bf; }
+.lamp-auto.lamp-nuke { background: var(--red); box-shadow: 0 0 6px var(--red); }
+.lamp-again.lamp-on { background: var(--yellow); box-shadow: 0 0 6px var(--yellow); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .banner {
@@ -1399,4 +1410,63 @@ body::after {
 .board-head {
   padding-top: var(--space-1);
   background: linear-gradient(to bottom, rgba(12, 8, 4, 0.72), rgba(12, 8, 4, 0.55) 75%, rgba(12, 8, 4, 0));
+}
+
+.auto-rule {
+  width: min(440px, calc(100vw - 32px));
+  padding: var(--space-5);
+  border: 1px solid var(--chrome-line);
+  border-radius: var(--radius);
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
+  font-family: var(--chrome-font);
+}
+.auto-rule::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+}
+.auto-rule form,
+.auto-rule fieldset {
+  display: grid;
+  gap: var(--space-3);
+}
+.auto-rule h2 {
+  font-size: 18px;
+}
+.auto-rule p {
+  color: var(--chrome-muted);
+}
+.auto-rule fieldset {
+  border: 1px solid var(--chrome-line);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+}
+.auto-rule label {
+  display: grid;
+  gap: var(--space-1);
+}
+.auto-rule input {
+  font: inherit;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--chrome-control-line);
+  border-radius: var(--chrome-radius);
+  background: var(--chrome-control);
+  color: var(--chrome-text);
+}
+.auto-rule button {
+  font-family: inherit;
+  color: var(--chrome-text);
+  background: var(--chrome-control);
+  border-color: var(--chrome-control-line);
+  border-radius: var(--chrome-radius);
+}
+.auto-rule button.primary {
+  background: var(--chrome-select);
+  border-color: var(--chrome-select);
+  color: var(--chrome-select-text);
+}
+.auto-rule-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }

@@ -76,6 +76,25 @@ AUTO_MIN_MATCH = 0.85
 AUTO_MIN_SCORE = 50
 AUTO_FA_MIN_RATIO = 0.02
 AUTO_FA_MIN_VIEWS = 100
+AUTO_RULE_LIMITS = {"match": (0.5, 1.0), "score": (0, 100000), "fa_ratio": (0.0, 1.0), "fa_views": (0, 10000000)}
+
+
+def auto_rule():
+    return {"match": AUTO_MIN_MATCH, "score": AUTO_MIN_SCORE, "fa_ratio": AUTO_FA_MIN_RATIO, "fa_views": AUTO_FA_MIN_VIEWS}
+
+
+def set_auto_rule(rule):
+    """Replaces the automatic-favorite thresholds with `rule` (the keys of auto_rule()). Raises ValueError, naming
+    the value, when one is missing or out of range; nothing changes then."""
+    if not isinstance(rule, dict):
+        raise ValueError("The automatic rule must be a set of values.")
+    for key, (low, high) in AUTO_RULE_LIMITS.items():
+        value = rule.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError(f"{key} must be a number from {low} to {high}.")
+    global AUTO_MIN_MATCH, AUTO_MIN_SCORE, AUTO_FA_MIN_RATIO, AUTO_FA_MIN_VIEWS
+    AUTO_MIN_MATCH, AUTO_MIN_SCORE = float(rule["match"]), int(rule["score"])
+    AUTO_FA_MIN_RATIO, AUTO_FA_MIN_VIEWS = float(rule["fa_ratio"]), int(rule["fa_views"])
 # e621 allows about 2 requests per second; requests start at least this many seconds apart.
 E621_PAUSE = 1
 REQUIRED = ("telegram_api_id", "telegram_api_hash", "e621_username", "e621_api_key")
