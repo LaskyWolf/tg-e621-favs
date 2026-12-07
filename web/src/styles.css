@@ -993,7 +993,16 @@ button.pics:disabled {
 .viewer .pic-frame {
   display: flex;
   flex: 1;
-  min-height: 0;
+  min-height: 0;  overflow: hidden;
+}
+
+/* Double-click, Ctrl + wheel or a touchpad pinch magnifies the pictures; moving the pointer looks around. */
+.viewer-pics img {
+  cursor: zoom-in;
+  transform: scale(var(--zoom, 1));
+}
+.viewer-pics img[style*="--zoom"] {
+  cursor: zoom-out;
 }
 
 .viewer img,

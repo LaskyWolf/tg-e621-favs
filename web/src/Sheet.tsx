@@ -253,7 +253,17 @@ function Viewer({ mine, match, matches = [], video, gone = false, message, onClo
     );
   };
   useEffect(() => {
-    dialog.current?.showModal();
+    const box = dialog.current;
+    box?.showModal();
+    // A touchpad pinch reaches the page as a wheel turn with Ctrl held, like Ctrl + mouse wheel. React's wheel
+    // listener can't stop the window from zooming the whole page, so this one is added by hand.
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey || !(event.target instanceof HTMLImageElement)) return;
+      event.preventDefault();
+      zoomAt(event, Number(event.target.style.getPropertyValue("--zoom") || 1) * Math.exp(-event.deltaY / 200));
+    };
+    box?.addEventListener("wheel", wheel, { passive: false });
+    return () => box?.removeEventListener("wheel", wheel);
   }, []);
   return (
     <dialog
@@ -262,6 +272,13 @@ function Viewer({ mine, match, matches = [], video, gone = false, message, onClo
       aria-label="Both pictures, larger"
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
+      onDoubleClick={(event) => {
+        if (!(event.target instanceof HTMLImageElement)) return;
+        const zoomed = event.target.style.getPropertyValue("--zoom");
+        zoomAt(event, zoomed ? 1 : 3);
+      }}
+      onMouseMove={(event) => event.target instanceof HTMLImageElement && event.target.style.getPropertyValue("--zoom") &&
+        zoomAt(event, Number(event.target.style.getPropertyValue("--zoom")))}
       onKeyDown={(event) => {
         if ((event.key !== "ArrowRight" && event.key !== "ArrowLeft") || event.target instanceof HTMLVideoElement) return;
         // The cards' own open buttons, in the order they hang on the wall.
@@ -286,7 +303,9 @@ function Viewer({ mine, match, matches = [], video, gone = false, message, onClo
           <VideoPlayer message={video} poster={large(mine)} />
         ) : mine && (
           <figure>
-            <img src={large(mine)} alt={gone ? "A still of your video, larger" : "Your image, larger"} />
+            <span className="pic-frame">
+              <img src={large(mine)} alt={gone ? "A still of your video, larger" : "Your image, larger"} />
+            </span>
             <figcaption>
               {gone ? "Video deleted from Telegram: only this still was kept" : "Your image · from Telegram"}
             </figcaption>
@@ -532,4 +551,21 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
 function hang(message: number): CSSProperties {
   return { "--tilt": `${(((message * 37) % 7) - 3) * 0.45}deg`, "--drop": `${(((message * 53) % 5) - 2) * 3}px` } as CSSProperties;
+}
+
+/** Magnifies every picture in the viewer by `scale` (1 to 8; 1 resets) around the point under the pointer, so
+ * both pictures show the same spot side by side. */
+function zoomAt(event: { target: EventTarget | null; clientX: number; clientY: number }, scale: number) {
+  const target = event.target as HTMLImageElement;
+  // The frame around the picture is never scaled. With the origin at the pointer's share of it, the spot under
+  // the pointer stays put while the rest grows around it.
+  const box = (target.parentElement ?? target).getBoundingClientRect();
+  const zoom = Math.min(8, Math.max(1, scale));
+  const x = ((event.clientX - box.left) / box.width) * 100;
+  const y = ((event.clientY - box.top) / box.height) * 100;
+  for (const image of target.closest(".viewer-pics")?.querySelectorAll<HTMLImageElement>("img") ?? []) {
+    if (zoom === 1) image.style.removeProperty("--zoom");
+    else image.style.setProperty("--zoom", String(zoom));
+    image.style.transformOrigin = `${x}% ${y}%`;
+  }
 }

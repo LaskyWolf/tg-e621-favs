@@ -237,6 +237,7 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 - **Ring marks** (to review: 3px dashed red; skipped or undone: 3px solid grey): pen marks, so they stay inside the paper, 6px from the corner, with a 2px paper-coloured outline.
 - **Press:** a sticker presses on (scale 1.5 and -14deg to rest, 380ms, overshoot easing `--ease-press`) only when an outcome arrives after page load. Each message and outcome pair presses once per tab, so filtering, "Show older" or "Show more" does not replay it.
 - **Peel:** on a fresh undo the mark turns from a red, rotated ring to the grey ring (380ms, `--ease-out`).
+- **Viewer zoom:** in the larger view, a double-click magnifies both pictures 3x around the pointer, and a second one resets them. Ctrl + wheel or a touchpad pinch zooms between 1x and 8x. Moving the pointer looks around the magnified pictures, and both always show the same spot.
 - **Reduced motion:** press and peel are off, a hovered sheet straightens without moving, the progress bar does not animate, and a loading picture shows a still dot instead of the spinner.
 
 ### Loading picture
