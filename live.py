@@ -91,6 +91,7 @@ class Live(DuplicateLinks, Jobs):
         self.sauce = SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
+        self.notices = []  # before the files are read, since a damaged line in them is reported here
         self.previews = {}
         self.load_previews()
         self.rows = {}
@@ -103,7 +104,6 @@ class Live(DuplicateLinks, Jobs):
         self.workers = DEFAULT_WORKERS
         self.total = None
         self.done = None
-        self.notices = []
         if self.fa_off:
             self.notice(f"Fur Affinity automatic favorites are off: {self.fa_off}")
         self.load_history()
