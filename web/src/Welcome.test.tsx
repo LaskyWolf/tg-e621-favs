@@ -71,3 +71,98 @@ describe("Welcome", () => {
     expect((screen.getByRole("button", { name: /Open/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+describe("Welcome sign-in", () => {
+  const sentTo = (fetch: ReturnType<typeof reply>) =>
+    fetch.mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))]);
+
+  it("sends the phone number", async () => {
+    const fetch = reply(hub({ step: "code" }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "phone" })} onHub={onHub} />);
+    fireEvent.change(screen.getByLabelText("Phone number, with the country code"), { target: { value: "+39 1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send the code" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalledWith(hub({ step: "code" })));
+    expect(sentTo(fetch)).toEqual([["/api/hub/phone", { phone: "+39 1" }]]);
+  });
+
+  it("goes back to the phone number from the code", async () => {
+    const fetch = reply(hub({ step: "phone" }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "code" })} onHub={onHub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Use another number" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(sentTo(fetch)).toEqual([["/api/hub/restart", {}]]);
+  });
+
+  it("sends the two-step password", async () => {
+    const fetch = reply(hub({ step: "chats" }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "password" })} onHub={onHub} />);
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(sentTo(fetch)).toEqual([["/api/hub/password", { password: "secret" }]]);
+  });
+
+  it("tries Telegram again", async () => {
+    const fetch = reply(hub({ step: "chats" }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ problem: "Telegram could not be reached" })} onHub={onHub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(String(fetch.mock.calls[0][0])).toBe("/api/hub/retry");
+  });
+
+  it("marks the steps done so far", () => {
+    render(<Welcome hub={hub({ step: "code" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    const steps = screen.getByRole("list", { name: "Setup steps" }).querySelectorAll("li");
+    expect([...steps].map((step) => [step.className, step.getAttribute("aria-current")]))
+      .toEqual([["done", null], ["", "step"], ["", null]]);
+  });
+});
+
+describe("ChatPicker", () => {
+  const chats = [{ id: "me", name: "Saved Messages", kind: "saved" }, { id: -10, name: "Art", kind: "group" }];
+  function routes(choose: Response) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input) === "/api/hub/chats" ? new Response(JSON.stringify(chats)) : choose.clone());
+  }
+
+  it("opens the chosen chats with the delete options", async () => {
+    const fetch = routes(new Response(JSON.stringify(hub({ step: "ready" }))));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "chats" })} onHub={onHub} />);
+    fireEvent.click(await screen.findByLabelText(/Art/));
+    const skipped = screen.getByLabelText(/Also delete it when I skip/) as HTMLInputElement;
+    expect(skipped.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/Delete a message from Telegram after I favorite/));
+    fireEvent.click(skipped);
+    fireEvent.click(screen.getByRole("button", { name: "Open 2 chats" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalledWith(hub({ step: "ready" })));
+    const choose = fetch.mock.calls.find(([url]) => String(url) === "/api/hub/choose");
+    expect(JSON.parse(String(choose?.[1]?.body))).toEqual({ ids: ["me", -10], delete_after: true, delete_skipped: true });
+  });
+
+  it("starts from the chats already chosen, and can't open none", async () => {
+    routes(new Response("{}"));
+    render(<Welcome hub={hub({ step: "ready", chats: [{ id: -10, name: "Art", kind: "group" }] })}
+                    onHub={vi.fn<(hub: Hub) => void>()} onClose={vi.fn<() => void>()} />);
+    expect(screen.getByRole("status").textContent).toBe("Loading your chats…");
+    fireEvent.click(await screen.findByLabelText(/Art/));
+    expect((screen.getByRole("button", { name: "Open the board" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says why the chats could not be opened or listed", async () => {
+    routes(new Response("Telegram said no", { status: 400 }));
+    render(<Welcome hub={hub({ step: "chats" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    await screen.findByText("Art");
+    fireEvent.click(screen.getByRole("button", { name: "Open the board" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Telegram said no");
+    cleanup();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Not signed in", { status: 401 }));
+    render(<Welcome hub={hub({ step: "chats" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Not signed in");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

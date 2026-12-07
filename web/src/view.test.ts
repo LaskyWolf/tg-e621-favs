@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Row, State } from "./api";
 import { statusText } from "./Toolbar";
-import { visibleRows, zipPicks, zipTabsOf } from "./view";
+import { LEFT_OUT_KEY, remember, saved, savedLeftOut, sorts, visibleRows, zipPicks, zipTabsOf } from "./view";
 
 const row = (message: number, outcome: Row["outcome"], extra: Partial<Row> = {}): Row => ({
   seq: message, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -67,5 +67,47 @@ describe("statusText", () => {
     expect(statusText(state({}), false)).toBe("Stopped");
     expect(statusText(null, false)).toBe("Connecting…");
     expect(statusText(state({ running: true }), true)).toBe("Can't reach the program");
+  });
+});
+
+describe("saved choices", () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("reads a saved option, and falls back to the first for an unknown one or no storage", () => {
+    localStorage.setItem("sort", "oldest");
+    expect(saved("sort", sorts)).toBe("oldest");
+    localStorage.setItem("sort", "sideways");
+    expect(saved("sort", sorts)).toBe("usual");
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage off");
+    });
+    expect(saved("sort", sorts)).toBe("usual");
+  });
+
+  it("warns instead of failing when storage refuses to save", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    remember("sort", "oldest", "the order");
+    expect(warn).toHaveBeenCalledWith("Could not remember the order after a reload.", expect.any(Error));
+  });
+
+  it("reads the left-out sheets, keeping only message numbers", () => {
+    expect(savedLeftOut()).toEqual(new Set());
+    localStorage.setItem(LEFT_OUT_KEY, JSON.stringify([1, "2", 3.5, 4]));
+    expect(savedLeftOut()).toEqual(new Set([1, 4]));
+    localStorage.setItem(LEFT_OUT_KEY, JSON.stringify({ 1: true }));
+    expect(savedLeftOut()).toEqual(new Set());
+  });
+
+  it("starts with every sheet picked when the saved list is broken", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem(LEFT_OUT_KEY, "[1,");
+    expect(savedLeftOut()).toEqual(new Set());
+    expect(warn).toHaveBeenCalled();
   });
 });

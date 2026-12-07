@@ -1,0 +1,195 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Choice, Match, Row } from "./api";
+import Sheet from "./Sheet";
+import { row } from "./testing";
+
+type OnChoose = (message: number, post: string, site: Match["site"], action: Choice) => void;
+
+const e621 = (post: string, extra: Partial<Match> = {}): Match =>
+  ({ post, via: "fluffle", score: 0.95, trusted: true, state: "would_favorite", ...extra });
+const fa = (post: string, extra: Partial<Match> = {}): Match => e621(post, { site: "furaffinity", ...extra });
+
+function show(card: Row, props: Partial<Parameters<typeof Sheet>[0]> = {}) {
+  const onChoose = vi.fn<OnChoose>();
+  render(<Sheet row={card} baseline={0} onChoose={onChoose} {...props} />);
+  return { onChoose, sheet: screen.getByRole("article") };
+}
+const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+const choices = () => [...document.querySelectorAll(".choices button")].map((b) => b.textContent);
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("Sheet", () => {
+  it("names the message and its outcome", () => {
+    const { sheet } = show(row(12, "would_favorite", { matches: [e621("7")] }));
+    expect(sheet.getAttribute("aria-label")).toBe("Message 12: To review");
+    expect(within(sheet).getByText("To review")).toBeTruthy();
+    expect(within(sheet).getByText(/e621 #7/)).toBeTruthy();
+    expect(within(sheet).getByText("Fluffle, 95% similar")).toBeTruthy();
+    expect(within(sheet).getByRole("link", { name: "Open on e621" }).getAttribute("href")).toBe("https://e621.net/posts/7");
+  });
+
+  it("offers Favorite and Skip on a waiting match, and sends the choice", () => {
+    const { onChoose } = show(row(12, "would_favorite", { matches: [e621("7")] }));
+    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);
+    fireEvent.click(button("Skip e621"));
+    expect(onChoose).toHaveBeenCalledWith(12, "7", undefined, "skip");
+  });
+
+  it("offers Undo on a favorite, and Favorite again after a skip or an undo", () => {
+    show(row(1, "favorited", { matches: [e621("7", { state: "favorited" })] }));
+    expect(choices()).toEqual(["Undo e621 favorite"]);
+    cleanup();
+    show(row(1, "skipped", { matches: [e621("7", { state: "skipped" })] }));
+    expect(choices()).toEqual(["Favorite on e621"]);
+    cleanup();
+    show(row(1, "already", { matches: [e621("7", { state: "already" })] }));
+    expect(choices()).toEqual([]);
+  });
+
+  it("names the post number when two matches share a site", () => {
+    show(row(1, "would_favorite", { matches: [e621("7"), e621("8")] }));
+    expect(choices()).toEqual(["Favorite on e621 #7", "Skip e621 #7", "Favorite on e621 #8", "Skip e621 #8"]);
+  });
+
+  it("lets a Fur Affinity favorite done by hand be recorded, and blocks FA while the FA window works", () => {
+    const card = row(3, "would_favorite", { matches: [fa("70"), e621("8")] });
+    show(card, { faPending: true });
+    expect(choices()).toEqual(["Favorite on e621", "Skip e621", "Favorite on FA ↗", "Skip FA", "Did it on FA"]);
+    expect(button("Favorite on FA ↗").disabled).toBe(true);
+    expect(button("Favorite on e621").disabled).toBe(false);
+  });
+
+  it("records Did it on FA with the site", () => {
+    const { onChoose } = show(row(3, "would_favorite", { matches: [fa("70")] }));
+    fireEvent.click(button("Did it on FA"));
+    expect(onChoose).toHaveBeenCalledWith(3, "70", "furaffinity", "done");
+    expect(screen.getByRole("link", { name: "Open on Fur Affinity" }).getAttribute("href"))
+      .toBe("https://www.furaffinity.net/view/70/");
+  });
+
+  it("shows the tweet of a picture only Twitter has", () => {
+    const tweet = { url: "https://x.com/fox/status/1", via: "fluffle" as const, score: 0.9, trusted: true, thumb: null };
+    show(row(4, "twitter", { tweets: [tweet] }));
+    expect(screen.getByText("On Twitter")).toBeTruthy();
+    expect(screen.getByText(/@fox/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open on Twitter" }).getAttribute("href")).toBe(tweet.url);
+    cleanup();
+    show(row(4, "twitter", { tweets: [{ ...tweet, thumb: "https://content.fluffle.xyz/t.jpg" }] }));
+    expect(screen.getByRole("img", { name: "The copy on Twitter" }).getAttribute("src")).toBe("https://content.fluffle.xyz/t.jpg");
+  });
+
+  it("says when a message has no picture or only a link", () => {
+    show(row(5, "no_match", { source: "e621 link" }));
+    expect(screen.getByText("Link only")).toBeTruthy();
+    expect(screen.getAllByText("No match")).toHaveLength(2);
+    expect(button("Show the pictures of message 5 larger").disabled).toBe(true);
+    cleanup();
+    show(row(5, "no_match", { source: null }));
+    expect(screen.getByText("No image")).toBeTruthy();
+    expect(screen.getByText("Unknown source")).toBeTruthy();
+  });
+
+  it("counts the extra images of an album", () => {
+    show(row(6, "no_match", { images: ["/thumb/6", "/thumb/6b"] }));
+    expect(screen.getByText("+1 more image")).toBeTruthy();
+    cleanup();
+    show(row(6, "no_match", { images: ["/thumb/6", "/thumb/6b", "/thumb/6c"] }));
+    expect(screen.getByText("+2 more images")).toBeTruthy();
+  });
+
+  it("in a zip tab, leaves the sheet out with a click on its paper or its button, but not on a link", () => {
+    const onToggle = vi.fn<(message: number) => void>();
+    const { sheet } = show(row(7, "no_match", { images: ["/thumb/7"] }), { onToggle });
+    fireEvent.click(sheet);
+    fireEvent.click(button("Leave out"));
+    expect(onToggle.mock.calls).toEqual([[7], [7]]);
+    cleanup();
+    const left = show(row(7, "twitter", { tweets: [{ url: "https://x.com/fox/status/1", via: "fluffle", score: 0.9, trusted: true, thumb: null }] }),
+                      { onToggle, leftOut: true });
+    expect(left.sheet.getAttribute("aria-label")).toBe("Message 7: Twitter & Bluesky only, left out of the download");
+    expect(screen.getByText("Left out of the download")).toBeTruthy();
+    onToggle.mockClear();
+    fireEvent.click(screen.getByRole("link", { name: "Open on Twitter" }));
+    expect(onToggle).not.toHaveBeenCalled();
+    fireEvent.click(button("Put back"));
+    expect(onToggle).toHaveBeenCalledWith(7);
+  });
+
+  it("deletes a duplicate from Telegram and finds the message it copies", () => {
+    const onDelete = vi.fn<(message: number, original: number, same: boolean) => void>();
+    const onFind = vi.fn<(message: number) => void>();
+    show(row(9, "no_match", { duplicate: { of: 2, same: false } }), { onDelete, onFind });
+    expect(screen.getByText(/Looks like/).textContent).toBe("Looks like #2: compare them, it may be another version");
+    fireEvent.click(button("Delete from Telegram"));
+    expect(onDelete).toHaveBeenCalledWith(9, 2, false);
+    fireEvent.click(button("#2"));
+    expect(onFind).toHaveBeenCalledWith(2);
+  });
+
+  it("says a duplicate of the same file is not downloaded again, and offers no delete once it is deleted", () => {
+    show(row(9, "no_match", { duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+    expect(screen.getByText(/Same file as/).textContent).toBe("Same file as #2. Not downloaded again");
+    expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+  });
+
+  it("lists the other messages, other matches, the closest miss, a failure and the notes", () => {
+    show(row(10, "would_favorite", {
+      date: "2024-03-05T10:00:00", source: "furaffinity link", notes: ["read from the caption"],
+      matches: [e621("7", { auto: true, post_score: 40 }), fa("70", { state: "gone" }), fa("71", { state: "skipped" })],
+    }), { alsoIn: [11, 12] });
+    expect(screen.getByText("Fur Affinity link")).toBeTruthy();
+    expect(screen.getByText(new Date("2024-03-05T10:00:00").toLocaleDateString(undefined,
+      { day: "numeric", month: "short", year: "numeric" }), { exact: false })).toBeTruthy();
+    expect(screen.getByText("Also saved in messages #11, #12")).toBeTruthy();
+    expect(screen.getByText("Favorited automatically · score 40")).toBeTruthy();
+    expect(screen.getByText("Fur Affinity #70 was deleted from the site")).toBeTruthy();
+    expect(screen.getByText("Also Fur Affinity #71: skipped")).toBeTruthy();
+    expect(screen.getByText("Read from the caption")).toBeTruthy();
+    cleanup();
+    show(row(11, "failed", { error: "Fluffle timed out", source: "sticker",
+                             closest: { post: "5", via: "fluffle", score: 0.5, trusted: false } }), { alsoIn: [3] });
+    expect(screen.getByText("sticker")).toBeTruthy();
+    expect(screen.getByText("Also saved in message #3")).toBeTruthy();
+    expect(screen.getByText("Closest e621 #5, too far to trust (Fluffle, 50% similar)")).toBeTruthy();
+    expect(screen.getByText("Fluffle timed out. Will retry next run.")).toBeTruthy();
+  });
+
+  it("says what the automatic rule saw on Fur Affinity", () => {
+    show(row(1, "favorited", { matches: [fa("70", { state: "favorited", auto: true, views: 300, faves: 30 })] }));
+    expect(screen.getByText("Favorited automatically · 30 favorites in 300 views")).toBeTruthy();
+  });
+
+  it("presses its sticker only for a change made after the page opened", () => {
+    show(row(20, "favorited"), { baseline: 30 });
+    expect(document.querySelector(".sticker")?.className).toBe("sticker sticker-favorited");
+    cleanup();
+    show(row(21, "favorited", { seq: 40 }), { baseline: 30 });
+    expect(document.querySelector(".sticker")?.className).toBe("sticker sticker-favorited sticker-press");
+  });
+
+  it("opens both pictures larger and closes them", () => {
+    show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7")] }));
+    fireEvent.click(button("Show the pictures of message 12 larger"));
+    const viewer = screen.getByRole("dialog", { name: "Both pictures, larger" });
+    expect(within(viewer).getByRole("img", { name: "Your image, larger" }).getAttribute("src")).toBe("/full/12");
+    expect(within(viewer).getByRole("img", { name: "e621 post 7, larger" }).getAttribute("src")).toBe("/e621/7?size=large");
+    fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("plays a saved video in the viewer, or says a deleted one only kept a still", () => {
+    show(row(13, "no_match", { source: "video", images: ["/thumb/13"] }));
+    fireEvent.click(button("Show the pictures of message 13 larger"));
+    expect(screen.getByLabelText("Your video").getAttribute("src")).toBe("/video/13");
+    cleanup();
+    show(row(13, "no_match", { source: "gif", images: ["/thumb/13"], deleted: true }));
+    fireEvent.click(button("Show the pictures of message 13 larger"));
+    expect(screen.getByRole("img", { name: "A still of your video, larger" })).toBeTruthy();
+    expect(screen.getByText("Video deleted from Telegram: only this still was kept")).toBeTruthy();
+  });
+});

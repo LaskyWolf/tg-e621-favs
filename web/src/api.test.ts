@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { copies, downloadedElsewhere, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { copies, downloadedElsewhere, fetchDesktopColors, fetchHub, fetchState, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -175,5 +175,33 @@ describe("kindOf", () => {
     const sources = ["photo", "image file", "gif", "video", "tweet", "e621 link", "link preview", null];
     expect(sources.map((source) => kindOf({ ...row(1, 1), source })))
       .toEqual(["image", "image", "gif", "video", "other", "other", "other", "other"]);
+  });
+});
+
+describe("fetchDesktopColors", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (body: unknown, status = 200) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+  it("keeps only the rail and toolbar colors given as text", async () => {
+    answer({ "--chrome-bg": "#123456", "--chrome-fg": 7, "--accent": "red" });
+    expect(await fetchDesktopColors()).toEqual({ "--chrome-bg": "#123456" });
+  });
+
+  it("has no colors when the answer is not an object, and fails when the program refuses", async () => {
+    answer(null);
+    expect(await fetchDesktopColors()).toEqual({});
+    answer({}, 500);
+    await expect(fetchDesktopColors()).rejects.toThrow("colors: 500");
+  });
+});
+
+describe("failed reads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("name the status the program answered with", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 503 })));
+    await expect(fetchState(0)).rejects.toThrow("The program answered 503");
+    await expect(fetchHub()).rejects.toThrow("The program answered 503");
   });
 });
