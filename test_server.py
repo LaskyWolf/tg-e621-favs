@@ -858,6 +858,21 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             row["file"], row["looks"] = file, list(looks)
         self.live.put(row)
 
+    async def test_an_older_card_whose_only_miss_was_telegrams_picture_of_its_link_can_be_deleted(self):
+        self.live.delete_after = True
+        link = {"post": "5", "via": "link", "score": None, "trusted": False, "site": "furaffinity",
+                "state": "already"}
+        self.live.put({"message": 90, "date": None, "apply": False, "source": "furaffinity link",
+                       "images": ["/thumb/90"], "matches": [dict(link)], "closest": None, "missed": 1, "notes": []})
+        # a tweet with two photos, one of them in no favorites yet, stays
+        self.live.put({"message": 91, "date": None, "apply": False, "source": "tweet",
+                       "images": ["https://pbs.twimg.com/media/a.jpg", "https://pbs.twimg.com/media/b.jpg"],
+                       "matches": [{**link, "site": None, "via": "fluffle", "score": 0.01, "trusted": True}],
+                       "closest": None, "missed": 1, "notes": []})
+        self.assertEqual((self.live.rows[90]["missed"], self.live.rows[91]["missed"]), (0, 1))
+        self.assertIn(90, self.live.leftover())
+        self.assertNotIn(91, self.live.leftover())
+
     async def test_a_later_message_with_the_same_picture_is_marked_a_duplicate_of_the_oldest(self):
         self.put_miss(30, "photo:1", ["f0f0f0f0f0f0f0f0"])
         self.put_miss(31, "photo:1", ["f0f0f0f0f0f0f0f0"])

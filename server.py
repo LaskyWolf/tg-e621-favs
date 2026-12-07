@@ -176,6 +176,7 @@ class Live:
             # Older checks also searched the preview of a Fur Affinity link, which is often its logo.
             row["matches"] = [found for found in row["matches"]
                               if found.get("site") != "furaffinity" or found["via"] == "link"]
+        favs.settle_missed(row)
         if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
             row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
         self.rows[row["message"]] = row
