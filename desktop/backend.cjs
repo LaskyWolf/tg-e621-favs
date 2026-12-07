@@ -2,11 +2,6 @@ const { spawn } = require("node:child_process");
 const net = require("node:net");
 const { setTimeout: wait } = require("node:timers/promises");
 
-const LIVE_PAGE = /^Live page: (\S+)/m;
-const TAIL_LINES = 15;
-const START_TIMEOUT_MS = 120_000;
-const STOP_GRACE_MS = 3000;
-
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -29,9 +24,11 @@ function portAnswers(port) {
 /**
  * Starts the backend on a free port. Resolves with {child, url, tail} once it prints
  * "Live page: <url>" or its port answers; rejects with its last output lines if it exits first.
- * `tail()` returns the last lines the backend wrote, for error messages.
+ * `tail()` returns the last lines the backend wrote, for error messages. `timeoutMs` defaults to two minutes.
  */
-async function startBackend({ command, env, timeoutMs = START_TIMEOUT_MS }) {
+async function startBackend({ command, env, timeoutMs = 120_000 }) {
+  const LIVE_PAGE = /^Live page: (\S+)/m;
+  const TAIL_LINES = 15;
   const port = await freePort();
   const [file, ...args] = command;
   const child = spawn(file, [...args, "--ui", "--no-browser", "--port", String(port)], {
@@ -82,6 +79,7 @@ async function startBackend({ command, env, timeoutMs = START_TIMEOUT_MS }) {
 /** Asks the backend to quit like Ctrl+C would, and kills it if it has not exited after a few seconds. */
 function stopBackend(child) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const STOP_GRACE_MS = 3000;
   return new Promise((resolve) => {
     const timer = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
     child.once("exit", () => { clearTimeout(timer); resolve(); });

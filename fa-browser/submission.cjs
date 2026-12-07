@@ -1,8 +1,7 @@
-const hosts = new Set(["https://www.furaffinity.net", "https://furaffinity.net"]);
-
 function sitePage(raw) {
+  const hosts = ["https://www.furaffinity.net", "https://furaffinity.net"];
   const url = URL.parse(raw);
-  return url && hosts.has(url.origin) && !url.username && !url.password ? url : null;
+  return url && hosts.includes(url.origin) && !url.username && !url.password ? url : null;
 }
 
 /** The keyed +Fav or -Fav link of this post among the page's links. */
@@ -30,8 +29,6 @@ function submissionState(page, post) {
   };
 }
 
-const MAX_USERS_ONLINE = 15000; // Fur Affinity's rule for programs
-
 /**
  * What the window does next on a submission page whose state is `state` (from submissionState). `progress`
  * holds `sent` (the favorite link was followed) and `returned` (the window went back to the post once).
@@ -53,6 +50,7 @@ function favoriteStep(state, action, progress) {
   const desired = action === "favorite";
   if (state.favorited === desired) return { done: !desired ? "undone" : progress.sent ? "favorited" : "already" };
   if (progress.sent) throw new Error("Fur Affinity did not confirm the change. Check the submission before retrying.");
+  const MAX_USERS_ONLINE = 15000; // Fur Affinity's rule for programs
   if (state.users >= MAX_USERS_ONLINE) {
     throw new Error("Fur Affinity asks programs to wait until fewer than 15,000 registered users are online.");
   }
