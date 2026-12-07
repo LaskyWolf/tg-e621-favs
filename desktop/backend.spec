@@ -1,5 +1,5 @@
 # PyInstaller spec for the backend. Run from the repository root: pyinstaller desktop/backend.spec
-# favs.py reads web/dist and fa-autofav.user.js through Path(__file__).parent, so they sit at the bundle root.
+# The backend finds web/dist and fa-autofav.user.js through storage.HERE, the folder of its own modules, so they sit at the bundle root.
 from pathlib import Path
 
 root = Path(SPECPATH).parent
