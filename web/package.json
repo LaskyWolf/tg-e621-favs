@@ -5,7 +5,8 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings"
+    "lint": "oxlint --deny-warnings",
+    "coverage": "vitest run --coverage.enabled --coverage.include=src/**/*.{ts,tsx} --coverage.exclude=src/main.tsx --coverage.exclude=src/testing.ts --coverage.reporter=lcov --coverage.reporter=text --coverage.reportsDirectory=coverage"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -16,6 +17,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^31.0.1",
     "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
