@@ -65,6 +65,7 @@ The page opens at http://127.0.0.1:8621.
 
 - **Start check** looks up your new messages, then the older videos and GIFs. It never favorites anything by itself. The menu beside it sets how many it checks at once: 2, 4 or 8. While a check runs, the button becomes **Stop**.
 - Three lamps at the right of the toolbar show what runs: green while checking, teal while auto-favoriting (red while **Nuke all review** runs), yellow while checking again. The words beside them say the same; when the window is narrow, hover the lamps to read them.
+- The tabs above the cards: **To review**, **Favorited** (new favorites and pictures already in your favorites), **Manual review** (no match, and pictures only on Twitter or Bluesky), **Skipped**, **Downloaded**, **Failed** and **Undone**. A tab with no cards is hidden.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
 - **Sort** changes the order of every tab: newest or oldest message, highest e621 score, most similar match, or the pictures saved most often in Telegram. Cards without that number go last. The page remembers your choice.
 - Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
@@ -79,9 +80,9 @@ The page opens at http://127.0.0.1:8621.
 - A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
 - Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
 - A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
-- A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Twitter & Bluesky only** tab. See [Twitter downloads](#twitter-downloads).
+- A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Manual review** tab, marked Twitter & Bluesky only. See [Twitter downloads](#twitter-downloads).
 - **Check again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
-- **No match** has the same picking and **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **No match**.
+- In **Manual review**, the no-match cards have the same picking and their own **Download as zip** as the [Twitter downloads](#twitter-downloads), as `no-match.zip`. It holds the pictures the check searched: a tweet's in the original size from X (`tweet_<message>_<picture>.jpg`), anything else as you saved it in Telegram (`telegram_<message>.jpg`). `not downloaded.txt` lists what could not be fetched. Once the zip is sent, the pictures that went into it move to the **Downloaded** tab, so the next zip only holds new ones. A picture that could not be fetched stays in **Manual review**.
 - **Stop** is always safe. Start again to continue from the same place.
 
 Keep the terminal open while you use the page. Press Ctrl+C there to quit. (An installed copy has no terminal: close its window.)
@@ -134,10 +135,10 @@ What is kept of a deleted message:
 
 ## Twitter downloads
 
-The **Twitter & Bluesky only** tab lists the pictures that are on Twitter or Bluesky but not on e621 or Fur Affinity.
+The **Manual review** tab lists, among others, the pictures that are on Twitter or Bluesky but not on e621 or Fur Affinity.
 
 - Click a card's paper to leave it out of the download: it turns grey and says so. Click it again, or press **Put back**, to pick it again. **Select all** and **Deselect all** change every card at once. The page remembers your choice after a reload.
-- **Download as zip** saves one `twitter.zip` with the original-size pictures of each picked post, named `artist_post_picture.jpg`. A post with several pictures gives all of them. Bluesky originals come from the artist's own Bluesky server, as uploaded.
+- **Twitter & Bluesky only: Download as zip** saves one `twitter.zip` with the original-size pictures of each picked post, named `artist_post_picture.jpg`. A post with several pictures gives all of them. Bluesky originals come from the artist's own Bluesky server, as uploaded.
 - When a post is deleted, private or out of reach, the zip holds your Telegram copy instead (`telegram_<message>.jpg`) and lists why in `not downloaded.txt`.
 - The zip is made while it downloads, so a long list takes a while: X and Bluesky are asked for one post at a time.
 - Older misses only have a note such as "Found on Bluesky, not on e621". Press **Check again** to move them here: it checks those misses first, so you can press **Stop** once they have moved.

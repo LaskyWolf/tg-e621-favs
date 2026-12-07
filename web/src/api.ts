@@ -211,11 +211,11 @@ export function copies(rows: Row[]): Map<number, number[]> {
   return others;
 }
 
-/** The cards one tab shows, one per find. Favorited puts the latest favorite first: a row's seq goes up each
- * time it changes. */
-export function rowsFor(rows: Row[], filter: "all" | Outcome): Row[] {
-  const picked = filter === "all" ? rows : rows.filter((row) => row.outcome === filter);
-  if (filter === "favorited") picked.sort((a, b) => b.seq - a.seq);
+/** The cards one tab shows, one per find: every row, or the rows with one of `outcomes`. A tab with Favorited
+ * puts the latest favorite first: a row's seq goes up each time it changes. */
+export function rowsFor(rows: Row[], outcomes: "all" | readonly Outcome[]): Row[] {
+  const picked = outcomes === "all" ? rows : rows.filter((row) => outcomes.includes(row.outcome));
+  if (outcomes !== "all" && outcomes.includes("favorited")) picked.sort((a, b) => b.seq - a.seq);
   const shown = new Set<string>();
   return picked.filter((row) => !shown.has(findOf(row)) && Boolean(shown.add(findOf(row))));
 }

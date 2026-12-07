@@ -6,8 +6,19 @@ import Sheet, { outcomeLabel } from "./Sheet";
 const POLL_MS = 1500;
 const PAGE = 200;
 
-type Filter = "all" | Outcome;
-const filters: Filter[] = ["all", "would_favorite", "favorited", "already", "twitter", "skipped", "no_match", "downloaded", "failed", "undone"];
+type Filter = "all" | "would_favorite" | "favorites" | "manual" | "skipped" | "downloaded" | "failed" | "undone";
+// Each tab past All shows one or more outcomes. Manual review holds what the program could not favorite on e621.
+const tabs: Record<Exclude<Filter, "all">, { label: string; outcomes: Outcome[] }> = {
+  would_favorite: { label: "To review", outcomes: ["would_favorite"] },
+  favorites: { label: "Favorited", outcomes: ["favorited", "already"] },
+  manual: { label: "Manual review", outcomes: ["no_match", "twitter"] },
+  skipped: { label: "Skipped", outcomes: ["skipped"] },
+  downloaded: { label: "Downloaded", outcomes: ["downloaded"] },
+  failed: { label: "Failed", outcomes: ["failed"] },
+  undone: { label: "Undone", outcomes: ["undone"] },
+};
+const filters = ["all", ...Object.keys(tabs)] as Filter[];
+const outcomesOf = (filter: Filter) => (filter === "all" ? "all" : tabs[filter].outcomes);
 const counterOrder: Outcome[] = ["would_favorite", "favorited", "already", "twitter", "no_match", "downloaded", "failed"];
 const LEFT_OUT_KEY = "twitter-left-out";
 
@@ -216,7 +227,7 @@ export default function App() {
   const visible = useMemo(
     // A search finds its message whatever the type.
     () => sortRows(searched ? rows.filter((row) => hasNumber(row, searched))
-      : rowsFor(kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind), filter), sort, copiesOf),
+      : rowsFor(kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind), outcomesOf(filter)), sort, copiesOf),
     [rows, filter, searched, sort, kind, copiesOf],
   );
 
@@ -240,7 +251,7 @@ export default function App() {
 
   // New cards join at the bottom, so a tab opens on its last page and grows downward while a check runs.
   // Favorited has its latest at the top instead, so it opens on its first page, and so does a chosen order.
-  const newestFirst = filter === "favorited" || sort !== "usual";
+  const newestFirst = filter === "favorites" || sort !== "usual";
   const lastPage = Math.max(0, visible.length - PAGE);
   useEffect(() => {
     if (!newestFirst && firstShown === null && visible.length > 0) setFirstShown(lastPage);
@@ -248,9 +259,9 @@ export default function App() {
   const older = newestFirst ? 0 : (firstShown ?? lastPage);
   const page = newestFirst ? visible.slice(0, shown) : visible.slice(older);
 
-  const zipTab = filter in zipped ? (filter as keyof typeof zipped) : null;
+  const zipTabs = filter === "all" ? [] : tabs[filter].outcomes.filter((o): o is keyof typeof zipped => o in zipped);
   // A duplicate of the same file isn't downloaded again, so it can't be picked.
-  const pickRows = zipTab ? visible.filter((row) => !downloadedElsewhere(row)) : [];
+  const pickRows = zipTabs.length ? visible.filter((row) => !downloadedElsewhere(row)) : [];
   const lookAlikes = pickRows.filter((row) => row.duplicate && !leftOut.has(row.message));
   const leftOutRows = pickRows.filter((row) => leftOut.has(row.message));
   // A left-out card also leaves out the other messages it stands for.
@@ -445,7 +456,7 @@ export default function App() {
         <nav className="chips" aria-label="Show">
           <div className="chips-tabs">
             {filters
-              .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
+              .filter((f) => f === "all" || f === filter || tabs[f].outcomes.some((o) => (state?.counts[o] ?? 0) > 0))
               .map((f) => (
                 <button
                   key={f}
@@ -459,7 +470,7 @@ export default function App() {
                     setFirstShown(null);
                   }}
                 >
-                  {f === "all" ? "All" : outcomeLabel[f]}
+                  {f === "all" ? "All" : tabs[f].label}
                 </button>
               ))}
           </div>
@@ -560,7 +571,7 @@ export default function App() {
               <p>
                 {searched
                   ? `No card has the number #${searched}.`
-                  : `Nothing marked “${outcomeLabel[filter as Outcome]}” among the ${number.format(rows.length)} shown.`}
+                  : `Nothing marked “${filter === "all" ? "" : tabs[filter].label}” among the ${number.format(rows.length)} shown.`}
               </p>
             )}
           </div>
@@ -574,7 +585,7 @@ export default function App() {
                 </button>
               </div>
             )}
-            {zipTab && (
+            {zipTabs.length > 0 && (
               <div className="batch">
                 <p>
                   <strong>
@@ -599,15 +610,16 @@ export default function App() {
                 >
                   Deselect all
                 </button>
-                {picked > 0 ? (
-                  <button className="primary download" onClick={() => void onDownload(zipTab, skipped)}>
-                    Download {number.format(picked)} as zip
-                  </button>
-                ) : (
-                  <button className="primary download" disabled>
-                    Download as zip
-                  </button>
-                )}
+                {zipTabs.filter((tab) => pickRows.some((row) => row.outcome === tab)).map((tab) => {
+                  const count = pickRows.filter((row) => row.outcome === tab && !leftOut.has(row.message)).length;
+                  const what = zipTabs.length > 1 ? `${outcomeLabel[tab]}: ` : "";
+                  return (
+                    <button key={tab} className="primary download" disabled={count === 0}
+                            onClick={() => void onDownload(tab, skipped)}>
+                      {what}Download {count > 0 ? `${number.format(count)} ` : ""}as zip
+                    </button>
+                  );
+                })}
               </div>
             )}
             {older > 0 && (
@@ -623,8 +635,8 @@ export default function App() {
                   baseline={baseline ?? Infinity}
                   onChoose={onChoose}
                   faPending={faPending}
-                  onToggle={zipTab && !downloadedElsewhere(row) ? onToggle : undefined}
-                  leftOut={Boolean(zipTab) && leftOut.has(row.message)}
+                  onToggle={zipTabs.length > 0 && !downloadedElsewhere(row) ? onToggle : undefined}
+                  leftOut={zipTabs.length > 0 && leftOut.has(row.message)}
                   alsoIn={copiesOf.get(row.message) ?? []}
                   onFind={(message) => {
                     setQuery(`#${message}`);

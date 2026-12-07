@@ -61,12 +61,17 @@ describe("predict", () => {
 describe("rowsFor", () => {
   it("shows the latest favorite first, whatever its place on the wall", () => {
     const wall = [row(5, 5, "would_favorite"), row(4, 9, "favorited"), row(3, 3, "favorited"), row(2, 12, "favorited")];
-    expect(rowsFor(wall, "favorited").map((r) => r.message)).toEqual([2, 4, 3]);
+    expect(rowsFor(wall, ["favorited", "already"]).map((r) => r.message)).toEqual([2, 4, 3]);
+  });
+
+  it("shows a group's outcomes together", () => {
+    const wall = [row(1, 1, "no_match"), row(2, 2, "twitter"), row(3, 3, "favorited")];
+    expect(rowsFor(wall, ["no_match", "twitter"]).map((r) => r.message)).toEqual([1, 2]);
   });
 
   it("keeps the wall order in the other tabs", () => {
     const wall = [row(2, 1, "would_favorite"), row(1, 8, "would_favorite")];
-    expect(rowsFor(wall, "would_favorite").map((r) => r.message)).toEqual([2, 1]);
+    expect(rowsFor(wall, ["would_favorite"]).map((r) => r.message)).toEqual([2, 1]);
   });
 });
 
@@ -78,7 +83,7 @@ describe("duplicates", () => {
   const wall = [found(1, "7"), found(2, "8"), found(3, "7"), found(4, "7", "furaffinity")];
 
   it("shows messages that found the same post as one card, the first one", () => {
-    expect(rowsFor(wall, "would_favorite").map((r) => r.message)).toEqual([1, 2, 4]);
+    expect(rowsFor(wall, ["would_favorite"]).map((r) => r.message)).toEqual([1, 2, 4]);
   });
 
   it("tells each card which other messages it stands for", () => {
