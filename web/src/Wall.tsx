@@ -49,21 +49,6 @@ export function Wall({ loading, rows, visible, filter, searched, children }: {
   return <>{children}</>;
 }
 
-/** In To review, when a card has a Fur Affinity match: opens the next submissions in the person's browser. */
-export function FaBatch({ filter, visible, onOpen }: { filter: Filter; visible: Row[]; onOpen: () => void }) {
-  if (filter !== "would_favorite" || !visible.some((row) => row.matches.some((m) => m.site === "furaffinity"))) {
-    return null;
-  }
-  return (
-    <div className="batch">
-      <p>To favorite by hand, open the submissions in your usual browser.</p>
-      <button className="primary" onClick={onOpen}>
-        Open the next 10 on Fur Affinity
-      </button>
-    </div>
-  );
-}
-
 /** Says the page holds only the newest cards, when the chat has more. */
 export function HistoryNote({ shown, history }: { shown: number; history: number | undefined }) {
   if (history === undefined || history <= shown) return null;

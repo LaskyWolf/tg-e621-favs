@@ -125,6 +125,7 @@ def make_app(live, token, port=PORT, hub=None):
             after = int(request.query.get("after", "0"))
         except ValueError:
             raise web.HTTPBadRequest(text="after must be a number")
+        live.fill_fa_tabs()  # the page asks often, so a silent Fur Affinity tab gives its place up in time
         return web.json_response(live.state(after))
 
     app = web.Application(middlewares=[guard])

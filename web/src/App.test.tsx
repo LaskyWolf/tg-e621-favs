@@ -121,6 +121,39 @@ describe("App", () => {
     await waitFor(() => expect(sent(fetch, "/api/open-fa")).toEqual([{ count: 10 }]));
   });
 
+  it("picks Fur Affinity cards in To review, favorites the picked ones and skips the others", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const fa = (post: string) => match(post, { site: "furaffinity" });
+    const fetch = program(state({ rows: [
+      row(1, "would_favorite", { matches: [fa("70")] }),
+      row(2, "would_favorite", { matches: [fa("71")] }),
+      row(3, "would_favorite", { matches: [match("7")] }),
+    ] }, { would_favorite: 3 }), { "/api/fa-favorite": json(state()), "/api/fa-skip": json(state()) });
+    render(<App />);
+    await screen.findAllByRole("article");
+    fireEvent.click(tab("To review"));
+    fireEvent.click(screen.getByRole("button", { name: "Pick Fur Affinity cards" }));
+    // Only the cards with a Fur Affinity match waiting show, none picked yet.
+    expect(sheets()).toEqual(["Message 1: To review, not picked", "Message 2: To review, not picked"]);
+    fireEvent.click(screen.getByRole("article", { name: /^Message 1:/ }));
+    expect(sheets()[0]).toBe("Message 1: To review, picked to favorite on FA");
+    fireEvent.click(screen.getByRole("button", { name: "Skip the 1 not picked" }));
+    await waitFor(() => expect(sent(fetch, "/api/fa-skip")).toEqual([{ posts: ["71"] }]));
+    fireEvent.click(screen.getByRole("button", { name: "Favorite 1 on FA" }));
+    await waitFor(() => expect(sent(fetch, "/api/fa-favorite")).toEqual([{ posts: ["70"] }]));
+    expect(screen.getByText(/0 picked/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done picking" }));
+    expect(sheets()).toHaveLength(3);
+  });
+
+  it("says how many picked Fur Affinity posts the browser still has to favorite, and stops", async () => {
+    const fetch = program(state({ fa_left: 12, rows: [row(1)] }, { no_match: 1 }), { "/api/fa-stop": json(state()) });
+    render(<App />);
+    expect((await screen.findByText(/12 left/)).parentElement?.textContent).toContain("Favoriting on Fur Affinity");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(sent(fetch, "/api/fa-stop")).toEqual([{}]));
+  });
+
   it("shows a tab's cards, and says when a tab is empty", async () => {
     program(state({ rows: [row(1, "would_favorite", { matches: [match("7")] }), row(2, "no_match")] },
                   { would_favorite: 1, no_match: 1, skipped: 1 }));

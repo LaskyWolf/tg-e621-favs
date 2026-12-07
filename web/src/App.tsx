@@ -1,13 +1,14 @@
-import { downloadedElsewhere } from "./api";
+import { downloadedElsewhere, favoriteOnFa, skipOnFa, stopOnFa } from "./api";
+import FaBar from "./FaBar";
 import FilterBar from "./FilterBar";
 import Sheet from "./Sheet";
 import Toolbar from "./Toolbar";
 import Totals from "./Totals";
 import { useActions } from "./useActions";
 import { useBoard } from "./useBoard";
-import { useLeftOut, useView } from "./useView";
+import { useFaPicks, useLeftOut, useView } from "./useView";
 import { zipTabsOf } from "./view";
-import { FaBatch, HistoryNote, PagedGrid, Wall } from "./Wall";
+import { HistoryNote, PagedGrid, Wall } from "./Wall";
 import ZipBar from "./ZipBar";
 
 function Banners({ offline, error, onDismiss, faPending }: {
@@ -44,6 +45,7 @@ export default function App() {
   const actions = useActions(rows, setRows, take);
   const view = useView(rows, setRows, actions.setError);
   const { leftOut, keepLeftOut, onToggle } = useLeftOut();
+  const { faPicked, setFaPicked, onFaToggle } = useFaPicks();
   const { visible, copiesOf, paging } = view;
   const zip = zipTabsOf(view.filter);
   const latest = state?.notices.at(-1);
@@ -62,7 +64,13 @@ export default function App() {
 
       <main>
         <Wall loading={!state && !offline} rows={rows} visible={visible} filter={view.filter} searched={view.searched}>
-          <FaBatch filter={view.filter} visible={visible} onOpen={() => void actions.onOpenOnFa()} />
+          <FaBar filter={view.filter} searched={view.searched} visible={visible} page={paging.page}
+                 faPick={view.faPick} faPicked={faPicked} faLeft={state?.fa_left ?? 0} onPicked={setFaPicked}
+                 onFaPick={(on) => { setFaPicked(new Set()); view.onFaPick(on); }}
+                 onOpen={() => void actions.onOpenOnFa()}
+                 onFavorite={(posts) => void actions.act(() => favoriteOnFa(posts))}
+                 onSkip={(posts) => void actions.act(() => skipOnFa(posts))}
+                 onStop={() => void actions.act(() => stopOnFa())} />
           <ZipBar zipTabs={zip} visible={visible} leftOut={leftOut} copiesOf={copiesOf} onLeftOut={keepLeftOut}
                   onDownload={(tab, skipped) => void actions.onDownload(tab, skipped)} />
           <PagedGrid paging={paging}>
@@ -73,8 +81,9 @@ export default function App() {
                 baseline={baseline ?? Infinity}
                 onChoose={actions.onChoose}
                 faPending={actions.faPending}
-                onToggle={zip.length > 0 && !downloadedElsewhere(row) ? onToggle : undefined}
-                leftOut={zip.length > 0 && leftOut.has(row.message)}
+                onToggle={view.faPick ? onFaToggle : zip.length > 0 && !downloadedElsewhere(row) ? onToggle : undefined}
+                leftOut={view.faPick ? !faPicked.has(row.message) : zip.length > 0 && leftOut.has(row.message)}
+                pickFor={view.faPick ? "favorite" : "download"}
                 alsoIn={copiesOf.get(row.message) ?? []}
                 onFind={view.onFind}
                 onDelete={actions.onDeleteDuplicate}

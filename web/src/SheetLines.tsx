@@ -113,11 +113,13 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
 }
 
 /** The text of a card under its pictures. */
-export default function Lines({ row, found, alsoIn, leftOut, onFind }: {
+export default function Lines({ row, found, alsoIn, leftOut, picking = false, onFind }: {
   row: Row;
   found: Found;
   alsoIn: number[];
   leftOut: boolean;
+  /** Picking Fur Affinity cards: an unpicked card isn't "left out of the download". */
+  picking?: boolean;
   onFind?: (message: number) => void;
 }) {
   return (
@@ -130,7 +132,8 @@ export default function Lines({ row, found, alsoIn, leftOut, onFind }: {
       )}
       {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
                                        zip={row.outcome in zipped} onFind={onFind} />}
-      {leftOut && <p>Left out of the download</p>}
+      {leftOut && !picking && <p>Left out of the download</p>}
+      {picking && !leftOut && <p>Picked to favorite on FA</p>}
       <OtherMatches row={row} matches={found.matches} />
       {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
       {row.notes.map((note) => (
