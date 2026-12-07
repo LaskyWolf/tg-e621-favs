@@ -98,6 +98,9 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 const send = (path: string, body: unknown) => post<State>(path, body);
 
+/** The text to show for a failed request or any other thrown value. */
+export const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+
 export async function fetchState(after: number): Promise<State> {
   const response = await fetch(`/api/state?after=${after}`);
   if (!response.ok) throw new Error(`The program answered ${response.status}`);
