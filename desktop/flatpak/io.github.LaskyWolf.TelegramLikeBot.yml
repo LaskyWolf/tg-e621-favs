@@ -11,6 +11,8 @@ finish-args:
   - --socket=x11
   - --socket=wayland
   - --device=dri
+  # read-only: the rail and toolbar follow the KDE color scheme
+  - --filesystem=xdg-config/kdeglobals:ro
 modules:
   - name: telegram-like-bot
     buildsystem: simple

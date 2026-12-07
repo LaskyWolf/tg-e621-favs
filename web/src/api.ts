@@ -299,6 +299,19 @@ export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
 export const startOver = () => hubSend("restart");
 export const retryHub = () => hubSend("retry");
+/** CSS variables for the rail and toolbar from the desktop's color scheme (KDE); empty elsewhere. */
+export async function fetchDesktopColors(): Promise<Record<string, string>> {
+  const response = await fetch("/api/hub/colors");
+  if (!response.ok) throw new Error(`colors: ${response.status}`);
+  const colors: unknown = await response.json();
+  if (typeof colors !== "object" || colors === null) return {};
+  return Object.fromEntries(
+    Object.entries(colors).filter(
+      (entry): entry is [string, string] => entry[0].startsWith("--chrome-") && typeof entry[1] === "string",
+    ),
+  );
+}
+
 export const chooseChats = (ids: ChatId[], deleteAfter: boolean, deleteSkipped: boolean) =>
   hubSend("choose", { ids, delete_after: deleteAfter, delete_skipped: deleteSkipped });
 export const activateChat = (id: ChatId) => hubSend("activate", { id });

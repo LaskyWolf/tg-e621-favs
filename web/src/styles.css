@@ -1164,7 +1164,7 @@ body::after {
 .bar .primary {
   background: var(--chrome-select);
   border-color: var(--chrome-select);
-  color: #fff;
+  color: var(--chrome-select-text);
 }
 .bar .primary:hover:not(:disabled) {
   background: var(--chrome-select);

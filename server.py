@@ -1,5 +1,6 @@
 """The live page: serves the built web app, runs checks, and favorites or skips each match on request."""
 import asyncio
+import configparser
 import json
 import re
 import secrets
@@ -7,7 +8,7 @@ import signal
 import time
 import webbrowser
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from aiohttp import hdrs, web
@@ -47,6 +48,43 @@ FULL_CACHE = 20
 FA_IMAGE_PAUSE = 300
 FA_IMAGE_DOWN = "Fur Affinity isn't answering. Reload in a few minutes, or log in there again and restart."
 FULL_SIDE = 1600
+
+
+# The page's rail and toolbar take these colors from the KDE color scheme: (CSS variable, section, key, opacity).
+KDE_COLORS = [
+    ("--chrome-bg", "Colors:Window", "BackgroundNormal", 1),
+    ("--chrome-toolbar", "Colors:Header", "BackgroundNormal", 1),
+    ("--chrome-text", "Colors:Window", "ForegroundNormal", 1),
+    ("--chrome-muted", "Colors:Window", "ForegroundInactive", 1),
+    ("--chrome-line", "Colors:Window", "ForegroundInactive", 0.2),
+    ("--chrome-hover", "Colors:Selection", "BackgroundNormal", 0.25),
+    ("--chrome-select", "Colors:Selection", "BackgroundNormal", 1),
+    ("--chrome-select-text", "Colors:Selection", "ForegroundNormal", 1),
+    ("--chrome-control", "Colors:Button", "BackgroundNormal", 1),
+    ("--chrome-control-line", "Colors:Button", "ForegroundInactive", 0.35),
+]
+
+
+KDEGLOBALS = Path.home() / ".config" / "kdeglobals"
+
+
+def kde_colors(path=KDEGLOBALS):
+    """CSS variables from the KDE color scheme in kdeglobals; empty outside KDE or when it can't be read."""
+    scheme = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        scheme.read(path, encoding="utf-8")
+    except (OSError, configparser.Error) as error:
+        print(f"KDE colors not read, using the default look: {error}")
+        return {}
+    colors = {}
+    for name, section, key, opacity in KDE_COLORS:
+        if section == "Colors:Header" and not scheme.has_section(section):
+            section = "Colors:Window"  # older schemes have no header colors
+        value = scheme.get(section, key, fallback="")
+        parts = value.split(",")[:3]
+        if len(parts) == 3 and all(part.strip().isdigit() for part in parts):
+            colors[name] = f"rgba({','.join(part.strip() for part in parts)},{opacity})"
+    return colors
 
 
 class Collected:
@@ -1173,6 +1211,7 @@ def make_app(live, token, port=PORT, hub=None):
     if hub:
         app.router.add_get("/api/hub", hub_state)
         app.router.add_get("/api/hub/chats", hub_chats)
+        app.router.add_get("/api/hub/colors", lambda _: web.json_response(kde_colors()))
         app.router.add_post("/api/hub/keys", step(lambda d: hub.save_keys(
             d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""),
             d.get("saucenao_key", ""))))
