@@ -11,7 +11,7 @@ and stops the backend when the window closes. The backend also starts this same 
   Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.
 - **Linux:** `flatpak install --user TelegramLikeBot.flatpak`, then start **Telegram Like bot** from the app menu.
 
-Both files come from the **Desktop** workflow run (Actions tab, Artifacts).
+Both files are attached to each [release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest). The **Desktop** workflow builds them.
 
 `ffmpeg` is optional and is not bundled. Without it, videos are searched by Telegram's preview picture only.
 Install it with your package manager or `winget install Gyan.FFmpeg` to also search a frame of each video.

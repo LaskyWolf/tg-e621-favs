@@ -1,6 +1,16 @@
-# tg-e621-favs
+# Telegram Like bot
 
 Reads the images and links in your Telegram Saved Messages, or in another chat of yours, and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
+
+- Installs as a desktop app on Windows and Linux (Flatpak), or runs from source.
+- Searches Fluffle, and SauceNAO when you give it a key; follows e621, Fur Affinity, X and Bluesky links.
+- Shows each message as a card next to its match, with Favorite, Skip and Undo.
+- Favorites by itself only the matches that pass a rule you set, or every waiting match when you ask.
+- Finds pictures you saved twice, and can delete messages from Telegram once their pictures are in your favorites.
+- Downloads the pictures only on Twitter or Bluesky, or found nowhere, as a zip.
+- Works with several chats, each with its own progress.
+
+The repository is named `tg-e621-favs`.
 
 ## What it understands
 
@@ -20,10 +30,14 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 
 Download the installer from the [latest release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
 
-- **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights.
+- **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
 - **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Telegram Like bot* from the menu.
 
-The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program. Building the packages yourself: see [desktop/README.md](desktop/README.md).
+The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [desktop/README.md](desktop/README.md#where-your-data-lives), together with how to build the packages yourself.
+
+`ffmpeg` is optional and not included. Without it, videos are searched by Telegram's preview picture only.
+
+The window follows your desktop: on Linux it takes the colours of your KDE theme, on Windows the Windows 11 look.
 
 ## Setup (from source)
 
@@ -49,7 +63,7 @@ The first time, the page walks through three steps:
 2. **Telegram**: your phone number, the code Telegram sends to its app, and your two-step password if the account has one.
 3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite its picture* to turn on [deleting](#deleting-favorited-messages). *Also delete it when I skip the picture* is a second choice under it; leave it off to keep skipped pictures.
 
-Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. If Telegram can't be reached, the page says so and offers **Try again**.
+Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
 
 The keys are saved in `config.json` and the login in `telegram.session`, both readable only by you. Someone who ran the program before goes straight to the board.
 
@@ -74,6 +88,8 @@ The page opens at http://127.0.0.1:8621.
 - A post you skip or undo is never favorited by a later check or by Auto-favorite, even when a new message finds it. It shows up as skipped or undone. Press **Favorite** on it to change your mind.
 - The **To review** filter shows only the cards waiting for you. They stay on the page after a restart.
 - Click the pictures on a card to see your image and the e621 one side by side, full size. Esc closes them.
+- In that large view, double-click a picture to zoom both pictures 3× on the same spot, and double-click again to go back. Ctrl + mouse wheel or a touchpad pinch zooms between 1× and 8×; move the pointer to look around. The left and right arrow keys open the previous and next card.
+- The buttons at the bottom of a card open the post on its site: e621, Fur Affinity, X or Bluesky, each with the site's icon.
 - Under each picture, a small line says where it comes from: Telegram, e621, Fur Affinity, Twitter or Bluesky, and "Fluffle preview" when the picture is Fluffle's copy of it. When a Fur Affinity picture can't load, the card shows the e621 post of the same picture and says so.
 - A spinner stands in for a picture while it loads. A picture that fails is asked for once more after 3 seconds. When no picture can be shown, the card says why: "Deleted from e621", "Fur Affinity isn't answering…", "Telegram didn't send this picture." After Fur Affinity fails one picture, the page's other Fur Affinity pictures say so at once for 5 minutes instead of each waiting to fail.
 - A card marked "Probable, check it" is a likely match that Fluffle is not sure about. Compare the two pictures before you press Favorite.
@@ -220,9 +236,11 @@ This repository is public. Everyone who changes this program must check what the
 .venv/bin/pip install -r requirements-dev.txt   # once: adds ruff, the Python checker
 .venv/bin/python -m ruff check .
 .venv/bin/python -m unittest
-cd web && npm test
-node --test fa-browser/submission.test.cjs
+cd web && npm test && npm run lint
+node --test fa-browser/submission.test.cjs desktop/backend.test.cjs
 ```
+
+`cd web && npm run coverage` also shows which lines of the page the tests run.
 
 GitHub runs all of them on every push and pull request (`.github/workflows/tests.yml`), with made-up data only.
 
