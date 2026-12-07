@@ -13,7 +13,11 @@ from aiohttp.test_utils import TestClient, TestServer
 from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, MessageDeleteForbiddenError
 
 import checks
+import furaffinity
+import jobs
+import live
 import outcomes
+import picture_routes
 import pictures
 import searches
 import server
@@ -24,7 +28,7 @@ TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 
 
-class FakeLive(server.Live):
+class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
@@ -151,8 +155,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 self.connected = True
 
         self.live.client = Client()
-        await server.Live.reconnect(self.live)
-        await server.Live.reconnect(self.live)
+        await live.Live.reconnect(self.live)
+        await live.Live.reconnect(self.live)
         self.assertEqual(self.live.client.connects, 1)
 
     async def test_start_can_check_the_misses_again_instead(self):
@@ -164,10 +168,10 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def test_check_videos_searches_the_saved_videos_and_gifs_not_on_the_page_yet(self):
         class Client:
             async def get_messages(self, chat, limit, filter):
-                return SimpleNamespace(total=2 if isinstance(filter, server.InputMessagesFilterVideo) else 1)
+                return SimpleNamespace(total=2 if isinstance(filter, jobs.InputMessagesFilterVideo) else 1)
 
             async def iter_messages(self, chat, filter):
-                ids = [1, 5] if isinstance(filter, server.InputMessagesFilterVideo) else [6]
+                ids = [1, 5] if isinstance(filter, jobs.InputMessagesFilterVideo) else [6]
                 for number in ids:
                     yield SimpleNamespace(id=number)
 
@@ -178,7 +182,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
         self.live.client, self.live.http, self.live.config, self.live.e621 = Client(), None, {}, None
         with mock.patch.object(checks, "run", run):
-            await server.Live.check_videos(self.live)
+            await live.Live.check_videos(self.live)
         self.assertEqual(searched, [5, 6])  # message 1 is already on the page
         self.assertEqual((self.live.total, self.live.done), (3, 3))
         self.assertEqual(self.live.notices[-1], "Checked the saved videos.")
@@ -238,7 +242,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(id=100 + len(calls))
 
         self.live.client = Client()
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "POINTER", Path(folder) / "p.txt"):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.live, "pointer", Path(folder) / "p.txt", create=True):
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 9})).status, 200)
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 10})).status, 200)
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 404})).status, 404)
@@ -265,8 +269,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 return SimpleNamespace(id=100 + len(calls))
 
         self.live.client = Client()
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(server, "POINTER", Path(folder) / "p.txt"):
-            server.POINTER.write_text("not a number")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.live, "pointer", Path(folder) / "p.txt", create=True):
+            self.live.pointer.write_text("not a number")
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 9})).status, 200)
             self.assertEqual((await self.post("/api/show-in-telegram", {"message": 10})).status, 200)
             self.live.client.refuse_send = True
@@ -304,7 +308,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
     async def test_favoriting_deletes_the_message_from_telegram_and_its_card_keeps_the_picture(self):
         out = io.BytesIO()
-        server.pictures.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+        pictures.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
         deleted = []
 
         class Client:
@@ -326,7 +330,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [("channel", [1])])
-            self.assertIn(server.DELETED_NOTE, self.live.rows[1]["notes"])
+            self.assertIn(live.DELETED_NOTE, self.live.rows[1]["notes"])
             self.assertIn('"deleted": true', storage.RESULTS.read_text())
             response = await self.client.get("/thumb/1", headers=HOST)
             self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
@@ -429,7 +433,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_fur_affinity_match_is_favorited_on_fur_affinity(self):
         self.live.put_fa_match()
-        with mock.patch.object(server.furaffinity, "browser_choice", return_value="favorited") as browser:
+        with mock.patch.object(furaffinity, "browser_choice", return_value="favorited") as browser:
             state = await (await self.choose("favorite", 3, "9")).json()
             browser.assert_awaited_once_with("9", "favorite")
         self.assertEqual(state["rows"][0]["outcome"], "favorited")
@@ -445,12 +449,12 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await response.text(), "Deleted from e621")
 
     async def test_after_fur_affinity_fails_a_picture_the_others_fail_at_once_for_a_while(self):
-        refused = mock.AsyncMock(side_effect=server.furaffinity.Unavailable("logged out"))
+        refused = mock.AsyncMock(side_effect=furaffinity.Unavailable("logged out"))
         with mock.patch.object(self.live.fa, "image_url", refused):
             for post in ("9", "10"):
                 response = await self.client.get(f"/fa/{post}", headers=HOST, allow_redirects=False)
                 self.assertEqual(response.status, 503)
-                self.assertEqual(await response.text(), server.FA_IMAGE_DOWN)
+                self.assertEqual(await response.text(), picture_routes.FA_IMAGE_DOWN)
         refused.assert_awaited_once_with("9")
         self.live.fa_images_down_until = 0.0  # the pause is over
         response = await self.client.get("/fa/10", headers=HOST, allow_redirects=False)
@@ -459,8 +463,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def test_without_a_fur_affinity_login_the_browser_can_open_and_cancel_without_saving(self):
         self.live.put_fa_match()
         self.live.fa, self.live.fa_off = None, "Log in to furaffinity.net in Firefox or Zen."
-        with mock.patch.object(server.furaffinity, "browser_choice",
-                               side_effect=server.furaffinity.Unavailable("Fur Affinity window closed.")) as browser:
+        with mock.patch.object(furaffinity, "browser_choice",
+                               side_effect=furaffinity.Unavailable("Fur Affinity window closed.")) as browser:
             response = await self.choose("favorite", 3, "9")
             browser.assert_awaited_once_with("9", "favorite")
         self.assertEqual(response.status, 503)
@@ -647,7 +651,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                            "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
                            "matches": [{"post": post, "via": "fluffle", "score": 0.9, "trusted": True,
                                         "site": "furaffinity", "state": "would_favorite"}]})
-        with mock.patch.object(server.webbrowser, "open_new_tab") as browser:
+        with mock.patch.object(live.webbrowser, "open_new_tab") as browser:
             await self.post("/api/open-fa", {"count": 2})
             await self.post("/api/open-fa", {"count": 2})
             bad = await self.post("/api/open-fa", {"count": 0})
@@ -674,7 +678,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
         self.live.client = ask
         with mock.patch.object(storage, "read_position", return_value=100):
-            await server.Live.refresh_progress(self.live)
+            await live.Live.refresh_progress(self.live)
         self.assertEqual((self.live.total, self.live.done), (40, 0))
 
     async def test_nuke_favorites_every_waiting_match_whatever_its_score(self):
@@ -822,7 +826,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
         class Client:
             async def iter_messages(self, chat, filter):
-                assert isinstance(filter, server.InputMessagesFilterGif)
+                assert isinstance(filter, jobs.InputMessagesFilterGif)
                 for number in (1, 2, 4, 99):  # 1 is a photo card, 99 has no card
                     yield SimpleNamespace(id=number)
 
@@ -876,7 +880,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.calls, [])
 
     async def test_matches_waiting_for_a_choice_and_misses_come_along_however_old(self):
-        with mock.patch.object(server, "FIRST_PAGE", 1):
+        with mock.patch.object(live, "FIRST_PAGE", 1):
             self.live.put({**self.live.rows[1], "message": 2, "outcome": "no_match", "matches": []})
             self.live.put({**self.live.rows[1], "message": 3, "outcome": "failed", "matches": []})
             first = await (await self.client.get("/api/state?after=0", headers=HOST)).json()

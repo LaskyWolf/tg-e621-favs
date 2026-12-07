@@ -1,0 +1,219 @@
+"""The board's buttons: starting and stopping jobs, and the choices made on each card."""
+import asyncio
+
+from aiohttp import web
+
+import furaffinity
+import outcomes
+from checks import DEFAULT_WORKERS
+from live import ANY_SITE
+from page_input import body, whole
+from services import FAILURES, LimitReached
+
+FLAGS = ("misses", "auto", "nuke", "videos", "clear")
+# action: the match states it is allowed from
+ALLOWED = {"favorite": ("would_favorite", "skipped", "undone"), "skip": ("would_favorite",),
+           "undo": ("favorited",), "done": ("would_favorite",)}
+
+
+def workers_of(data):
+    """The number of messages to handle at once that /api/start asked for, after checking its flags."""
+    workers = data.get("workers", DEFAULT_WORKERS)
+    if not whole(workers) or not 1 <= workers <= 16:
+        raise web.HTTPBadRequest(text="workers must be 1 to 16.")
+    if any(not isinstance(data.get(flag, False), bool) for flag in FLAGS):
+        raise web.HTTPBadRequest(text="misses, auto, nuke, videos and clear must be true or false.")
+    return workers
+
+
+def match_in(row, post, site):
+    """The row's match for the post on the site, any site for ANY_SITE; None without a row or such a match."""
+    if not row:
+        return None
+    return next((found for found in row["matches"]
+                 if found["post"] == post and (site is ANY_SITE or found.get("site") == site)), None)
+
+
+def add_board_routes(app, live, token, hub=None):
+    fa_choice = asyncio.Lock()
+
+    def answer():
+        return web.json_response(live.state(live.seq))
+
+    async def start(request):
+        data = await body(request)
+        workers = workers_of(data)
+        if data.get("auto") is True or data.get("nuke") is True:
+            if live.auto_task and not live.auto_task.done():
+                raise web.HTTPConflict(text="Auto-favoriting is already going.")
+            everything = data.get("nuke") is True
+            if "rule" in data:
+                use_rule(data["rule"])
+            live.nuking = everything
+            live.notice("Favoriting every waiting match." if everything else "Auto-favoriting the waiting matches.")
+            live.auto_task = asyncio.create_task(live.auto_favorite(everything))
+            return answer()
+        if live.task and not live.task.done():
+            raise web.HTTPConflict(text="A run is already going.")
+        live.workers = workers
+        live.task = asyncio.create_task(job(data, workers))
+        return answer()
+
+    def use_rule(rule):
+        """Makes `rule` the automatic-favorite rule, and keeps it in the settings for the next start."""
+        try:
+            outcomes.set_auto_rule(rule)
+        except ValueError as error:
+            raise web.HTTPBadRequest(text=str(error)) from error
+        if hub:
+            hub.config["auto_rule"] = outcomes.auto_rule()
+            hub.save_config()
+
+    def job(data, workers):
+        """The job /api/start asked for, announced on the page."""
+        if data.get("clear") is True:
+            return clearing(data.get("limit"))
+        if data.get("videos") is True:
+            live.job = "check"
+            live.notice(f"Checking the saved videos with {workers} at once.")
+            return live.check_videos()
+        if data.get("misses") is True:
+            live.job = "recheck"
+            live.notice(f"Checking {live.counts()['no_match']} misses again with {workers} at once.")
+            return live.recheck()
+        live.job = "check"
+        live.notice(f"Started checking with {workers} at once.")
+        return live.check_all()
+
+    def clearing(limit):
+        if not live.delete_after:
+            raise web.HTTPConflict(text="Turn on deleting from Telegram in Choose chats first.")
+        if limit is not None and not (whole(limit) and limit >= 1):
+            raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
+        count = min(len(live.leftover()), limit or len(live.leftover()))
+        live.job = "clear"
+        live.notice(f"Deleting {count} messages from Telegram.")
+        return live.clear_leftover(limit)
+
+    async def stop(request):
+        """Stops the check, or with {"auto": true} the auto-favoriting."""
+        data = await body(request)
+        if not isinstance(data.get("auto", False), bool):
+            raise web.HTTPBadRequest(text="auto must be true or false.")
+        task = live.auto_task if data.get("auto") else live.task
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return answer()
+
+    async def open_fa(request):
+        count = (await body(request)).get("count", 10)
+        if not whole(count) or not 1 <= count <= 20:
+            raise web.HTTPBadRequest(text="count must be 1 to 20.")
+        opened, left = live.open_on_fa(count, f"#tg-fav={token}")
+        live.notice(f"Opened {opened} Fur Affinity {'post' if opened == 1 else 'posts'} in your browser, {left} left."
+                    if opened else "No Fur Affinity post is waiting to be opened.")
+        return answer()
+
+    async def find(request):
+        """Up to 50 cards whose message number, or one of whose post numbers, is ?q= (a leading # is fine)."""
+        wanted = request.query.get("q", "").strip().lstrip("#")
+        if not wanted.isdigit():
+            raise web.HTTPBadRequest(text="Search for a number, like #123456.")
+        rows = [row for message, row in live.rows.items()
+                if str(message) == wanted or any(found["post"] == wanted for found in row["matches"])]
+        return web.json_response({"rows": rows[:50]})
+
+    async def show_in_telegram(request):
+        message = (await body(request)).get("message")
+        if not whole(message):
+            raise web.HTTPBadRequest(text="message must be a message number.")
+        try:
+            await live.show_in_telegram(message)
+        except LookupError as error:
+            raise web.HTTPNotFound(text=str(error))
+        except FAILURES as error:
+            raise web.HTTPBadGateway(text=f"Telegram didn't take it: {error}")
+        live.notice(f"Open {live.chat_name} in Telegram and tap the quote in the newest message.")
+        return answer()
+
+    async def delete_duplicate(request):
+        """Deletes from Telegram a message whose picture an older message holds; its card keeps a copy."""
+        message = (await body(request)).get("message")
+        row = live.rows.get(message) if whole(message) else None
+        if not row or not row.get("duplicate") or row.get("deleted"):
+            raise web.HTTPBadRequest(text="Only a duplicate still in Telegram can be deleted here. Reload the page.")
+        try:
+            await live.reconnect()
+            await live.delete_message(message)
+        except FAILURES as error:
+            raise web.HTTPBadGateway(text=f"Telegram didn't delete it: {error}")
+        live.notice(f"Deleted message #{message} from Telegram, a duplicate of #{row['duplicate']['of']}.")
+        return web.json_response(live.state(live.seq - 1))
+
+    async def fa_done(request):
+        post = (await body(request)).get("post")
+        if not isinstance(post, str) or not post.isdigit():
+            raise web.HTTPBadRequest(text="post must be a Fur Affinity post number.")
+        await live.clear_done(live.mark_fa_done(post))
+        return answer()
+
+    def chosen_match(data):
+        """The match a choice is about, when the choice fits it."""
+        message, action = data.get("message"), data.get("action")
+        # The site tells apart an e621 and a Fur Affinity post with the same number; a page from before sends none.
+        site = data["site"] if "site" in data else ANY_SITE
+        if site not in (ANY_SITE, None, "furaffinity"):
+            raise web.HTTPBadRequest(text="site must be null or furaffinity.")
+        found = match_in(live.rows.get(message) if isinstance(message, int) else None, data.get("post"), site)
+        if action not in ALLOWED or not found or found["state"] not in ALLOWED[action]:
+            raise web.HTTPBadRequest(text="That choice doesn't fit this match any more. Reload the page.")
+        return found
+
+    async def state_after(action, post, on_fa):
+        """The match's state once the site took the choice."""
+        try:
+            if on_fa and action in ("favorite", "undo"):
+                async with fa_choice:
+                    return await furaffinity.browser_choice(post, action)
+            return await e621_choice(action, post)
+        except furaffinity.Unavailable as error:
+            raise web.HTTPServiceUnavailable(text=str(error))
+        except (LimitReached, *FAILURES) as error:
+            raise web.HTTPBadGateway(text=f"{'Fur Affinity' if on_fa else 'e621'} didn't take it: {error}")
+
+    async def e621_choice(action, post):
+        if action == "favorite":
+            return "favorited" if await live.e621.favorite(post) else "already"
+        if action == "undo":
+            await live.e621.unfavorite(post)
+            return "undone"
+        # "done": favorited by hand on the site, so there is nothing to ask Fur Affinity
+        return "already" if action == "done" else "skipped"
+
+    async def choose(request):
+        data = await body(request)
+        message, post, action = data.get("message"), data.get("post"), data.get("action")
+        found = chosen_match(data)
+        on_fa = found.get("site") == "furaffinity"
+        if action == "done" and not on_fa:
+            raise web.HTTPBadRequest(text="Only Fur Affinity posts can be marked done by hand.")
+        if on_fa and fa_choice.locked():
+            raise web.HTTPConflict(text="Finish or close the current Fur Affinity window first.")
+        state = await state_after(action, post, on_fa)
+        site = found.get("site")
+        copies = live.copies(message, post, site)
+        for copy in copies:  # the page shows them all as one card
+            live.record_choice(copy, post, state, site=site)
+        if action in ("favorite", "done", "skip"):
+            await live.clear_done(copies)
+        return web.json_response(live.state(live.seq - 1))
+
+    app.router.add_get("/api/find", find)
+    app.router.add_post("/api/start", start)
+    app.router.add_post("/api/stop", stop)
+    app.router.add_post("/api/choose", choose)
+    app.router.add_post("/api/open-fa", open_fa)
+    app.router.add_post("/api/fa-done", fa_done)
+    app.router.add_post("/api/delete-duplicate", delete_duplicate)
+    app.router.add_post("/api/show-in-telegram", show_in_telegram)

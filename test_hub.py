@@ -13,6 +13,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from telethon.errors import PasswordHashInvalidError, PhoneCodeInvalidError, SessionPasswordNeededError
 from telethon.tl.types import User
 
+import desktop_colors
 import hub as hubmodule
 import server
 import storage
@@ -309,11 +310,11 @@ class DesktopColors(unittest.TestCase):
             path = Path(folder) / "kdeglobals"
             path.write_text("[Colors:Window]\nBackgroundNormal=34,34,34\nForegroundNormal=239,240,241\n"
                             "[Colors:Selection]\nBackgroundNormal=13,160,142\nForegroundNormal=bad\n", encoding="utf-8")
-            colors = server.kde_colors(path)
+            colors = desktop_colors.kde_colors(path)
         self.assertEqual(colors["--chrome-bg"], "rgba(34,34,34,1)")
         self.assertEqual(colors["--chrome-toolbar"], "rgba(34,34,34,1)")  # no header colors: the window's
         self.assertEqual(colors["--chrome-hover"], "rgba(13,160,142,0.25)")
         self.assertNotIn("--chrome-select-text", colors)
 
     def test_no_kde_means_the_default_look(self):
-        self.assertEqual(server.kde_colors(Path("/nowhere/kdeglobals")), {})
+        self.assertEqual(desktop_colors.kde_colors(Path("/nowhere/kdeglobals")), {})

@@ -1,7 +1,7 @@
 """Everything before the board: the settings, the Telegram login and the choice of chats.
 
 The welcome screen of the page talks to a Hub. Once a chat is chosen, the Hub builds the Live of that chat
-(see server.py) and the page's board talks to that instead.
+(see live.py) and the page's board talks to that instead.
 """
 
 import asyncio

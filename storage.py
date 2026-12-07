@@ -60,7 +60,7 @@ def record_gifs(numbers):
     append_rows([*({"message": number, "gif": True} for number in numbers), {"gifs_marked": True}])
 
 
-def refusal_of(row):
+def choice_of(row):
     """The row as a choice line, turning the older {"undo": post} lines into one; None for other lines."""
     if "undo" in row:  # older files wrote undos this way
         return {"message": row["message"], "post": row["undo"], "state": "undone"}
@@ -78,7 +78,7 @@ def refused_posts(results_path=DEFAULT):
     for line in results_path.read_text(encoding="utf-8").splitlines():
         try:
             row = json.loads(line)
-            if choice := refusal_of(row):
+            if choice := choice_of(row):
                 note_choice(refused, found_in.get(choice["message"], ()), choice)
             elif row.get("matches"):
                 found_in[row["message"]] = [(found.get("site"), found["post"]) for found in row["matches"]]

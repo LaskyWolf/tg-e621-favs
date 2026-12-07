@@ -154,7 +154,7 @@ class Lookup:
     async def result(self):
         searched = [image for _, image in self.photos] + ([self.still] if self.still else [])
         images = [url for url, _ in self.photos] + ([self.thumb] if self.still else [])
-        # What tells a message holding a picture already saved in another one; see Live.alike in live.py.
+        # What tells a message holding a picture already saved in another one; see DuplicateLinks.alike in duplicates.py.
         looks = [found for image in searched if (found := await pictures.look_later(image))]
         return {"source": source_of(self.message, self.posts, self.tweets, self.fa_posts), "images": images,
                 "matches": list({(found.get("site"), found["post"]): found for found in self.matches}.values()),
