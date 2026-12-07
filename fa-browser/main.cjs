@@ -2,7 +2,7 @@ const { app, BrowserWindow } = require("electron");
 const { mkdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
-const { submissionState, sitePage } = require("./submission.cjs");
+const { nextStep, submissionState, sitePage } = require("./submission.cjs");
 
 app.setName("tg-e621-favs Fur Affinity");
 // The desktop app starts this window as `<program> --fa-window <post> <action>`.
@@ -19,10 +19,8 @@ async function navigate(contents, url) {
   }
 }
 
-async function run() {
-  if (!/^\d+$/.test(post ?? "") || !["favorite", "undo"].includes(action)) {
-    throw new Error("Invalid Fur Affinity action.");
-  }
+/** A window that stays on Fur Affinity: no pop-ups, downloads, permissions or navigation to other sites. */
+function lockedWindow() {
   const window = new BrowserWindow({
     title, width: 960, height: 740, autoHideMenuBar: true,
     webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
@@ -38,54 +36,55 @@ async function run() {
       if (event.isMainFrame && !sitePage(event.url)) event.preventDefault();
     });
   }
+  return window;
+}
 
-  await navigate(contents, submission);
-  let sent = false;
-  let returned = false;
-  while (!window.isDestroyed()) {
-    if (contents.isLoadingMainFrame() || !sitePage(contents.getURL())) {
-      await wait(350);
-      continue;
-    }
-    let page;
-    try {
-      page = await contents.executeJavaScriptInIsolatedWorld(1001, [{
-        code: `({
-          url: location.href,
-          links: Array.from(document.links, (link) => link.href),
-          users: document.body?.textContent.match(/([\\d,]+)\\s+registered\\b/i)?.[1],
-          text: document.body?.textContent.slice(0, 20000) ?? "",
-        })`,
-      }]);
-    } catch (error) {
-      if (window.isDestroyed()) break;
-      if (contents.isLoadingMainFrame()) continue;
-      throw error;
-    }
-    if (page.url !== contents.getURL()) continue;
-    const state = submissionState(page, post);
-    if (state.missing) return action === "favorite" ? "gone" : "undone";
-    if (state.returnToPost) {
-      if (returned) throw new Error("Fur Affinity redirected away from the submission. Check the post in your browser.");
-      returned = true;
-      await navigate(contents, submission);
-      continue;
-    }
-    if (state.link) {
-      const desired = action === "favorite";
-      if (state.favorited === desired) {
-        if (!desired) return "undone";
-        return sent ? "favorited" : "already";
-      }
-      if (sent) throw new Error("Fur Affinity did not confirm the change. Check the submission before retrying.");
-      if (state.users >= 15000) throw new Error("Fur Affinity asks programs to wait until fewer than 15,000 registered users are online.");
-      sent = true;
-      returned = false;
-      await navigate(contents, state.link);
-      continue;
-    }
-    if (state.signedIn) throw new Error("Fur Affinity shows no favorite button for this submission.");
+/** The loaded page's address, links, online count and text; null when it changed while being read. */
+async function readPage(window) {
+  const contents = window.webContents;
+  try {
+    return await contents.executeJavaScriptInIsolatedWorld(1001, [{
+      code: `({
+        url: location.href,
+        links: Array.from(document.links, (link) => link.href),
+        users: document.body?.textContent.match(/([\\d,]+)\\s+registered\\b/i)?.[1],
+        text: document.body?.textContent.slice(0, 20000) ?? "",
+      })`,
+    }]);
+  } catch (error) {
+    // Closing the window or a new navigation ends the read; the loop looks again.
+    if (window.isDestroyed() || contents.isLoadingMainFrame()) return null;
+    throw error;
+  }
+}
+
+/** One look at the window: what nextStep says about the page, or a wait while it loads or changes. */
+async function look(window, progress) {
+  const contents = window.webContents;
+  if (contents.isLoadingMainFrame() || !sitePage(contents.getURL())) {
     await wait(350);
+    return {};
+  }
+  const page = await readPage(window);
+  if (!page || page.url !== contents.getURL()) return {};
+  return nextStep(submissionState(page, post), action, progress);
+}
+
+async function run() {
+  if (!/^\d+$/.test(post ?? "") || !["favorite", "undo"].includes(action)) {
+    throw new Error("Invalid Fur Affinity action.");
+  }
+  const window = lockedWindow();
+  await navigate(window.webContents, submission);
+  let progress = { sent: false, returned: false };
+  while (!window.isDestroyed()) {
+    const step = await look(window, progress);
+    if (step.done) return step.done;
+    if (step.wait) await wait(350);
+    if (step.go) {
+      progress = step.progress;
+      await navigate(window.webContents, step.go === "post" ? submission : step.go);
+    }
   }
   throw new Error("Fur Affinity window closed. Check the submission if you closed it during the change.");
 }
