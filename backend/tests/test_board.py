@@ -16,8 +16,8 @@ import furaffinity
 import live
 import server
 import storage
-import test_favs
-from test_server import FakeLive
+from tests import test_favs
+from tests.test_server import FakeLive
 
 TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}

@@ -9,7 +9,8 @@ from pathlib import Path
 from telethon.errors import RPCError
 from telethon.utils import get_display_name, get_peer_id
 
-HERE = Path(__file__).resolve().parent  # the program's own files
+# The program's own files (web/dist, the userscript): the repository root, or the bundle when packaged.
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 # Where settings, the Telegram login and every chat's progress live. The installed app sets TLB_DATA to the
 # user's data folder; run from the source folder it is that folder.
 DATA = Path(os.environ.get("TLB_DATA") or HERE).resolve()

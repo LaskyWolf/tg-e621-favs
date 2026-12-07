@@ -9,7 +9,7 @@ function backendCommand() {
   // Unpackaged runs (npm start, tests) name their own backend, as a JSON list.
   if (!app.isPackaged) {
     if (!process.env.TLB_BACKEND) {
-      throw new Error('Set TLB_BACKEND to the backend command as a JSON list, e.g. ["python3", "favs.py"].');
+      throw new Error('Set TLB_BACKEND to the backend command as a JSON list, e.g. ["python3", "backend/favs.py"].');
     }
     return JSON.parse(process.env.TLB_BACKEND);
   }

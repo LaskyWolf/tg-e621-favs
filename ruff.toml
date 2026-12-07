@@ -1,6 +1,8 @@
 # Python checks: `.venv/bin/python -m ruff check .` (install with `pip install -r requirements-dev.txt`).
 line-length = 120
 target-version = "py311"
+# The backend modules import each other by name; this tells the import sorter they are first-party.
+src = ["backend"]
 extend-exclude = ["web", "fa-browser", "chats", "chats-backup-*"]
 
 [lint]

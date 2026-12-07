@@ -8,7 +8,7 @@ from unittest import mock
 import checks
 import jobs
 import storage
-from test_server import FakeLive
+from tests.test_server import FakeLive
 
 LOST = ValueError("Request was unsuccessful 11 time(s)")  # what Telethon raises when Telegram stops answering
 

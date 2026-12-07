@@ -22,7 +22,7 @@ import pictures
 import searches
 import server
 import storage
-import test_favs
+from tests import test_favs
 
 TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}

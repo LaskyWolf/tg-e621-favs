@@ -65,7 +65,7 @@ cd desktop; npm ci; npm run dist:win    # writes desktop/dist/TelegramLikeBot-Se
 
 ```bash
 cd desktop && npm ci
-TLB_BACKEND='["../.venv/bin/python", "../favs.py"]' npm start
+TLB_BACKEND='["../.venv/bin/python", "../backend/favs.py"]' npm start
 ```
 
 `TLB_BACKEND` (the backend command as a JSON list) is read only when the app is not packaged.

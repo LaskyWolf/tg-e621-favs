@@ -20,7 +20,7 @@ if not exist "web\dist\index.html" (
     )
 )
 
-".venv\Scripts\python.exe" favs.py --ui
+".venv\Scripts\python.exe" backend\favs.py --ui
 
 :end
 echo.

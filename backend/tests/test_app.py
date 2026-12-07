@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import hub as hubmodule
 import server
 import storage
-from test_server import FakeLive
+from tests.test_server import FakeLive
 
 TOKEN = "test-token"
 HOST = {"Host": f"{server.HOST}:{server.PORT}"}

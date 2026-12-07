@@ -70,7 +70,7 @@ The keys are saved in `config.json` and the login in `telegram.session`, both re
 ## Live page
 
 ```bash
-.venv/bin/python favs.py --ui
+.venv/bin/python backend/favs.py --ui
 ```
 
 On Windows, double-click `start.bat` instead. It builds the page if it is missing, and the window stays open on an error so you can read it.
@@ -164,13 +164,13 @@ The **Manual review** tab lists, among others, the pictures that are on Twitter 
 This favorites every trusted match without asking. Probable matches are only listed. Check what it would do:
 
 ```bash
-.venv/bin/python favs.py --limit 5
+.venv/bin/python backend/favs.py --limit 5
 ```
 
 Favorite for real:
 
 ```bash
-.venv/bin/python favs.py --apply
+.venv/bin/python backend/favs.py --apply
 ```
 
 ## Stopping and continuing
@@ -230,12 +230,21 @@ The page only answers this computer, and only accepts commands from itself.
 
 This repository is public. Everyone who changes this program must check what they are about to commit (`git diff --staged`) and leave out personal data: names, emails, phone numbers, chat names or numbers, usernames, tokens, API keys, local paths, and numbers about their own favorites, chats or computer. Tests and examples use made-up data only.
 
+## Project layout
+
+| Folder | What it holds |
+| --- | --- |
+| `backend/` | The Python program. `backend/favs.py` starts it; its tests are in `backend/tests/`. |
+| `web/` | The live page (React). |
+| `desktop/` | The installable app: the Electron window, the Windows installer and the Flatpak. |
+| `fa-browser/` | The window that favorites posts on Fur Affinity. |
+
 ## Tests
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt   # once: adds ruff, the Python checker
 .venv/bin/python -m ruff check .
-.venv/bin/python -m unittest
+.venv/bin/python -m unittest discover -s backend
 cd web && npm test && npm run lint
 node --test fa-browser/submission.test.cjs desktop/backend.test.cjs
 ```

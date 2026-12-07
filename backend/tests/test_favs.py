@@ -33,7 +33,7 @@ import searches
 import services
 import socials
 import storage
-import test_furaffinity
+from tests import test_furaffinity
 
 CONFIG = {"e621_username": "fake-user", "e621_api_key": "fake-key"}
 

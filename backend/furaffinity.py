@@ -39,7 +39,7 @@ MISSING = "not in our database"  # Fur Affinity's page for a deleted submission
 PAUSE = 1
 MAX_REDIRECTS = 5
 BROWSER_TIMEOUT = 300
-BROWSER_APP = Path(__file__).resolve().parent / "fa-browser"
+BROWSER_APP = Path(__file__).resolve().parent.parent / "fa-browser"
 
 
 class Unavailable(Exception):
