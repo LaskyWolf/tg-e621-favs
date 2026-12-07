@@ -390,21 +390,28 @@ export default function App() {
         </div>
       </section>
 
-      <div className="progress">
-        <span>
-          {done === null || total === null ? "–" : `${number.format(done)} / ${number.format(total)} messages checked`}
-        </span>
-        <div
-          className="track"
-          role="progressbar"
-          aria-label="Messages checked"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(percent)}
-        >
-          <i style={{ clipPath: `inset(0 ${100 - percent}% 0 0 round 4px)` }} />
-        </div>
-        <span>{percent.toFixed(0)}%</span>
+      <div
+        className="progress"
+        role="progressbar"
+        aria-label="Messages checked"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(percent)}
+      >
+        {[false, true].map((filled) => (
+          // The filled copy sits on top, cut at the percentage, so the text changes color where the fill passes.
+          <div
+            key={String(filled)}
+            className={filled ? "progress-row progress-fill" : "progress-row"}
+            aria-hidden={filled || undefined}
+            style={filled ? { clipPath: `inset(0 ${100 - percent}% 0 0)` } : undefined}
+          >
+            <span>
+              {done === null || total === null ? "–" : `${number.format(done)} / ${number.format(total)} messages checked`}
+            </span>
+            <span>{percent.toFixed(0)}%</span>
+          </div>
+        ))}
       </div>
       {latest && <p className="notice">{latest}</p>}
 
