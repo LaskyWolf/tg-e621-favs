@@ -416,92 +416,98 @@ export default function App() {
       {latest && <p className="notice">{latest}</p>}
 
       <nav className="chips" aria-label="Show">
-        {filters
-          .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
-          .map((f) => (
-            <button
-              key={f}
-              className={filter === f && !searched ? "on" : ""}
-              aria-pressed={filter === f && !searched}
-              onClick={() => {
-                setSearched(null);
-                setQuery("");
-                setFilter(f);
+        <div className="chips-tabs">
+          {filters
+            .filter((f) => f === "all" || (state?.counts[f] ?? 0) > 0 || f === filter)
+            .map((f) => (
+              <button
+                key={f}
+                className={filter === f && !searched ? "on" : ""}
+                aria-pressed={filter === f && !searched}
+                onClick={() => {
+                  setSearched(null);
+                  setQuery("");
+                  setFilter(f);
+                  setShown(PAGE);
+                  setFirstShown(null);
+                }}
+              >
+                {f === "all" ? "All" : outcomeLabel[f]}
+              </button>
+            ))}
+        </div>
+        <div className="chips-tools">
+          <label className="sort">
+            Sort
+            <select
+              value={sort}
+              onChange={(event) => {
+                const next = event.target.value as Sort;
+                setSort(next);
                 setShown(PAGE);
                 setFirstShown(null);
+                try {
+                  localStorage.setItem(SORT_KEY, next);
+                } catch (problem) {
+                  console.warn("Could not remember the order after a reload.", problem);
+                }
               }}
             >
-              {f === "all" ? "All" : outcomeLabel[f]}
-            </button>
-          ))}
-        <label className="sort">
-          Sort
-          <select
-            value={sort}
-            onChange={(event) => {
-              const next = event.target.value as Sort;
-              setSort(next);
-              setShown(PAGE);
-              setFirstShown(null);
-              try {
-                localStorage.setItem(SORT_KEY, next);
-              } catch (problem) {
-                console.warn("Could not remember the order after a reload.", problem);
-              }
-            }}
-          >
-            {sorts.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="sort">
-          Type
-          <select
-            value={kind}
-            onChange={(event) => {
-              const next = event.target.value as Kind;
-              setKind(next);
-              setShown(PAGE);
-              setFirstShown(null);
-              try {
-                localStorage.setItem(KIND_KEY, next);
-              } catch (problem) {
-                console.warn("Could not remember the type after a reload.", problem);
-              }
-            }}
-          >
-            {kinds.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <form
-          className="find"
-          role="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void onSearch(query);
-          }}
-        >
-          <input
-            type="search"
-            name="find"
-            aria-label="Find a message or post number"
-            placeholder="# message or post"
-            inputMode="numeric"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              if (!event.target.value) setSearched(null);
-            }}
-          />
-          <button type="submit">Find</button>
-        </form>
+              {sorts.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="chips-right">
+            <label className="sort">
+              Type
+              <select
+                value={kind}
+                onChange={(event) => {
+                  const next = event.target.value as Kind;
+                  setKind(next);
+                  setShown(PAGE);
+                  setFirstShown(null);
+                  try {
+                    localStorage.setItem(KIND_KEY, next);
+                  } catch (problem) {
+                    console.warn("Could not remember the type after a reload.", problem);
+                  }
+                }}
+              >
+                {kinds.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <form
+              className="find"
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onSearch(query);
+              }}
+            >
+              <input
+                type="search"
+                name="find"
+                aria-label="Find a message or post number"
+                placeholder="# message or post"
+                inputMode="numeric"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  if (!event.target.value) setSearched(null);
+                }}
+              />
+              <button type="submit">Find</button>
+            </form>
+          </div>
+        </div>
       </nav>
 
       <main>
