@@ -91,7 +91,9 @@ The same picture is often saved in more than one message. A check keeps, for eac
 - **the same file**: it was forwarded or sent again. The card says "Same file as #N".
 - **the same look**: at most 3 of the 64 points differ. A smaller or recompressed copy differs by 0 to 2 points, another picture by about 30. The card says "Looks like #N: compare them, it may be another version", because two versions of a drawing with other colors can look the same this way.
 
-The card shows the older message's picture beside its number. Click the number to open that card. **Delete from Telegram** deletes the duplicate after asking, and keeps its picture in `kept/` like any deleted message. Nothing is deleted on its own.
+Two cards that look the same but found other posts on the same site are not duplicates: they are usually pages of one set, or a version with another face, uploaded one after the other. A card checked again that finds another post stops being a duplicate. A picture of almost one color, such as a black video frame, has nearly the same fingerprint as any other of that color, so it is compared only by its file.
+
+The card shows the older message's picture beside its number. Click the number to open that card. **Delete from Telegram** deletes the duplicate after asking, and keeps its picture in `kept/` like any deleted message. For a look-alike, the question says to compare the two pictures first. Nothing is deleted on its own.
 
 In the zip tabs, a duplicate of the same file is not downloaded again, and neither is a duplicate you deleted. A look-alike stays in the zip: **Leave out look-alikes** leaves them all out at once, and **Put back** picks again the ones that are another version.
 

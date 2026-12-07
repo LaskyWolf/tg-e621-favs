@@ -158,11 +158,14 @@ export default function App() {
     }
   }, []);
 
-  const onDeleteDuplicate = (message: number, original: number) => {
+  const onDeleteDuplicate = (message: number, original: number, same: boolean) => {
+    const older = same
+      ? `Message #${original} has the same file.`
+      : `Message #${original} only looks like it: compare them first, it may be another version.`;
     if (
       window.confirm(
-        `Delete message #${message} from Telegram? Message #${original} has the same picture. The card keeps a ` +
-          "copy, but the message doesn't come back.",
+        `Delete message #${message} from Telegram? ${older} The card keeps a copy, but the message doesn't ` +
+          "come back.",
       )
     )
       void act(() => deleteDuplicate(message));
