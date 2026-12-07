@@ -44,20 +44,24 @@ def add_board_routes(app, live, token, hub=None):
         data = await body(request)
         workers = workers_of(data)
         if data.get("auto") is True or data.get("nuke") is True:
-            if live.auto_task and not live.auto_task.done():
-                raise web.HTTPConflict(text="Auto-favoriting is already going.")
-            everything = data.get("nuke") is True
-            if "rule" in data:
-                use_rule(data["rule"])
-            live.nuking = everything
-            live.notice("Favoriting every waiting match." if everything else "Auto-favoriting the waiting matches.")
-            live.auto_task = asyncio.create_task(live.auto_favorite(everything))
+            start_auto(data)
             return answer()
         if live.task and not live.task.done():
             raise web.HTTPConflict(text="A run is already going.")
         live.workers = workers
         live.task = asyncio.create_task(job(data, workers))
         return answer()
+
+    def start_auto(data):
+        """Starts auto-favoriting, of every waiting match with "nuke", with the "rule" sent when there is one."""
+        if live.auto_task and not live.auto_task.done():
+            raise web.HTTPConflict(text="Auto-favoriting is already going.")
+        everything = data.get("nuke") is True
+        if "rule" in data:
+            use_rule(data["rule"])
+        live.nuking = everything
+        live.notice("Favoriting every waiting match." if everything else "Auto-favoriting the waiting matches.")
+        live.auto_task = asyncio.create_task(live.auto_favorite(everything))
 
     def use_rule(rule):
         """Makes `rule` the automatic-favorite rule, and keeps it in the settings for the next start."""

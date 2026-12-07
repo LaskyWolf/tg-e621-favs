@@ -93,15 +93,19 @@ class Hub:
 
     # --- start and stop ---------------------------------------------------------------------------
 
+    def use_saved_rule(self):
+        if "auto_rule" not in self.config:
+            return
+        try:
+            outcomes.set_auto_rule(self.config["auto_rule"])
+        except ValueError as error:
+            print(f"The saved automatic-favorite rule is ignored: {error}")
+
     async def load(self):
         """Reads the settings and, when a login is saved, connects: someone who used the program before
         goes straight to the board."""
         self.read_config()
-        if "auto_rule" in self.config:
-            try:
-                outcomes.set_auto_rule(self.config["auto_rule"])
-            except ValueError as error:
-                print(f"The saved automatic-favorite rule is ignored: {error}")
+        self.use_saved_rule()
         self.problem = None
         if not self.has_keys():
             return
