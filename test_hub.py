@@ -13,9 +13,9 @@ from aiohttp.test_utils import TestClient, TestServer
 from telethon.errors import PasswordHashInvalidError, PhoneCodeInvalidError, SessionPasswordNeededError
 from telethon.tl.types import User
 
-import favs
 import hub as hubmodule
 import server
+import storage
 
 KEYS = {"telegram_api_id": 1234567, "telegram_api_hash": "hash", "e621_username": "ann", "e621_api_key": "key"}
 HOST = {"Host": f"127.0.0.1:{server.PORT}"}
@@ -85,7 +85,7 @@ class StubLive:
 async def fake_chat_of(_client, wanted):
     if wanted == "me":
         return "me", "Saved Messages", None
-    return wanted, f"chat {wanted}", favs.DATA / "chats" / str(wanted)
+    return wanted, f"chat {wanted}", storage.DATA / "chats" / str(wanted)
 
 
 class HubCase(unittest.IsolatedAsyncioTestCase):
@@ -106,7 +106,7 @@ class HubCase(unittest.IsolatedAsyncioTestCase):
                             ("SESSION", self.data / "telegram"), ("SEEN", self.data / "seen.txt"),
                             ("POSITION", self.data / "position.txt"), ("RESULTS", self.data / "results.jsonl"),
                             ("KEPT", self.data / "kept"), ("chat_of", fake_chat_of)):
-            patcher = mock.patch.object(favs, name, value)
+            patcher = mock.patch.object(storage, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.clients = []
@@ -121,7 +121,7 @@ class HubCase(unittest.IsolatedAsyncioTestCase):
         return hubmodule.Hub(self.http, StubLive, make_client)
 
     def write_config(self, **extra):
-        favs.CONFIG.write_text(json.dumps({**KEYS, **extra}), encoding="utf-8")
+        storage.CONFIG.write_text(json.dumps({**KEYS, **extra}), encoding="utf-8")
 
 
 class Login(HubCase):
@@ -135,25 +135,25 @@ class Login(HubCase):
         await hub.load()
         await hub.save_keys("1234567", " hash ", "ann", "key")
         self.assertEqual(self.e621_calls[0].url.params["limit"], "1")
-        self.assertEqual(json.loads(favs.CONFIG.read_text())["telegram_api_hash"], "hash")
+        self.assertEqual(json.loads(storage.CONFIG.read_text())["telegram_api_hash"], "hash")
         if os.name != "nt":  # Windows reports no Unix file modes
-            self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(storage.CONFIG.stat().st_mode), 0o600)
         self.assertEqual(hub.state()["step"], "phone")
 
     async def test_the_saucenao_key_is_optional(self):
         hub = self.make()
         await hub.load()
         await hub.save_keys("1234567", "hash", "ann", "key")
-        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "")
+        self.assertEqual(json.loads(storage.CONFIG.read_text())["saucenao_api_key"], "")
         await hub.save_keys("1234567", "hash", "ann", "key", " sauce ")
-        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "sauce")
+        self.assertEqual(json.loads(storage.CONFIG.read_text())["saucenao_api_key"], "sauce")
 
     async def test_e621_refusing_the_key_keeps_nothing(self):
         self.http = self.e621(401)
         hub = self.make()
         with self.assertRaisesRegex(hubmodule.HubError, "refused"):
             await hub.save_keys("1234567", "hash", "ann", "wrong")
-        self.assertFalse(favs.CONFIG.exists())
+        self.assertFalse(storage.CONFIG.exists())
 
     async def test_the_api_id_must_be_a_number(self):
         with self.assertRaisesRegex(hubmodule.HubError, "number"):
@@ -232,7 +232,7 @@ class Chats(HubCase):
     async def test_choosing_keeps_the_chats_and_opens_the_first(self):
         hub = await self.signed_in()
         await hub.choose([-10, -20], True)
-        saved = json.loads(favs.CONFIG.read_text())
+        saved = json.loads(storage.CONFIG.read_text())
         self.assertEqual([chat["id"] for chat in saved["chats"]], [-10, -20])
         self.assertTrue(saved["delete_after_favorite"])
         self.assertEqual((hub.active, hub.live.chat), (-10, -10))
@@ -240,9 +240,9 @@ class Chats(HubCase):
     async def test_skipped_pictures_are_deleted_only_when_asked_and_with_favorites(self):
         hub = await self.signed_in()
         await hub.choose([-10], False, True)
-        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], False)
+        self.assertEqual(json.loads(storage.CONFIG.read_text())["delete_after_skip"], False)
         await hub.choose([-10], True, True)
-        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], True)
+        self.assertEqual(json.loads(storage.CONFIG.read_text())["delete_after_skip"], True)
         self.assertEqual((hub.state()["delete_after"], hub.state()["delete_skipped"]), (True, True))
 
     async def test_choosing_nothing_or_an_unknown_chat_is_refused(self):
@@ -258,7 +258,7 @@ class Chats(HubCase):
         await hub.activate(-20)
         self.assertTrue(running.cancelled())
         self.assertEqual(hub.live.chat, -20)
-        self.assertEqual(favs.RESULTS, self.data / "chats" / "-20" / "results.jsonl")
+        self.assertEqual(storage.RESULTS, self.data / "chats" / "-20" / "results.jsonl")
 
     async def test_a_chat_outside_the_list_cannot_be_opened(self):
         hub = await self.signed_in()
@@ -270,7 +270,7 @@ class Chats(HubCase):
         client = self.clients[0]
         await hub.log_out()
         self.assertTrue(client.logged_out)
-        saved = json.loads(favs.CONFIG.read_text())
+        saved = json.loads(storage.CONFIG.read_text())
         self.assertNotIn("chats", saved)
         self.assertEqual(saved["e621_username"], "ann")
         self.assertEqual((hub.state()["step"], hub.live), ("phone", None))

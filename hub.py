@@ -21,7 +21,9 @@ from telethon.errors import (
 )
 from telethon.utils import get_display_name
 
-import favs
+import e621
+import outcomes
+import storage
 
 SAVED = {"id": "me", "name": "Saved Messages", "kind": "saved"}
 MAX_CHATS = 500
@@ -33,7 +35,7 @@ class HubError(Exception):
 
 
 def new_client(api_id, api_hash):
-    return TelegramClient(str(favs.SESSION), api_id, api_hash,
+    return TelegramClient(str(storage.SESSION), api_id, api_hash,
                           flood_sleep_threshold=3600,  # wait out Telegram's limits instead of crashing
                           request_retries=10, retry_delay=3)  # and its short outages
 
@@ -62,21 +64,21 @@ class Hub:
 
     def read_config(self):
         try:
-            self.config = json.loads(favs.CONFIG.read_text(encoding="utf-8-sig"))  # -sig: Notepad may add a BOM
+            self.config = json.loads(storage.CONFIG.read_text(encoding="utf-8-sig"))  # -sig: Notepad may add a BOM
         except FileNotFoundError:
             self.config = {}
         except ValueError as error:
             raise HubError(f"config.json is not valid JSON: {error}") from error
 
     def save_config(self):
-        favs.CONFIG.parent.mkdir(parents=True, exist_ok=True)
-        temporary = favs.CONFIG.with_suffix(".tmp")
+        storage.CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        temporary = storage.CONFIG.with_suffix(".tmp")
         temporary.write_text(json.dumps(self.config, indent=2), encoding="utf-8")
         os.chmod(temporary, 0o600)  # it holds the keys
-        os.replace(temporary, favs.CONFIG)
+        os.replace(temporary, storage.CONFIG)
 
     def has_keys(self):
-        return all(self.config.get(key) for key in favs.REQUIRED)
+        return all(self.config.get(key) for key in storage.REQUIRED)
 
     # --- start and stop ---------------------------------------------------------------------------
 
@@ -86,7 +88,7 @@ class Hub:
         self.read_config()
         if "auto_rule" in self.config:
             try:
-                favs.set_auto_rule(self.config["auto_rule"])
+                outcomes.set_auto_rule(self.config["auto_rule"])
             except ValueError as error:
                 print(f"The saved automatic-favorite rule is ignored: {error}")
         self.problem = None
@@ -113,7 +115,7 @@ class Hub:
         if not wanted:
             chosen = SAVED
         else:
-            _, name, folder = await favs.chat_of(self.client, wanted)
+            _, name, folder = await storage.chat_of(self.client, wanted)
             chosen = {"id": int(folder.name), "name": name, "kind": "channel"}
         self.config["chats"] = [chosen]
         self.save_config()
@@ -136,8 +138,8 @@ class Hub:
 
     async def authorized(self):
         ok = await self.client.is_user_authorized()
-        if ok and os.path.exists(f"{favs.SESSION}.session"):
-            os.chmod(f"{favs.SESSION}.session", 0o600)  # it logs in as you, like your phone does
+        if ok and os.path.exists(f"{storage.SESSION}.session"):
+            os.chmod(f"{storage.SESSION}.session", 0o600)  # it logs in as you, like your phone does
         return ok
 
     async def remember_account(self):
@@ -181,7 +183,7 @@ class Hub:
 
     async def check_e621(self, user, key):
         try:
-            response = await self.http.get(f"{favs.E621}/favorites.json", params={"limit": 1}, auth=(user, key),
+            response = await self.http.get(f"{e621.E621}/favorites.json", params={"limit": 1}, auth=(user, key),
                                            headers={"User-Agent": f"tg-e621-favs/1.0 (by {user} on e621)"})
         except httpx.HTTPError as error:
             raise HubError(f"e621 did not answer ({type(error).__name__}). Check the connection and try again.") from error
@@ -264,10 +266,10 @@ class Hub:
             raise HubError("That chat is not in your list.")
         await self.stop_live()
         try:
-            chat, name, folder = await favs.chat_of(self.client, chat_id)
+            chat, name, folder = await storage.chat_of(self.client, chat_id)
         except SystemExit as error:  # chat_of stops the command-line program with the reason
             raise HubError(str(error)) from error
-        favs.use_folder(folder or favs.DATA)
+        storage.use_folder(folder or storage.DATA)
         live = self.make_live(self.client, self.http, self.config, chat, name)
         await live.refresh_progress()
         # Runs beside the page, which shows the GIFs and duplicates as they are found.

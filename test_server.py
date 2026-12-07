@@ -12,8 +12,12 @@ from aiohttp import ClientPayloadError
 from aiohttp.test_utils import TestClient, TestServer
 from telethon.errors import ChatWriteForbiddenError, FileReferenceExpiredError, MessageDeleteForbiddenError
 
-import favs
+import checks
+import outcomes
+import pictures
+import searches
 import server
+import storage
 import test_favs
 
 TOKEN = "test-token"
@@ -29,7 +33,7 @@ class FakeLive(server.Live):
         self.total, self.done = 10, 0
         self.e621_posts = {}
         self.fa_pages = {}
-        self.sauce = favs.SauceNAO(None)
+        self.sauce = searches.SauceNAO(None)
         self.calls = []
         self.put({"message": 1, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
                   "images": [], "closest": None, "missed": 0, "notes": [],
@@ -93,7 +97,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl")):
-            patcher = mock.patch.object(favs, name, Path(folder.name) / file)
+            patcher = mock.patch.object(storage, name, Path(folder.name) / file)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.live = FakeLive()
@@ -173,7 +177,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             searched.extend([message.id async for message in messages])
 
         self.live.client, self.live.http, self.live.config, self.live.e621 = Client(), None, {}, None
-        with mock.patch.object(favs, "run", run):
+        with mock.patch.object(checks, "run", run):
             await server.Live.check_videos(self.live)
         self.assertEqual(searched, [5, 6])  # message 1 is already on the page
         self.assertEqual((self.live.total, self.live.done), (3, 3))
@@ -300,7 +304,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
     async def test_favoriting_deletes_the_message_from_telegram_and_its_card_keeps_the_picture(self):
         out = io.BytesIO()
-        server.favs.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+        server.pictures.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
         deleted = []
 
         class Client:
@@ -318,12 +322,12 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 deleted.append((chat, ids))
 
         self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(storage, "KEPT", Path(folder)):
             response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [("channel", [1])])
             self.assertIn(server.DELETED_NOTE, self.live.rows[1]["notes"])
-            self.assertIn('"deleted": true', favs.RESULTS.read_text())
+            self.assertIn('"deleted": true', storage.RESULTS.read_text())
             response = await self.client.get("/thumb/1", headers=HOST)
             self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
 
@@ -339,7 +343,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
         self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
         self.live.delete_skipped = True
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(storage, "KEPT", Path(folder)):
             response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [[1]])
@@ -385,7 +389,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/api/start", {"clear": True})).status, 409)  # config.json says no
         self.live.client, self.live.delete_after = Client(), True
         self.assertEqual((await (await self.client.get("/api/state", headers=HOST)).json())["to_clear"], 1)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(storage, "KEPT", Path(folder)):
             await self.post("/api/start", {"clear": True})
             await self.live.task
         self.assertEqual(deleted, [[2]])
@@ -599,10 +603,10 @@ class Guard(unittest.IsolatedAsyncioTestCase):
 
     async def test_auto_favorites_the_waiting_near_copies_of_well_liked_posts(self):
         self.live.e621_posts = {"30": {"favorited": False, "score": 150},
-                                "31": {"favorited": False, "score": favs.AUTO_MIN_SCORE - 1},
+                                "31": {"favorited": False, "score": outcomes.AUTO_MIN_SCORE - 1},
                                 "32": {"favorited": True, "score": 900}, "35": {"favorited": False, "score": 900}}
         for message, post, score in ((30, "30", 0.97), (31, "31", 0.97), (32, "32", 0.97), (33, "30", 0.97),
-                                     (34, "34", favs.AUTO_MIN_MATCH - 0.001), (35, "35", 0.97)):
+                                     (34, "34", outcomes.AUTO_MIN_MATCH - 0.001), (35, "35", 0.97)):
             self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
                            "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
                            "matches": [{"post": post, "via": "fluffle", "score": score, "trusted": True,
@@ -621,7 +625,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({m: (f["state"], f.get("auto", False)) for m, f in states.items()},
                          {30: ("favorited", True), 31: ("would_favorite", False), 32: ("already", False),
                           33: ("already", False), 34: ("would_favorite", False), 35: ("skipped", False)})
-        self.assertIn('"auto": true', favs.RESULTS.read_text())
+        self.assertIn('"auto": true', storage.RESULTS.read_text())
         self.assertIn("31", self.live.previews)  # the scores came with the picture links
 
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
@@ -669,7 +673,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             return mock.Mock(count=2**31 - 1, offset_id_offset=40, messages=[])
 
         self.live.client = ask
-        with mock.patch.object(favs, "read_position", return_value=100):
+        with mock.patch.object(storage, "read_position", return_value=100):
             await server.Live.refresh_progress(self.live)
         self.assertEqual((self.live.total, self.live.done), (40, 0))
 
@@ -723,7 +727,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         e621 = {"post": "7", "via": "fluffle", "score": 0.88, "trusted": False, "state": "favorited"}
         fa = {"post": "8", "via": "link", "score": None, "trusted": False, "site": "furaffinity",
               "state": "would_favorite"}
-        self.assertEqual(favs.outcome_of([{**e621, "state": "already"}, fa]), "already")
+        self.assertEqual(outcomes.outcome_of([{**e621, "state": "already"}, fa]), "already")
         before = self.live.counts()["would_favorite"]
         self.live.put({"message": 50, "date": None, "apply": False, "outcome": "would_favorite",
                        "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
@@ -770,11 +774,11 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["running"])
 
     async def test_auto_favoriting_can_take_a_new_rule_and_nuking_says_so(self):
-        before = favs.auto_rule()
-        self.addCleanup(favs.set_auto_rule, before)
+        before = outcomes.auto_rule()
+        self.addCleanup(outcomes.set_auto_rule, before)
         self.live.auto_favorite = lambda *_: asyncio.Event().wait()
         response = await self.post("/api/start", {"auto": True, "rule": {**before, "match": 2}})
-        self.assertEqual((response.status, favs.auto_rule()), (400, before))  # refused: nothing changes
+        self.assertEqual((response.status, outcomes.auto_rule()), (400, before))  # refused: nothing changes
         rule = {"match": 0.9, "score": 100, "fa_ratio": 0.05, "fa_views": 50}
         state = await (await self.post("/api/start", {"auto": True, "rule": rule})).json()
         self.assertEqual((state["auto_rule"], state["nuking"]), (rule, False))
@@ -843,7 +847,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         await self.live.mark_gifs()
         self.assertFalse(self.live.gifs_marked)
         self.assertIn("next start tries again", self.live.notices[-1])
-        self.assertFalse(favs.RESULTS.exists())
+        self.assertFalse(storage.RESULTS.exists())
 
     async def test_a_choice_changes_only_the_match_on_its_site_when_e621_and_fa_share_a_number(self):
         e621_seven = self.live.rows[1]["matches"][0]
@@ -994,7 +998,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.live.client = SimpleNamespace(is_connected=lambda: True)
         self.put_miss(60, "photo:1", [])
         self.put_miss(61, "photo:1", [])
-        with mock.patch.object(favs, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+        with mock.patch.object(pictures, "clear_message", mock.AsyncMock(return_value=True)) as clear:
             self.assertEqual((await self.post("/api/delete-duplicate", {"message": 60})).status, 400)
             self.assertEqual((await self.post("/api/delete-duplicate", {"message": True})).status, 400)
             state = await (await self.post("/api/delete-duplicate", {"message": 61})).json()
@@ -1028,14 +1032,14 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.put_miss(71, looks=None)  # deleted from Telegram, with a copy kept
         self.put_miss(72, looks=None)  # deleted, without a copy
         self.put_miss(73, looks=None, images=["https://pbs.twimg.com/media/a.jpg?name=small"])
-        self.put_miss(74, "photo:9", [favs.look(picture)])
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
+        self.put_miss(74, "photo:9", [pictures.look(picture)])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(storage, "KEPT", Path(folder)):
             (Path(folder) / "71.jpg").write_bytes(picture)
             await self.live.fill_looks()
             await self.live.fill_looks()  # nothing left to do
         self.assertEqual(asked, [[70, 71, 72]])
         found = {m: (self.live.rows[m].get("file"), self.live.rows[m].get("looks")) for m in (70, 71, 72, 73)}
-        self.assertEqual(found, {70: ("photo:9", [favs.look(picture)]), 71: (None, [favs.look(picture)]),
+        self.assertEqual(found, {70: ("photo:9", [pictures.look(picture)]), 71: (None, [pictures.look(picture)]),
                                  72: (None, []), 73: (None, None)})
         self.assertEqual(self.live.rows[74]["duplicate"], {"of": 70, "same": True})
         self.assertEqual(self.live.rows[71]["duplicate"], {"of": 70, "same": False})
@@ -1059,7 +1063,7 @@ class Progress(unittest.TestCase):
                 return mock.Mock(count=19233, offset_id_offset=newer, messages=[])
 
         live.client = Client()
-        with mock.patch.object(favs, "read_position", return_value=position):
+        with mock.patch.object(storage, "read_position", return_value=position):
             asyncio.run(live.refresh_progress())
         return live
 
