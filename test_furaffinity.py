@@ -1,7 +1,10 @@
 import asyncio
+import json
 import os
 import sqlite3
+import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -59,6 +62,38 @@ class Login(unittest.TestCase):
             fa.browser_login([self.folder], [])
         self.assertIn("Log in to furaffinity.net", str(missing.exception))
 
+    def test_a_login_still_only_in_the_browsers_wal_file_is_read(self):
+        profile = Path(self.folder) / "open"
+        profile.mkdir()
+        db = sqlite3.connect(profile / "cookies.sqlite")  # left open, like a running browser
+        self.addCleanup(db.close)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("CREATE TABLE moz_cookies (name TEXT, value TEXT, host TEXT, lastAccessed INTEGER)")
+        db.executemany("INSERT INTO moz_cookies VALUES (?, ?, 'www.furaffinity.net', 3)",
+                       [("a", "wal-a"), ("b", "wal-b")])
+        db.commit()
+        self.assertTrue((profile / "cookies.sqlite-wal").exists())
+        self.assertEqual(fa.browser_login([self.folder], []), {"a": "wal-a", "b": "wal-b"})
+
+    def test_a_damaged_cookie_file_is_skipped_and_the_other_logins_still_count(self):
+        broken = Path(self.folder) / "broken"
+        broken.mkdir()
+        (broken / "cookies.sqlite").write_bytes(b"not a database at all" * 100)
+        browser(self.folder, "good", [(".furaffinity.net", "a", "good-a", 1), (".furaffinity.net", "b", "good-b", 1)])
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(fa.browser_login([self.folder], []), {"a": "good-a", "b": "good-b"})
+        self.assertIn("Skipped the cookies of broken", printed.call_args[0][0])
+
+    def test_a_logged_out_window_is_not_a_login(self):
+        window = Path(self.folder) / "window"
+        (window / "Network").mkdir(parents=True)
+        with closing(sqlite3.connect(window / "Network" / "Cookies")) as db, db:
+            db.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, last_access_utc INTEGER)")
+            db.execute("INSERT INTO cookies VALUES ('.furaffinity.net', 'a', 'only-a', 1)")
+        with self.assertRaises(fa.Unavailable):
+            fa.browser_login([], [window])
+
 
 class Window(unittest.TestCase):
     def test_the_installed_app_names_its_own_window_command(self):
@@ -69,6 +104,61 @@ class Window(unittest.TestCase):
         with mock.patch.dict(os.environ, clear=False):
             os.environ.pop("TLB_FA_COMMAND", None)
             self.assertEqual(fa.browser_command()[1].name, "main.cjs")
+
+    def choose(self, script, post="42", action="favorite"):
+        """browser_choice with a window that runs `script` in Python; the post and action are its arguments."""
+        with mock.patch.dict(os.environ, {"TLB_FA_COMMAND": json.dumps([sys.executable, "-c", script])}):
+            return asyncio.run(fa.browser_choice(post, action))
+
+    def test_the_window_says_how_the_choice_went(self):
+        said = "import json, sys; print(json.dumps({'state': 'favorited' if sys.argv[2] == 'favorite' else 'undone'}))"
+        self.assertEqual(self.choose(said), "favorited")
+        self.assertEqual(self.choose(said, action="undo"), "undone")
+
+    def test_the_windows_own_error_reaches_the_page(self):
+        with self.assertRaises(fa.Unavailable) as refused:
+            self.choose("print('{\"error\": \"Sign in on Fur Affinity first.\"}')")
+        self.assertEqual(str(refused.exception), "Sign in on Fur Affinity first.")
+
+    def test_a_window_that_crashes_or_answers_nonsense_is_reported(self):
+        for script in ("import sys; print('{\"state\": \"favorited\"}'); sys.exit(1)",
+                       "print('not json')", "print('[1, 2]')"):
+            with self.assertRaises(fa.Unavailable) as refused:
+                self.choose(script)
+            self.assertIn("stopped unexpectedly", str(refused.exception), script)
+        with self.assertRaises(fa.Unavailable):  # a state that doesn't belong to the action
+            self.choose("print('{\"state\": \"favorited\"}')", action="undo")
+
+    def test_only_a_submission_number_and_a_known_action_open_the_window(self):
+        for post, action in (("42; rm -rf /", "favorite"), ("42", "delete")):
+            with self.assertRaises(fa.Unavailable) as refused:
+                asyncio.run(fa.browser_choice(post, action))
+            self.assertEqual(str(refused.exception), "Invalid Fur Affinity action.")
+
+    def test_a_missing_window_program_says_how_to_install_it(self):
+        with mock.patch.dict(os.environ, {"TLB_FA_COMMAND": '["/nowhere/fa-window"]'}):
+            with self.assertRaises(fa.Unavailable) as refused:
+                asyncio.run(fa.browser_choice("42", "favorite"))
+        self.assertIn("npm ci --prefix fa-browser", str(refused.exception))
+
+    def test_a_window_left_open_too_long_is_closed(self):
+        with mock.patch.object(fa, "BROWSER_TIMEOUT", 0.2), self.assertRaises(fa.Unavailable) as refused:
+            self.choose("import time; time.sleep(30)")
+        self.assertIn("timed out", str(refused.exception))
+
+    def test_cancelling_the_request_closes_the_window(self):
+        async def main():
+            command = json.dumps([sys.executable, "-c", "import time; time.sleep(30)"])
+            with mock.patch.dict(os.environ, {"TLB_FA_COMMAND": command}):
+                task = asyncio.create_task(fa.browser_choice("42", "favorite"))
+                await asyncio.sleep(0.3)
+                task.cancel()
+                started = time.monotonic()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                return time.monotonic() - started
+
+        self.assertLess(asyncio.run(main()), 5)  # killed, not waited out
 
 
 class Favorites(unittest.TestCase):
@@ -185,6 +275,21 @@ class Favorites(unittest.TestCase):
         self.assertEqual(fa.fa_post_id("https://furaffinity.net/full/7"), "7")
         for url in ("https://www.furaffinity.net/user/someone/", "https://furaffinity.net.evil.example/view/1/", None):
             self.assertIsNone(fa.fa_post_id(url))
+
+    def test_a_page_without_a_fav_button_is_refused(self):
+        with self.assertRaises(fa.Unavailable) as refused:
+            self.act('<a href="/logout/">Log out</a>', "favorite")
+        self.assertIn("no +Fav button", str(refused.exception))
+
+    def test_endless_redirects_give_up(self):
+        async def main():
+            loop = httpx.MockTransport(lambda request: httpx.Response(302, headers={"Location": "/view/42/"}))
+            async with httpx.AsyncClient(transport=loop) as http:
+                await fa.Account(http, {"a": "x", "b": "y"}, pause=0).favorite("42")
+
+        with self.assertRaises(fa.Unavailable) as refused:
+            asyncio.run(main())
+        self.assertIn("kept redirecting", str(refused.exception))
 
 
 if __name__ == "__main__":
