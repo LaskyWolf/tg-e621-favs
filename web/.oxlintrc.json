@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "jsx-a11y", "vitest"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "typescript/no-explicit-any": "error",
+    // `role="status"`, `role="search"` and `role="progressbar"` sit on elements the styles target; the
+    // suggested tags (`output`, `search`, `progress`) render and announce differently.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    // The login code and password fields are the only thing to do on their step.
+    "jsx-a11y/no-autofocus": "off",
+    // Saved Telegram videos come without captions to add.
+    "jsx-a11y/media-has-caption": "off",
+    // "The picture of message N" names which message, not that it is a picture.
+    "jsx-a11y/img-redundant-alt": "off"
+  },
+  "ignorePatterns": ["dist"]
+}

@@ -175,6 +175,9 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
   return (
+    // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
+    // extras on top of the buttons.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <dialog
       ref={dialog}
       className="viewer"
