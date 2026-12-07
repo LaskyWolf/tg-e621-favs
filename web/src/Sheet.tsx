@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
@@ -388,6 +388,7 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
     <article
       className={`sheet sheet-${sticker}${onToggle ? " sheet-pickable" : ""}${leftOut ? " sheet-left-out" : ""}`}
       aria-label={`Message ${row.message}: ${outcomeLabel[sticker]}${leftOut ? ", left out of the download" : ""}`}
+      style={hang(row.message)}
       onClick={
         onToggle &&
         ((event) => {
@@ -526,4 +527,9 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       </footer>
     </article>
   );
+}
+
+/** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
+function hang(message: number): CSSProperties {
+  return { "--tilt": `${(((message * 37) % 7) - 3) * 0.45}deg`, "--drop": `${(((message * 53) % 5) - 2) * 3}px` } as CSSProperties;
 }

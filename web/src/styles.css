@@ -1349,6 +1349,22 @@ option:checked {
 }
 .sheet {
   box-shadow: inset 0 5px 0 var(--edge, var(--grey)), 0 6px 11px rgba(30, 15, 0, 0.6);
+  transform: translateY(var(--drop, 0)) rotate(var(--tilt, 0deg));
+  transform-origin: 50% 0;
+  transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out), opacity 150ms var(--ease-out),
+    filter 150ms var(--ease-out);
+}
+/* Paper hangs crooked from its pin; picking a sheet up straightens it and lifts it off the cork. */
+.sheet:hover,
+.sheet:focus-within {
+  z-index: 1;
+  transform: translateY(calc(var(--drop, 0px) - 6px)) rotate(0deg);
+  box-shadow: inset 0 5px 0 var(--edge, var(--grey)), 0 16px 26px rgba(30, 15, 0, 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    transition: none;
+  }
 }
 .sheet::before {
   background: radial-gradient(circle at 35% 30%, #ddd, #8a8d94 60%, #4a4d54);
