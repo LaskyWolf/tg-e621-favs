@@ -4,13 +4,13 @@ Fur Affinity has no API: the program acts as your logged-in browser would, readi
 login cookies from the browser's own cookie file. Only those two cookies are read.
 """
 import asyncio
+import contextlib
 import json
 import os
 import re
 import shutil
 import sqlite3
 import tempfile
-from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -67,20 +67,31 @@ async def browser_choice(post, action):
         )
     except OSError as error:
         raise Unavailable("Fur Affinity's window is unavailable. Run npm ci --prefix fa-browser, then try again.") from error
+    output = await window_output(process)
+    return chosen_state(output if process.returncode == 0 else None, action)
+
+
+async def window_output(process):
+    """What the Fur Affinity window printed once it closed. A window still open after BROWSER_TIMEOUT, or
+    when the request is cancelled, is closed first."""
     try:
         output, _ = await asyncio.wait_for(process.communicate(), BROWSER_TIMEOUT)
     except (TimeoutError, asyncio.CancelledError):
         if process.returncode is None:
-            try:
+            with contextlib.suppress(ProcessLookupError):  # it closed on its own in the meantime
                 process.kill()
-            except ProcessLookupError:
-                pass
         await process.communicate()
         if asyncio.current_task().cancelling():
             raise
         raise Unavailable("Fur Affinity timed out. Check the submission before trying again.")
+    return output
+
+
+def chosen_state(output, action):
+    """The match's state from the window's JSON output (None when the window failed); Unavailable when the
+    choice didn't go through."""
     try:
-        result = json.loads(output) if process.returncode == 0 else {}
+        result = json.loads(output) if output is not None else {}
     except ValueError:
         result = {}
     if isinstance(result, dict):
@@ -112,7 +123,7 @@ def read_cookie_file(path):
         if Path(f"{path}-wal").exists():
             shutil.copy(f"{path}-wal", f"{copy}-wal")
         # closing(): sqlite3's own `with` only commits, and Windows can't delete a file left open.
-        with closing(sqlite3.connect(copy)) as db:
+        with contextlib.closing(sqlite3.connect(copy)) as db:
             rows = db.execute(
                 "SELECT name, value, lastAccessed FROM moz_cookies"
                 " WHERE host IN ('.furaffinity.net', 'furaffinity.net', 'www.furaffinity.net')"
@@ -129,7 +140,7 @@ def read_window_cookies(path):
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "Cookies"
         shutil.copy(path, copy)
-        with closing(sqlite3.connect(copy)) as db:
+        with contextlib.closing(sqlite3.connect(copy)) as db:
             rows = db.execute(
                 "SELECT name, value, last_access_utc FROM cookies"
                 " WHERE host_key IN ('.furaffinity.net', 'furaffinity.net', 'www.furaffinity.net')"

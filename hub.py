@@ -44,6 +44,17 @@ def kind_of(dialog):
     return "channel" if dialog.is_channel and not dialog.is_group else "group" if dialog.is_group else "user"
 
 
+def filled_in(api_id, *fields):
+    """The keys without surrounding spaces; HubError when the api_id isn't a number or a field is empty."""
+    api_id = str(api_id).strip()
+    if not api_id.isdigit():
+        raise HubError("The Telegram api_id is a number, like 1234567.")
+    fields = [field.strip() for field in fields]
+    if not all(fields):
+        raise HubError("Fill in every field.")
+    return api_id, *fields
+
+
 class Hub:
     def __init__(self, http, make_live, make_client=new_client):
         """`make_live(client, http, config, chat, name)` builds the board's Live for a chat."""
@@ -164,12 +175,7 @@ class Hub:
 
     async def save_keys(self, api_id, api_hash, e621_user, e621_key, saucenao_key=""):
         """Check and keep the accounts' keys. An empty SauceNAO key, the optional one, turns SauceNAO off."""
-        api_id = str(api_id).strip()
-        if not api_id.isdigit():
-            raise HubError("The Telegram api_id is a number, like 1234567.")
-        api_hash, e621_user, e621_key = api_hash.strip(), e621_user.strip(), e621_key.strip()
-        if not (api_hash and e621_user and e621_key):
-            raise HubError("Fill in every field.")
+        api_id, api_hash, e621_user, e621_key = filled_in(api_id, api_hash, e621_user, e621_key)
         await self.check_e621(e621_user, e621_key)
         changed = (str(self.config.get("telegram_api_id")), self.config.get("telegram_api_hash")) != (api_id, api_hash)
         self.config.update(telegram_api_id=int(api_id), telegram_api_hash=api_hash,
