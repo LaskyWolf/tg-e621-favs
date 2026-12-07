@@ -88,7 +88,7 @@ select:disabled {
   top: 0;
   z-index: 2;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-3) var(--space-5);
   padding: var(--space-3) var(--space-6);
@@ -97,6 +97,7 @@ select:disabled {
 }
 
 .bar h1 {
+  flex: none;
   font-size: 16px;
   font-weight: 700;
 }
@@ -106,6 +107,8 @@ select:disabled {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .primary {
@@ -143,15 +146,32 @@ select:disabled {
   padding: 0 var(--space-2);
 }
 
+/* The toolbar stays one line: the status gives way first. When its words don't fit beside the buttons they wrap onto
+   a hidden second line, leaving only the lamp; hovering it shows them. */
 .status {
   margin-left: auto;
+  flex: 0 1000 auto;
+  min-width: 8px;
+  height: 1.4em;
+  overflow: hidden;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
   color: var(--text-muted);
 }
 
+.status .lamp {
+  margin-block: calc(0.7em - 4px); /* a full line tall, so the hidden line starts below the box */
+}
+
+.status-text {
+  white-space: nowrap;
+  line-height: 1.4em;
+}
+
 .lamp {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;

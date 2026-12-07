@@ -1139,7 +1139,15 @@ def make_app(live, token, port=PORT, hub=None):
         url = urls["large" if request.query.get("size") == "large" else "preview"]
         if not url:
             raise web.HTTPNotFound(text="e621 has no picture for this post")
-        raise web.HTTPFound(url)
+        # Fetched here rather than redirected: e621's image servers refuse a picture another site's page asks for
+        # without a Referer, and the page sends none (Fur Affinity needs that).
+        try:
+            response = await live.http.get(url)
+            response.raise_for_status()
+        except favs.FAILURES:
+            raise web.HTTPServiceUnavailable(text="e621 isn't answering. Reload the page later.")
+        kind = response.headers.get("content-type", "image/jpeg").split(";")[0]
+        return web.Response(body=response.content, content_type=kind, headers={"Cache-Control": "max-age=86400"})
 
     async def fluffle_thumb(request):
         """A Fluffle thumbnail, fetched here so the browser's blockers can't stop it. Only Fluffle's own host."""

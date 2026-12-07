@@ -400,10 +400,19 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await (await self.client.get("/api/find?q=2", headers=HOST)).json())["rows"], [])
         self.assertEqual((await self.client.get("/api/find?q=cat", headers=HOST)).status, 400)
 
-    async def test_e621_pictures_come_in_two_sizes(self):
-        for query, size in (("", "small"), ("?size=large", "large")):
+    async def test_e621_pictures_come_in_two_sizes_through_the_program(self):
+        asked = []
+
+        async def get(url):
+            asked.append(url)
+            return httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"},
+                                  request=httpx.Request("GET", url))
+
+        self.live.http = SimpleNamespace(get=get)
+        for query in ("", "?size=large"):
             response = await self.client.get(f"/e621/7{query}", headers=HOST, allow_redirects=False)
-            self.assertEqual(response.headers["Location"], f"https://static1.e621.net/7-{size}.jpg")
+            self.assertEqual((response.status, await response.read()), (200, b"jpeg"))
+        self.assertEqual(asked, ["https://static1.e621.net/7-small.jpg", "https://static1.e621.net/7-large.jpg"])
 
     async def test_e621_picture_links_are_asked_once_even_across_restarts(self):
         for post in ("7", "404", "7", "404"):

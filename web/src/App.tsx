@@ -247,6 +247,13 @@ export default function App() {
   const done = state?.done ?? null;
   const percent = total && done !== null ? Math.min(100, (done / total) * 100) : 0;
   const latest = state?.notices.at(-1);
+  const statusText = offline
+    ? "Can't reach the program"
+    : !state
+      ? "Connecting…"
+      : [running && `Checking · ${state.workers} at once`, autoRunning && "Auto-favoriting"]
+          .filter(Boolean)
+          .join(" · ") || "Stopped";
 
   return (
     <div className="wall">
@@ -335,15 +342,9 @@ export default function App() {
             </select>
           </label>
         </div>
-        <p className="status" aria-live="polite">
+        <p className="status" aria-live="polite" title={statusText}>
           <span className={`lamp${running || autoRunning ? " lamp-on" : ""}`} aria-hidden="true" />
-          {offline
-            ? "Can't reach the program"
-            : !state
-              ? "Connecting…"
-              : [running && `Checking · ${state.workers} at once`, autoRunning && "Auto-favoriting"]
-                  .filter(Boolean)
-                  .join(" · ") || "Stopped"}
+          <span className="status-text">{statusText}</span>
         </p>
       </header>
 
