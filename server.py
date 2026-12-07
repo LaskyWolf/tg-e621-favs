@@ -75,9 +75,12 @@ def add_hub_routes(app, hub):
         await hub.log_out()
         return web.json_response(hub.state())
 
+    async def colors(_):
+        return web.json_response(kde_colors())
+
     app.router.add_get("/api/hub", hub_state)
     app.router.add_get("/api/hub/chats", hub_chats)
-    app.router.add_get("/api/hub/colors", lambda _: web.json_response(kde_colors()))
+    app.router.add_get("/api/hub/colors", colors)
     app.router.add_post("/api/hub/keys", step(lambda d: hub.save_keys(
         d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""),
         d.get("saucenao_key", ""))))

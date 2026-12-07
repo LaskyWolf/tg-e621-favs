@@ -303,6 +303,48 @@ class Routes(HubCase):
         response = await self.client.post("/api/hub/phone", json={"phone": "+39"}, headers={**HOST, "X-Token": "x"})
         self.assertEqual(response.status, 403)
 
+    async def test_a_mistyped_phone_can_be_entered_again(self):
+        state = await (await self.post("/api/hub/phone", {"phone": "+39 123"})).json()
+        self.assertEqual(state["step"], "code")
+        self.assertEqual(self.clients[-1].codes, ["+39 123"])
+        state = await (await self.post("/api/hub/restart", {})).json()
+        self.assertEqual(state["step"], "phone")
+
+    async def test_retry_connects_with_a_new_telegram_client(self):
+        first = self.clients[-1]
+        state = await (await self.post("/api/hub/retry", {})).json()
+        self.assertEqual(state["step"], "phone")
+        self.assertFalse(first.connected)
+        self.assertEqual(len(self.clients), 2)
+        self.assertTrue(self.clients[-1].connected)
+
+    async def test_logging_out_signs_out_of_telegram_and_waits_for_a_new_phone(self):
+        state = await (await self.post("/api/hub/logout", {})).json()
+        self.assertEqual(state["step"], "phone")
+        self.assertTrue(self.clients[0].logged_out)
+        self.assertTrue(self.clients[-1].connected)  # ready for the next login
+
+    async def test_the_chats_list_says_to_sign_in_when_telegram_is_out_of_reach(self):
+        chats = await (await self.client.get("/api/hub/chats", headers=HOST)).json()
+        self.assertEqual([chat["name"] for chat in chats][1:], ["Art", "Friends", "Ann"])
+
+        async def offline(limit=None):
+            raise ConnectionError("offline")
+            yield
+
+        self.clients[-1].iter_dialogs = offline
+        response = await self.client.get("/api/hub/chats", headers=HOST)
+        self.assertEqual(response.status, 409)
+        self.assertEqual(await response.text(), "Sign in to Telegram first.")
+
+    async def test_the_page_gets_the_desktop_colors_before_a_chat_is_chosen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "kdeglobals"
+            path.write_text("[Colors:Window]\nBackgroundNormal=1,2,3\n", encoding="utf-8")
+            with mock.patch.object(server, "kde_colors", lambda: desktop_colors.kde_colors(path)):
+                response = await self.client.get("/api/hub/colors", headers=HOST)
+        self.assertEqual((await response.json())["--chrome-bg"], "rgba(1,2,3,1)")
+
 
 class DesktopColors(unittest.TestCase):
     def test_the_kde_scheme_becomes_css_variables(self):
