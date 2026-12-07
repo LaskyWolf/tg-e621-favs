@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import stat
 import tempfile
 import unittest
@@ -135,7 +136,8 @@ class Login(HubCase):
         await hub.save_keys("1234567", " hash ", "ann", "key")
         self.assertEqual(self.e621_calls[0].url.params["limit"], "1")
         self.assertEqual(json.loads(favs.CONFIG.read_text())["telegram_api_hash"], "hash")
-        self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
+        if os.name != "nt":  # Windows reports no Unix file modes
+            self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
         self.assertEqual(hub.state()["step"], "phone")
 
     async def test_the_saucenao_key_is_optional(self):
