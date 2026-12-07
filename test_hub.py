@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import stat
 import tempfile
 import unittest
@@ -135,8 +136,17 @@ class Login(HubCase):
         await hub.save_keys("1234567", " hash ", "ann", "key")
         self.assertEqual(self.e621_calls[0].url.params["limit"], "1")
         self.assertEqual(json.loads(favs.CONFIG.read_text())["telegram_api_hash"], "hash")
-        self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
+        if os.name != "nt":  # Windows reports no Unix file modes
+            self.assertEqual(stat.S_IMODE(favs.CONFIG.stat().st_mode), 0o600)
         self.assertEqual(hub.state()["step"], "phone")
+
+    async def test_the_saucenao_key_is_optional(self):
+        hub = self.make()
+        await hub.load()
+        await hub.save_keys("1234567", "hash", "ann", "key")
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "")
+        await hub.save_keys("1234567", "hash", "ann", "key", " sauce ")
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["saucenao_api_key"], "sauce")
 
     async def test_e621_refusing_the_key_keeps_nothing(self):
         self.http = self.e621(401)
@@ -226,6 +236,14 @@ class Chats(HubCase):
         self.assertEqual([chat["id"] for chat in saved["chats"]], [-10, -20])
         self.assertTrue(saved["delete_after_favorite"])
         self.assertEqual((hub.active, hub.live.chat), (-10, -10))
+
+    async def test_skipped_pictures_are_deleted_only_when_asked_and_with_favorites(self):
+        hub = await self.signed_in()
+        await hub.choose([-10], False, True)
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], False)
+        await hub.choose([-10], True, True)
+        self.assertEqual(json.loads(favs.CONFIG.read_text())["delete_after_skip"], True)
+        self.assertEqual((hub.state()["delete_after"], hub.state()["delete_skipped"]), (True, True))
 
     async def test_choosing_nothing_or_an_unknown_chat_is_refused(self):
         hub = await self.signed_in()

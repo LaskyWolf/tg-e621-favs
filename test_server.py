@@ -29,6 +29,7 @@ class FakeLive(server.Live):
         self.total, self.done = 10, 0
         self.e621_posts = {}
         self.fa_pages = {}
+        self.sauce = favs.SauceNAO(None)
         self.calls = []
         self.put({"message": 1, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
                   "images": [], "closest": None, "missed": 0, "notes": [],
@@ -337,11 +338,24 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                 deleted.append(ids)
 
         self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = True
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(favs, "KEPT", Path(folder)):
             response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [[1]])
             self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
+
+    async def test_skipping_keeps_the_message_when_only_favorites_are_deleted(self):
+        deleted = []
+
+        class Client:
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = False
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+        self.assertEqual((response.status, deleted), (200, []))
 
     async def test_nothing_is_deleted_unless_config_asks(self):
         class Client:
@@ -845,6 +859,21 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             row["file"], row["looks"] = file, list(looks)
         self.live.put(row)
 
+    async def test_an_older_card_whose_only_miss_was_telegrams_picture_of_its_link_can_be_deleted(self):
+        self.live.delete_after = True
+        link = {"post": "5", "via": "link", "score": None, "trusted": False, "site": "furaffinity",
+                "state": "already"}
+        self.live.put({"message": 90, "date": None, "apply": False, "source": "furaffinity link",
+                       "images": ["/thumb/90"], "matches": [dict(link)], "closest": None, "missed": 1, "notes": []})
+        # a tweet with two photos, one of them in no favorites yet, stays
+        self.live.put({"message": 91, "date": None, "apply": False, "source": "tweet",
+                       "images": ["https://pbs.twimg.com/media/a.jpg", "https://pbs.twimg.com/media/b.jpg"],
+                       "matches": [{**link, "site": None, "via": "fluffle", "score": 0.01, "trusted": True}],
+                       "closest": None, "missed": 1, "notes": []})
+        self.assertEqual((self.live.rows[90]["missed"], self.live.rows[91]["missed"]), (0, 1))
+        self.assertIn(90, self.live.leftover())
+        self.assertNotIn(91, self.live.leftover())
+
     async def test_a_later_message_with_the_same_picture_is_marked_a_duplicate_of_the_oldest(self):
         self.put_miss(30, "photo:1", ["f0f0f0f0f0f0f0f0"])
         self.put_miss(31, "photo:1", ["f0f0f0f0f0f0f0f0"])
@@ -854,6 +883,48 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         duplicates = {m: self.live.rows[m].get("duplicate") for m in range(30, 35)}
         self.assertEqual(duplicates, {30: None, 31: {"of": 30, "same": True}, 32: {"of": 30, "same": False},
                                       33: None, 34: None})
+
+    def put_found(self, message, file, looks, *posts):
+        """A card that found these posts, each "post" for e621 or "fa:post" for Fur Affinity."""
+        row = {"message": message, "date": None, "apply": False, "source": "photo",
+               "images": [f"/thumb/{message}"], "closest": None, "missed": 0, "notes": [],
+               "file": file, "looks": list(looks),
+               "matches": [{"post": post.removeprefix("fa:"), "via": "fluffle", "score": 0.01, "trusted": True,
+                            "state": "already", **({"site": "furaffinity"} if post.startswith("fa:") else {})}
+                           for post in posts]}
+        self.live.put(row)
+
+    async def test_look_alikes_that_found_other_posts_on_the_same_site_are_other_pictures(self):
+        self.put_found(130, "photo:1", ["f0f0f0f0f0f0f0f0"], "100")
+        self.put_found(131, "photo:2", ["f0f0f0f0f0f0f0f1"], "100")  # the same post: the same picture
+        self.put_found(132, "photo:3", ["f0f0f0f0f0f0f0f1"], "101")  # the next page of a set
+        self.put_found(133, "photo:4", ["f0f0f0f0f0f0f0f1"], "fa:7")  # the same picture on another site
+        self.put_found(134, "photo:3", ["f0f0f0f0f0f0f0f1"], "102")  # the same file is the same picture
+        duplicates = {m: self.live.rows[m].get("duplicate") for m in range(130, 135)}
+        self.assertEqual(duplicates, {130: None, 131: {"of": 130, "same": False}, 132: None,
+                                      133: {"of": 130, "same": False}, 134: {"of": 132, "same": True}})
+
+    async def test_a_card_that_finds_another_post_when_checked_again_is_no_longer_a_copy(self):
+        self.put_found(140, "photo:1", ["f0f0f0f0f0f0f0f0"], "100")
+        self.put_miss(141, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        self.assertEqual(self.live.rows[141]["duplicate"], {"of": 140, "same": False})
+        self.put_found(141, "photo:2", ["f0f0f0f0f0f0f0f1"], "101")
+        self.assertNotIn("duplicate", self.live.rows[141])
+        # and the other way round: the original finds another post than its copy
+        self.put_miss(150, "photo:5", ["0f0f0f0f0f0f0f0f"])
+        self.put_found(151, "photo:6", ["0f0f0f0f0f0f0f0e"], "200")
+        seq = self.live.rows[151]["seq"]
+        self.put_found(150, "photo:5", ["0f0f0f0f0f0f0f0f"], "201")
+        self.assertNotIn("duplicate", self.live.rows[151])
+        self.assertGreater(self.live.rows[151]["seq"], seq)
+
+    async def test_pictures_of_almost_one_color_are_compared_only_by_their_file(self):
+        self.put_miss(160, "photo:1", ["0000000000000000"])
+        self.put_miss(161, "photo:2", ["0000000000000001"])
+        self.put_miss(162, "photo:3", ["fffffffffffffffe"])
+        self.put_miss(163, "photo:1", ["0000000000000000"])
+        duplicates = {m: self.live.rows[m].get("duplicate") for m in range(160, 164)}
+        self.assertEqual(duplicates, {160: None, 161: None, 162: None, 163: {"of": 160, "same": True}})
 
     async def test_an_older_message_found_later_becomes_the_original_and_the_page_hears_of_it(self):
         self.put_miss(41, "photo:1", [])

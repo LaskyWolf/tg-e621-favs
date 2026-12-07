@@ -68,6 +68,7 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
       <form onSubmit={submit((form) => saveKeys({
         api_id: field(form, "api_id"), api_hash: field(form, "api_hash"),
         e621_user: field(form, "e621_user"), e621_key: field(form, "e621_key"),
+        saucenao_key: field(form, "saucenao_key"),
       }))}>
         <h1>Connect your accounts</h1>
         <p className="lead">
@@ -102,6 +103,18 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
           <label>
             <span>API key</span>
             <input name="e621_key" type="password" autoComplete="off" required />
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>SauceNAO (optional)</legend>
+          <p className="hint">
+            SauceNAO searches the pictures Fluffle could not match, and can find some that were resized or retouched.
+            The key is on <a href="https://saucenao.com/user.php?page=search-api" target="_blank" rel="noreferrer">your SauceNAO
+            account</a>. Leave it empty to search with Fluffle only.
+          </p>
+          <label>
+            <span>SauceNAO API key</span>
+            <input name="saucenao_key" type="password" autoComplete="off" />
           </label>
         </fieldset>
         <button className="primary" disabled={busy}>Continue</button>
@@ -173,6 +186,7 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
   const [chats, setChats] = useState<ChatInfo[] | null>(null);
   const [picked, setPicked] = useState<Set<ChatId>>(() => new Set(hub.chats.length ? hub.chats.map((c) => c.id) : ["me"]));
   const [deleteAfter, setDeleteAfter] = useState(hub.delete_after);
+  const [deleteSkipped, setDeleteSkipped] = useState(hub.delete_skipped);
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -205,7 +219,7 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
     setBusy(true);
     setError(null);
     try {
-      onHub(await chooseChats([...picked], deleteAfter));
+      onHub(await chooseChats([...picked], deleteAfter, deleteAfter && deleteSkipped));
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -238,8 +252,16 @@ function ChatPicker({ hub, onHub, onClose }: Props) {
       <label className="check">
         <input type="checkbox" checked={deleteAfter} onChange={(event) => setDeleteAfter(event.target.checked)} />
         <span>
-          Delete a message from Telegram after I favorite or skip its picture
+          Delete a message from Telegram after I favorite its picture
           <small>Off by default. Telegram does not bring a deleted message back; the card keeps a copy of the picture.</small>
+        </span>
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={deleteAfter && deleteSkipped} disabled={!deleteAfter}
+               onChange={(event) => setDeleteSkipped(event.target.checked)} />
+        <span>
+          Also delete it when I skip the picture
+          <small>Leave this off to keep skipped pictures in Telegram.</small>
         </span>
       </label>
       <div className="actions">

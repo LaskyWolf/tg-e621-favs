@@ -152,9 +152,11 @@ class Hub:
             step = "chats" if not self.config.get("chats") else "ready"
         return {"step": step, "problem": self.problem, "account": self.account, "chats": self.config.get("chats", []),
                 "active": self.active, "delete_after": bool(self.config.get("delete_after_favorite")),
+                "delete_skipped": bool(self.config.get("delete_after_skip", self.config.get("delete_after_favorite"))),
                 "e621_user": self.config.get("e621_username")}
 
-    async def save_keys(self, api_id, api_hash, e621_user, e621_key):
+    async def save_keys(self, api_id, api_hash, e621_user, e621_key, saucenao_key=""):
+        """Check and keep the accounts' keys. An empty SauceNAO key, the optional one, turns SauceNAO off."""
         api_id = str(api_id).strip()
         if not api_id.isdigit():
             raise HubError("The Telegram api_id is a number, like 1234567.")
@@ -164,7 +166,8 @@ class Hub:
         await self.check_e621(e621_user, e621_key)
         changed = (str(self.config.get("telegram_api_id")), self.config.get("telegram_api_hash")) != (api_id, api_hash)
         self.config.update(telegram_api_id=int(api_id), telegram_api_hash=api_hash,
-                           e621_username=e621_user, e621_api_key=e621_key)
+                           e621_username=e621_user, e621_api_key=e621_key,
+                           saucenao_api_key=str(saucenao_key or "").strip())
         self.save_config()
         if changed or self.client is None:
             if self.client:
@@ -234,17 +237,19 @@ class Hub:
             found.append({"id": dialog.id, "name": dialog.name or "(no name)", "kind": kind_of(dialog)})
         return sorted(found, key=lambda chat: KIND_ORDER[chat["kind"]])  # a stable sort: Telegram's order stays
 
-    async def choose(self, ids, delete_after):
+    async def choose(self, ids, delete_after, delete_skipped=False):
         """Keeps these chats as the ones to check and opens the first (or the one already open)."""
         available = {chat["id"]: chat for chat in await self.chats()}
         chosen = [available[i] for i in ids if i in available]
         if not chosen:
             raise HubError("Pick at least one chat.")
         self.config["chats"] = chosen
+        delete_skipped = bool(delete_after and delete_skipped)  # skipped ones are only deleted along with favorites
         self.config["delete_after_favorite"] = bool(delete_after)
+        self.config["delete_after_skip"] = delete_skipped
         self.save_config()
         if self.live:
-            self.live.delete_after = bool(delete_after)
+            self.live.delete_after, self.live.delete_skipped = bool(delete_after), delete_skipped
         keep = self.active if self.active in [chat["id"] for chat in chosen] else chosen[0]["id"]
         await self.activate(keep)
 

@@ -158,11 +158,14 @@ export default function App() {
     }
   }, []);
 
-  const onDeleteDuplicate = (message: number, original: number) => {
+  const onDeleteDuplicate = (message: number, original: number, same: boolean) => {
+    const older = same
+      ? `Message #${original} has the same file.`
+      : `Message #${original} only looks like it: compare them first, it may be another version.`;
     if (
       window.confirm(
-        `Delete message #${message} from Telegram? Message #${original} has the same picture. The card keeps a ` +
-          "copy, but the message doesn't come back.",
+        `Delete message #${message} from Telegram? ${older} The card keeps a copy, but the message doesn't ` +
+          "come back.",
       )
     )
       void act(() => deleteDuplicate(message));
@@ -279,7 +282,7 @@ export default function App() {
               }}
               disabled={running || offline}
             >
-              Delete favorited and skipped from Telegram ({number.format(state.to_clear)})
+              Delete finished messages from Telegram ({number.format(state.to_clear)})
             </button>
           )}
           {autoRunning ? (
@@ -375,6 +378,16 @@ export default function App() {
             <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
           </div>
         ))}
+        <div className="counter counter-sauce">
+          <span>SauceNAO today</span>
+          {state?.sauce.off ? (
+            <strong className="small">{state.sauce.off}</strong>
+          ) : (
+            <strong>
+              {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
+            </strong>
+          )}
+        </div>
       </section>
 
       <div className="progress">

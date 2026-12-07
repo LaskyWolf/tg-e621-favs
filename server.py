@@ -80,13 +80,26 @@ class LimitedDict(dict):
             del self[next(iter(self))]
 
 
+def found_posts(row):
+    """The posts a card found, as (site, post)."""
+    return frozenset((found.get("site") or "e621", found["post"])
+                     for found in row.get("matches", ()) if found.get("post"))
+
+
+def other_versions(row, other):
+    """Whether two cards found posts on the same site and none in common, so their pictures, however alike,
+    are not the same: two pages of a set, or a version with another face."""
+    mine, theirs = found_posts(row), found_posts(other)
+    return bool({site for site, _ in mine} & {site for site, _ in theirs}) and not mine & theirs
+
+
 class Live:
     """Everything the page can see. Each row change gets a new sequence number, so the page only
     asks for what changed since its last look."""
 
     fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
 
-    chat, chat_name, delete_after = "me", "Saved Messages", False
+    chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
 
     def __init__(self, client, http, config, chat="me", chat_name="Saved Messages"):
@@ -95,6 +108,8 @@ class Live:
         self.config = config
         self.chat, self.chat_name = chat, chat_name
         self.delete_after = bool(config.get("delete_after_favorite"))
+        # Before this was a separate choice, deleting also covered skipped pictures.
+        self.delete_skipped = bool(config.get("delete_after_skip", self.delete_after))
         self.e621 = favs.E621Account(http, config)
         try:
             self.fa, self.fa_off = furaffinity.Account(http, furaffinity.browser_login()), None
@@ -102,6 +117,7 @@ class Live:
             self.fa, self.fa_off = None, str(error)
         self.fa_images = LimitedDict(THUMB_CACHE)
         self.fluffle_thumbs = LimitedDict(THUMB_CACHE)
+        self.sauce = favs.SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
         self.previews = {}
@@ -174,6 +190,7 @@ class Live:
             # Older checks also searched the preview of a Fur Affinity link, which is often its logo.
             row["matches"] = [found for found in row["matches"]
                               if found.get("site") != "furaffinity" or found["via"] == "link"]
+        favs.settle_missed(row)
         if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
             row["outcome"] = favs.outcome_of(row["matches"], row.get("tweets", ()))
         self.rows[row["message"]] = row
@@ -184,47 +201,67 @@ class Live:
         # (which quarter, its 16 bits) → (message, look as a number) for the looks that have them. Two looks at
         # most SAME_LOOK (under 4) points apart share at least one quarter, so these are the only ones to compare.
         self.by_quarter = {}
-        self.linked = {}  # message → (file, looks) as last linked, so a row put again for a choice costs nothing
+        # message → (file, looks, posts) as last linked, so a row put again for a choice costs nothing
+        self.linked = {}
         self.originals = {}  # message → (not the same file, the message it copies), the smaller the better
+        self.copied_by = {}  # message → the later messages it is the original of
 
     def link_duplicates(self, row):
         """Notes in the row the oldest earlier message with the same picture, preferring the same file to a
-        look-alike, and this message in the later ones with the same picture when it is a better original than
-        theirs. A message's file and look don't change when it is checked again, so what was linked stays."""
+        look-alike, and links again the later ones with the same picture. A message's file and look don't
+        change, but a check can find other posts, and two look-alikes with other posts are other pictures."""
         message = row["message"]
-        known = (row.get("file"), tuple(row.get("looks", ())))
+        known = (row.get("file"), tuple(row.get("looks", ())), found_posts(row))
         if self.linked.get(message) != known:
             self.linked[message] = known
             if row.get("file"):
                 self.by_file.setdefault(row["file"], set()).add(message)
             for look in row.get("looks", ()):
-                bits = int(look, 16)
-                for quarter in range(4):
-                    self.by_quarter.setdefault((quarter, bits >> 16 * quarter & 0xFFFF), set()).add((message, bits))
+                if not favs.plain(look):
+                    bits = int(look, 16)
+                    for quarter in range(4):
+                        key = (quarter, bits >> 16 * quarter & 0xFFFF)
+                        self.by_quarter.setdefault(key, set()).add((message, bits))
             alike = self.alike(row)
-            earlier = [(not same, other) for other, same in alike.items() if other < message]
-            self.originals[message] = min(earlier) if earlier else None
-            for other, same in alike.items():
-                if other > message and (not self.originals.get(other) or (not same, message) < self.originals[other]):
-                    self.originals[other] = (not same, message)
-                    if later := self.rows.get(other):
-                        later["duplicate"] = {"of": message, "same": same}
+            self.set_original(message, alike)
+            # The later look-alikes, and the copies of this message from before it found other posts.
+            for other in sorted({other for other in alike if other > message} | self.copied_by.get(message, set())):
+                if later := self.rows.get(other):
+                    before = self.originals.get(other)
+                    self.set_original(other, self.alike(later))
+                    if self.originals.get(other) != before:
+                        self.show_original(later)
                         self.seq += 1
                         later["seq"] = self.seq
-        if original := self.originals.get(message):
+        self.show_original(row)
+
+    def set_original(self, message, alike):
+        if before := self.originals.get(message):
+            self.copied_by.get(before[1], set()).discard(message)
+        earlier = [(not same, other) for other, same in alike.items() if other < message]
+        self.originals[message] = original = min(earlier) if earlier else None
+        if original:
+            self.copied_by.setdefault(original[1], set()).add(message)
+
+    def show_original(self, row):
+        if original := self.originals.get(row["message"]):
             row["duplicate"] = {"of": original[1], "same": not original[0]}
         else:
             row.pop("duplicate", None)
 
     def alike(self, row):
         """The other messages with the same picture → True for the same Telegram file, False for one that
-        only looks the same (it can also be a version of it, with other colors for example)."""
+        only looks the same (it can also be a version of it, with other colors for example). A look-alike
+        whose card found other posts on the same site is another picture, such as the next page of a set."""
         found = dict.fromkeys(self.by_file.get(row.get("file"), ()), True)
         for look in row.get("looks", ()):
+            if favs.plain(look):
+                continue
             bits = int(look, 16)
             for quarter in range(4):
                 for other, theirs in self.by_quarter.get((quarter, bits >> 16 * quarter & 0xFFFF), ()):
-                    if other not in found and (bits ^ theirs).bit_count() <= favs.SAME_LOOK:
+                    if (other not in found and (bits ^ theirs).bit_count() <= favs.SAME_LOOK
+                            and not other_versions(row, self.rows.get(other, {}))):
                         found[other] = False
         found.pop(row["message"], None)
         return found
@@ -331,13 +368,13 @@ class Live:
         self.set_deleted(message)
 
     async def clear_done(self, messages):
-        """Deletes from Telegram the messages whose pictures are now all in your favorites or skipped, when
-        config.json asks."""
+        """Deletes from Telegram the messages whose pictures are now all in your favorites (or skipped, when
+        the chat choice says so)."""
         if not self.delete_after:
             return
         for message in messages:
             row = self.rows.get(message)
-            if not row or row.get("deleted") or not favs.done_with(row["matches"], row.get("missed", 0)):
+            if not row or row.get("deleted") or not favs.done_with(row["matches"], row.get("missed", 0), self.delete_skipped):
                 continue
             try:
                 await self.delete_message(message)
@@ -349,7 +386,7 @@ class Live:
         if not self.delete_after:
             return []
         return [message for message, row in self.rows.items()
-                if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0))]
+                if not row.get("deleted") and favs.done_with(row["matches"], row.get("missed", 0), self.delete_skipped)]
 
     async def clear_leftover(self, limit=None):
         """Deletes from Telegram the messages checked before, whose pictures are all in your favorites or skipped;
@@ -552,9 +589,10 @@ class Live:
         try:
             await self.reconnect()
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
-                           e621=self.e621, report=self.report,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice(f"Checked {len(misses)} misses again.")
         except asyncio.CancelledError:
             self.notice("Stopped checking misses.")
@@ -579,9 +617,10 @@ class Live:
                               for kind in kinds])
             self.done = 0
             await favs.run(messages(), self.http, self.config, False, seen_path=None, workers=self.workers,
-                           e621=self.e621, report=self.report,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=False, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice("Checked the saved videos.")
         except asyncio.CancelledError:
             self.notice("Stopped checking videos.")
@@ -616,9 +655,10 @@ class Live:
                     yield message
 
             await favs.run(messages(), self.http, self.config, False, workers=self.workers,
-                           e621=self.e621, report=self.report,
+                           e621=self.e621, sauce=self.sauce, report=self.report,
                            thumbs=self.thumbs, notice=self.notice, remember=True, auto=True, fa=self.fa,
-                           refused=self.refused, delete=self.delete_message if self.delete_after else None)
+                           refused=self.refused, delete=self.delete_message if self.delete_after else None,
+                           delete_skipped=self.delete_skipped)
             self.notice("Run finished.")
         except asyncio.CancelledError:
             self.notice("Stopped. Start again to continue from the same place.")
@@ -640,6 +680,7 @@ class Live:
             "auto_running": bool(self.auto_task and not self.auto_task.done()),
             "workers": self.workers,
             "total": self.total, "done": self.done, "position": favs.read_position(),
+            "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
             "counts": self.counts(), "notices": self.notices, "to_clear": len(self.leftover()),
             "auto_rule": {"match": favs.AUTO_MIN_MATCH, "score": favs.AUTO_MIN_SCORE,
                           "fa_ratio": favs.AUTO_FA_MIN_RATIO, "fa_views": favs.AUTO_FA_MIN_VIEWS},
@@ -728,7 +769,7 @@ def make_app(live, token, port=PORT, hub=None):
             if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
                 raise web.HTTPBadRequest(text="limit must be a whole number of 1 or more.")
             count = min(len(live.leftover()), limit or len(live.leftover()))
-            live.notice(f"Deleting {count} favorited or skipped messages from Telegram.")
+            live.notice(f"Deleting {count} messages from Telegram.")
             live.task = asyncio.create_task(live.clear_leftover(limit))
         elif data.get("videos") is True:
             live.notice(f"Checking the saved videos with {workers} at once.")
@@ -1133,11 +1174,12 @@ def make_app(live, token, port=PORT, hub=None):
         app.router.add_get("/api/hub", hub_state)
         app.router.add_get("/api/hub/chats", hub_chats)
         app.router.add_post("/api/hub/keys", step(lambda d: hub.save_keys(
-            d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""))))
+            d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""),
+            d.get("saucenao_key", ""))))
         app.router.add_post("/api/hub/phone", step(lambda d: hub.send_phone(str(d.get("phone", "")))))
         app.router.add_post("/api/hub/code", step(lambda d: hub.send_code(str(d.get("code", "")))))
         app.router.add_post("/api/hub/password", step(lambda d: hub.send_password(str(d.get("password", "")))))
-        app.router.add_post("/api/hub/choose", step(lambda d: hub.choose(d.get("ids") or [], d.get("delete_after") is True)))
+        app.router.add_post("/api/hub/choose", step(lambda d: hub.choose(d.get("ids") or [], d.get("delete_after") is True, d.get("delete_skipped") is True)))
         app.router.add_post("/api/hub/activate", step(lambda d: hub.activate(d.get("id"))))
         app.router.add_post("/api/hub/restart", start_over)
         app.router.add_post("/api/hub/retry", retry)
