@@ -1,5 +1,5 @@
 import type { Row } from "./api";
-import { outcomeLabel } from "./Sheet";
+import { outcomeLabel } from "./SheetLines";
 import { number, zipPicks, type ZipTab } from "./view";
 
 interface Props {

@@ -1,5 +1,5 @@
 import type { Outcome, State } from "./api";
-import { outcomeLabel } from "./Sheet";
+import { outcomeLabel } from "./SheetLines";
 import { number } from "./view";
 
 const counterOrder: Outcome[] = ["would_favorite", "favorited", "already", "twitter", "no_match", "downloaded", "failed"];

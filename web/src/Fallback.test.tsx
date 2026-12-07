@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Fallback } from "./Sheet";
+import { Fallback } from "./Pictures";
 
 const show = (srcs: string[]) =>
   render(<Fallback pics={srcs.map((src) => ({ src, from: "Telegram" }))} alt="pic" wrap={(image) => image} />);
