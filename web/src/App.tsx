@@ -258,7 +258,6 @@ export default function App() {
   return (
     <div className="wall">
       <header className="bar">
-        <h1>tg-e621-favs</h1>
         <div className="controls">
           <button className="primary" onClick={() => act(() => start(workers))} disabled={running || !state || offline}>
             Start checking

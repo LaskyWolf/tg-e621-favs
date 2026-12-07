@@ -96,12 +96,6 @@ select:disabled {
   border-bottom: 1px solid #111;
 }
 
-.bar h1 {
-  flex: none;
-  font-size: 16px;
-  font-weight: 700;
-}
-
 .controls {
   display: flex;
   flex-wrap: wrap;
