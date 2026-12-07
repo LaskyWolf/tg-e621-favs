@@ -10,4 +10,7 @@
   </description>
   <launchable type="desktop-id">io.github.LaskyWolf.TelegramLikeBot.desktop</launchable>
   <url type="homepage">https://github.com/LaskyWolf/tg-e621-favs</url>
+  <releases>
+    <release version="1.0.0" date="2026-12-08"/>
+  </releases>
 </component>
