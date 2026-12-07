@@ -1231,6 +1231,18 @@ body::after {
   border-radius: var(--chrome-radius);
   min-height: 30px;
 }
+/* The open list of a select is drawn by the browser; these are the parts of it Chromium lets a page colour. */
+select {
+  color-scheme: dark;
+}
+option {
+  background: var(--chrome-control);
+  color: var(--chrome-text);
+}
+option:checked {
+  background: var(--chrome-select);
+  color: var(--chrome-select-text);
+}
 .rail button:hover:not(:disabled),
 .bar button:hover:not(:disabled),
 .bar select:hover:not(:disabled) {
