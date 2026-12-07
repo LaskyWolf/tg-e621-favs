@@ -29,6 +29,7 @@ class FakeLive(server.Live):
         self.total, self.done = 10, 0
         self.e621_posts = {}
         self.fa_pages = {}
+        self.sauce = favs.SauceNAO(None)
         self.calls = []
         self.put({"message": 1, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
                   "images": [], "closest": None, "missed": 0, "notes": [],

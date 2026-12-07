@@ -155,7 +155,8 @@ class Hub:
                 "delete_skipped": bool(self.config.get("delete_after_skip", self.config.get("delete_after_favorite"))),
                 "e621_user": self.config.get("e621_username")}
 
-    async def save_keys(self, api_id, api_hash, e621_user, e621_key):
+    async def save_keys(self, api_id, api_hash, e621_user, e621_key, saucenao_key=""):
+        """Check and keep the accounts' keys. An empty SauceNAO key, the optional one, turns SauceNAO off."""
         api_id = str(api_id).strip()
         if not api_id.isdigit():
             raise HubError("The Telegram api_id is a number, like 1234567.")
@@ -165,7 +166,8 @@ class Hub:
         await self.check_e621(e621_user, e621_key)
         changed = (str(self.config.get("telegram_api_id")), self.config.get("telegram_api_hash")) != (api_id, api_hash)
         self.config.update(telegram_api_id=int(api_id), telegram_api_hash=api_hash,
-                           e621_username=e621_user, e621_api_key=e621_key)
+                           e621_username=e621_user, e621_api_key=e621_key,
+                           saucenao_api_key=str(saucenao_key or "").strip())
         self.save_config()
         if changed or self.client is None:
             if self.client:

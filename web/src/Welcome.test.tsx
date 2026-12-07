@@ -28,6 +28,21 @@ describe("Welcome", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(onHub).toHaveBeenCalled());
     expect(String(fetch.mock.calls[0][0])).toContain("/api/hub/keys");
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).saucenao_key).toBe("");
+  });
+
+  it("sends the optional SauceNAO key when given", async () => {
+    const fetch = reply(hub({ step: "phone" }));
+    const onHub = vi.fn();
+    render(<Welcome hub={hub({})} onHub={onHub} />);
+    fireEvent.change(screen.getByLabelText("api_id"), { target: { value: "123" } });
+    fireEvent.change(screen.getByLabelText("api_hash"), { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "ann" } });
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "key" } });
+    fireEvent.change(screen.getByLabelText("SauceNAO API key"), { target: { value: "sauce" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).saucenao_key).toBe("sauce");
   });
 
   it("shows a refusal as text and keeps the form", async () => {
