@@ -9,6 +9,8 @@ export default function Root() {
   const [offline, setOffline] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [railOpen, setRailOpen] = useState(() => localStorage.getItem("rail") !== "closed");
+  useEffect(() => localStorage.setItem("rail", railOpen ? "open" : "closed"), [railOpen]);
 
   const load = useCallback(() => {
     fetchHub().then(
@@ -45,29 +47,46 @@ export default function Root() {
   };
 
   return (
-    <div className="shell">
+    <div className={railOpen ? "shell" : "shell rail-closed"}>
       <aside className="rail" aria-label="Chats">
-        <h1>Telegram Like bot</h1>
-        <section>
-          <h2>Chats</h2>
-          <ul>
-            {hub.chats.map((chat) => (
-              <li key={String(chat.id)}>
-                <button
-                  aria-current={chat.id === hub.active}
-                  onClick={() => chat.id !== hub.active && void change(() => activateChat(chat.id as ChatId))}
-                >
-                  {chat.name}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button className="add" onClick={() => setChoosing(true)}>Choose chats</button>
-        </section>
-        <div className="rail-foot">
-          {error && <span role="alert" className="rail-error">{error}</span>}
-          <button onClick={signOut}>Sign out{hub.account ? ` (${hub.account})` : ""}</button>
+        <div className="rail-head">
+          {railOpen && <h1>Telegram Like bot</h1>}
+          <button
+            className="rail-toggle"
+            onClick={() => setRailOpen(!railOpen)}
+            aria-expanded={railOpen}
+            aria-label={railOpen ? "Hide the chats" : "Show the chats"}
+            title={railOpen ? "Hide the chats" : "Show the chats"}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d={railOpen ? "M10 3 5 8l5 5" : "M6 3l5 5-5 5"} fill="none" stroke="currentColor" strokeWidth="1.6" />
+            </svg>
+          </button>
         </div>
+        {railOpen && (
+          <>
+            <section>
+              <h2>Chats</h2>
+              <ul>
+                {hub.chats.map((chat) => (
+                  <li key={String(chat.id)}>
+                    <button
+                      aria-current={chat.id === hub.active}
+                      onClick={() => chat.id !== hub.active && void change(() => activateChat(chat.id as ChatId))}
+                    >
+                      {chat.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button className="add" onClick={() => setChoosing(true)}>Choose chats</button>
+            </section>
+            <div className="rail-foot">
+              {error && <span role="alert" className="rail-error">{error}</span>}
+              <button onClick={signOut}>Sign out{hub.account ? ` (${hub.account})` : ""}</button>
+            </div>
+          </>
+        )}
       </aside>
       <div className="work">
         <App key={String(hub.active)} />
