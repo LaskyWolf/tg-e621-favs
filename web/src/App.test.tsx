@@ -64,7 +64,8 @@ describe("App", () => {
     expect(within(totals).getByText((1234).toLocaleString())).toBeTruthy();
     expect(within(totals).getByText("No key")).toBeTruthy();
     expect(screen.getByRole("progressbar", { name: "Messages checked" }).getAttribute("aria-valuenow")).toBe("25");
-    expect(screen.getByText(/Showing the newest 1 of 3,000 checked messages/)).toBeTruthy();
+    expect(screen.getByText(`Showing the newest 1 of ${(3000).toLocaleString()} checked messages`, { exact: false }))
+      .toBeTruthy();
   });
 
   it("favorites at once and puts the card back with the reason when e621 refuses", async () => {
