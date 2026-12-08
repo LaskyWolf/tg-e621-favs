@@ -350,6 +350,11 @@ class Live(DuplicateLinks, Jobs):
         self.background.add(task)
         task.add_done_callback(self.background.discard)
 
+        def report(done):
+            if not done.cancelled() and done.exception():
+                self.notice(f"Removing messages from Telegram stopped: {done.exception()}")
+        task.add_done_callback(report)
+
     def open_on_fa(self, count, suffix=""):
         """Opens up to `count` waiting Fur Affinity posts, oldest first, in the browser, each address ending in
         `suffix`. Returns (opened, left)."""

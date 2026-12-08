@@ -134,7 +134,7 @@ def make_app(live, token, port=PORT, hub=None):
     app.router.add_get("/", index)
     app.router.add_get("/fa-autofav.user.js", userscript)
     app.router.add_get("/api/state", state)
-    add_board_routes(app, live, token, hub)
+    add_board_routes(app, live, token, port, hub)
     add_picture_routes(app, live)
     add_download_routes(app, live)
     if (DIST / "assets").exists():

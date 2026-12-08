@@ -34,7 +34,9 @@ def match_in(row, post, site):
                  if found["post"] == post and (site is ANY_SITE or found.get("site") == site)), None)
 
 
-def add_board_routes(app, live, token, hub=None):
+def add_board_routes(app, live, token, port, hub=None):
+    # The installed app runs on a free port, so the tabs it opens tell the userscript where to report.
+    tab = f"#tg-fav={token}&port={port}"
     fa_choice = asyncio.Lock()
 
     def answer():
@@ -114,7 +116,7 @@ def add_board_routes(app, live, token, hub=None):
         count = (await body(request)).get("count", 10)
         if not whole(count) or not 1 <= count <= 20:
             raise web.HTTPBadRequest(text="count must be 1 to 20.")
-        opened, left = live.open_on_fa(count, f"#tg-fav={token}")
+        opened, left = live.open_on_fa(count, tab)
         live.notice(f"Opened {opened} Fur Affinity {'post' if opened == 1 else 'posts'} in your browser, {left} left."
                     if opened else "No Fur Affinity post is waiting to be opened.")
         return answer()
@@ -177,7 +179,7 @@ def add_board_routes(app, live, token, hub=None):
         return mark
 
     async def fa_favorite(request):
-        added = live.favorite_on_fa(await fa_posts(request), f"#tg-fav={token}&auto=1")
+        added = live.favorite_on_fa(await fa_posts(request), f"{tab}&auto=1")
         live.notice(f"Favoriting {added} Fur Affinity {'post' if added == 1 else 'posts'} in your browser, "
                     f"{FA_TABS} tabs at a time." if added else "None of those Fur Affinity posts is waiting.")
         return answer()

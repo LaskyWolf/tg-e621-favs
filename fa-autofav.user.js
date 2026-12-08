@@ -36,15 +36,18 @@
     },
   };
 
-  /** The program's token for this tab, and whether you picked the post to favorite. The address loses its #...
+  /** The program's token and port for this tab, and whether you picked the post to favorite. The address loses its #...
    * after the +Fav redirect, so both are kept. */
   function tabOrders() {
     const address = new URLSearchParams(location.hash.slice(1));
     const token = address.get("tg-fav");
-    if (!token) return { token: note.get(""), auto: note.get("-auto") === "1" };
+    if (!token) return { token: note.get(""), port: note.get("-port") ?? "8621", auto: note.get("-auto") === "1" };
+    // Only a port number: the address is the one part of the tab a web page could have written.
+    const port = /^\d{1,5}$/.test(address.get("port") ?? "") ? address.get("port") : "8621";
     note.set("", token);
+    note.set("-port", port);
     note.set("-auto", address.get("auto") === "1" ? "1" : "");
-    return { token, auto: address.get("auto") === "1" };
+    return { token, port, auto: address.get("auto") === "1" };
   }
 
   const bar = document.createElement("div");
@@ -64,10 +67,10 @@
   };
 
   /** Tells the program what happened to the post; `favorite` remembers it, so a later -Fav here is a skip. */
-  function tell({ token, auto }, path, done, favorite) {
+  function tell({ token, port, auto }, path, done, favorite) {
     GM_xmlhttpRequest({
       method: "POST",
-      url: `http://127.0.0.1:8621/api/${path}`,
+      url: `http://127.0.0.1:${port}/api/${path}`,
       headers: { "Content-Type": "application/json", "X-Token": token },
       data: JSON.stringify({ post }),
       onload: (response) => {

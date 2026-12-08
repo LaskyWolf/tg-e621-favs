@@ -658,7 +658,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             await self.post("/api/open-fa", {"count": 2})
             bad = await self.post("/api/open-fa", {"count": 0})
         self.assertEqual([call.args[0] for call in browser.call_args_list],
-                         [f"https://www.furaffinity.net/view/{post}/#tg-fav={TOKEN}" for post in ("40", "41", "42")])
+                         [f"https://www.furaffinity.net/view/{post}/#tg-fav={TOKEN}&port={server.PORT}" for post in ("40", "41", "42")])
         self.assertEqual(bad.status, 400)
         self.assertEqual(self.live.notices[-1], "Opened 1 Fur Affinity post in your browser, 0 left.")
 
@@ -732,7 +732,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             posts = [str(500 + number) for number in range(12)] + ["7", "999", "500"]
             self.assertEqual((await self.post("/api/fa-favorite", {"posts": posts})).status, 200)
             self.assertEqual(opened.call_count, live.FA_TABS)
-            self.assertTrue(opened.call_args_list[0].args[0].endswith(f"/view/500/#tg-fav={TOKEN}&auto=1"))
+            self.assertTrue(opened.call_args_list[0].args[0].endswith(f"/view/500/#tg-fav={TOKEN}&port={server.PORT}&auto=1"))
             self.assertEqual(self.live.state(0)["fa_left"], 12)
             await self.post("/api/fa-done", {"post": "500"})
             self.assertEqual(opened.call_count, live.FA_TABS + 1)
