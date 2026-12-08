@@ -132,8 +132,8 @@ What is kept of a deleted message:
 
 | In the message | Kept |
 |---|---|
-| Image | The file as it was sent, in `kept/originals/`, and a copy up to 1600 px in `kept/` for the card. If the original can't be saved, the message stays in Telegram |
-| Video or GIF | Only its preview picture: the video itself is on e621 or Fur Affinity |
+| Image | The file as it was sent, in `kept/originals/`, and a copy up to 1600 px in `kept/` for the card. If the original can't be saved, the message stays in Telegram. If the file can't be read as a picture, only the original is kept and the card shows no picture |
+| Video or GIF | Only its preview picture: the video itself is on e621 or Fur Affinity. If that picture can't be read, the message stays |
 | Image over 50 MB | Nothing: it is too large to be searched, so its message is deleted only when a link in it is in your favorites |
 
 ## Fur Affinity

@@ -112,18 +112,27 @@ async def video_frame(message):
 async def clear_message(client, chat, number):
     """Deletes a message from Telegram, first keeping a copy of its picture in KEPT for its card and,
     for an image, the original file in KEPT/originals. If a copy can't be kept, the error is raised and the
-    message stays. False when Telegram no longer had it."""
+    message stays. An image whose original is kept goes even when its card copy can't be made, so its card shows
+    no picture. False when Telegram no longer had it."""
     message = await client.get_messages(chat, ids=number)
     if not message:
         return False
     picture = await message_picture(message)
     if picture:
-        if not is_video(message):  # an image, kept as it was sent
+        video = is_video(message)
+        if not video:  # an image, kept as it was sent
             original = (getattr(message.file, "ext", None) or mimetypes.guess_extension(message.file.mime_type)
                         or ".bin")
             (storage.KEPT / "originals").mkdir(parents=True, exist_ok=True)
             (storage.KEPT / "originals" / f"{number}{original}").write_bytes(picture)
         storage.KEPT.mkdir(parents=True, exist_ok=True)
-        (storage.KEPT / f"{number}.jpg").write_bytes(await preview_later(picture, KEEP_SIDE, "JPEG"))
+        try:
+            card = await preview_later(picture, KEEP_SIDE, "JPEG")
+        except (OSError, Image.DecompressionBombError):  # Pillow can't read it
+            if video:  # its picture is all that would be kept
+                raise OSError("its picture can't be read") from None
+            card = None
+        if card:
+            (storage.KEPT / f"{number}.jpg").write_bytes(card)
     await client.delete_messages(chat, [number])
     return True
