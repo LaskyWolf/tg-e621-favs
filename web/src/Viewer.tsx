@@ -157,7 +157,7 @@ function Found({ match, matches }: { match: Match; matches: Match[] }) {
 }
 
 /** A duplicate beside the older message's picture, larger, with what to do about it. */
-export function Compare({ mine, message, original, same, onDelete, onClose }: {
+export function Compare({ mine, message, original, same, onDelete, onDifferent, onClose }: {
   /** The duplicate's own picture, as its card shows it. */
   mine: string;
   message: number;
@@ -166,6 +166,8 @@ export function Compare({ mine, message, original, same, onDelete, onClose }: {
   same: boolean;
   /** Given while the duplicate can be deleted from Telegram. */
   onDelete?: () => void;
+  /** Given for a look-alike still in Telegram: says it is another picture, so the cards are no longer linked. */
+  onDifferent?: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -193,8 +195,8 @@ export function Compare({ mine, message, original, same, onDelete, onClose }: {
           </>
         ) : (
           <>
-            <strong>They only look alike.</strong> Check the faces, colours, text and size: if anything differs, it is
-            another version, so keep both.
+            <strong>They only look alike.</strong> Check the faces, colours, text and size. If anything differs, press
+            They are different: both stay, and the two cards are treated as unrelated from then on.
           </>
         )}
       </p>
@@ -214,19 +216,28 @@ export function Compare({ mine, message, original, same, onDelete, onClose }: {
       </div>
       <p className="compare-actions">
         {onDelete && (
-          <>
-            <button
-              className="compare-delete"
-              onClick={() => {
-                close();
-                onDelete();
-              }}
-            >
-              Delete #{message} from Telegram
-            </button>
-            <button onClick={close}>{same ? "Not now" : "Keep both"}</button>
-          </>
+          <button
+            className="compare-delete"
+            onClick={() => {
+              close();
+              onDelete();
+            }}
+          >
+            Delete #{message} from Telegram
+          </button>
         )}
+        {onDifferent && (
+          <button
+            title="Both stay, and the two cards are no longer linked"
+            onClick={() => {
+              close();
+              onDifferent();
+            }}
+          >
+            They are different
+          </button>
+        )}
+        {same && onDelete && <button onClick={close}>Not now</button>}
       </p>
     </dialog>
   );

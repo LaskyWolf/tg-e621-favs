@@ -1070,6 +1070,26 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.live.rows[61]["deleted"])
         self.assertEqual([row["message"] for row in state["rows"]], [61])
 
+    async def test_a_look_alike_called_different_is_unlinked_for_good(self):
+        self.put_miss(70, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(71, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        self.put_miss(72, "photo:3", ["f0f0f0f0f0f0f0f3"])
+        self.put_miss(73, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        storage.append_rows([{key: value for key, value in self.live.rows[m].items() if key != "seq"}
+                             for m in range(70, 74)])
+        self.assertEqual((await self.post("/api/different", {"message": 73})).status, 400)  # the same file
+        self.assertEqual((await self.post("/api/different", {"message": 70})).status, 400)  # no duplicate
+        state = await (await self.post("/api/different", {"message": 71})).json()
+        self.assertEqual([row["message"] for row in state["rows"]], [71])
+        self.assertNotIn("duplicate", self.live.rows[71])
+        self.assertEqual(self.live.rows[72]["duplicate"], {"of": 70, "same": False})  # the others stay linked
+        self.live.rows.clear()
+        self.live.forget_duplicates()
+        self.live.load_history()  # after a restart...
+        self.put_miss(71, "photo:2", ["f0f0f0f0f0f0f0f1"])  # ...and a new check
+        self.assertNotIn("duplicate", self.live.rows[71])
+        self.assertEqual(self.live.rows[72]["duplicate"], {"of": 70, "same": False})
+
     async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
         picture = test_favs.drawing()
 

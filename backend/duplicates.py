@@ -32,6 +32,7 @@ class DuplicateLinks:
         self.linked = {}
         self.originals = {}  # message → (not the same file, the message it copies), the smaller the better
         self.copied_by = {}  # message → the later messages it is the original of
+        self.different = set()  # frozenset of two look-alike messages you checked are other pictures
 
     def link_duplicates(self, row):
         """Notes in the row the oldest earlier message with the same picture, preferring the same file to a
@@ -76,6 +77,11 @@ class DuplicateLinks:
         if original:
             self.copied_by.setdefault(original[1], set()).add(message)
 
+    def set_different(self, message, other):
+        """Two look-alikes you compared are other pictures: neither is linked to the other again."""
+        self.different.add(frozenset((message, other)))
+        self.relink(sorted({message, other}))
+
     def show_original(self, row):
         if original := self.originals.get(row["message"]):
             row["duplicate"] = {"of": original[1], "same": not original[0]}
@@ -85,13 +91,15 @@ class DuplicateLinks:
     def alike(self, row):
         """The other messages with the same picture → True for the same Telegram file, False for one that
         only looks the same (it can also be a version of it, with other colors for example). A look-alike
-        whose card found other posts on the same site is another picture, such as the next page of a set."""
+        whose card found other posts on the same site is another picture, such as the next page of a set, and
+        so is one you compared and called different."""
         found = dict.fromkeys(self.by_file.get(row.get("file"), ()), True)
         for look in row.get("looks", ()):
             if plain(look):
                 continue
             for other in self.near(int(look, 16)):
-                if other not in found and not other_versions(row, self.rows.get(other, {})):
+                if (other not in found and frozenset((row["message"], other)) not in self.different
+                        and not other_versions(row, self.rows.get(other, {}))):
                     found[other] = False
         found.pop(row["message"], None)
         return found

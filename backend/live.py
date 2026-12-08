@@ -159,13 +159,16 @@ class Live(DuplicateLinks, Jobs):
             self.load_mark(row)
 
     def load_mark(self, row):
-        """A line that marks a card from before as deleted, as a GIF, or with its looks."""
+        """A line that marks a card from before as deleted, as a GIF, with its looks, or as another picture than
+        a look-alike."""
         if row.get("deleted"):
             self.set_deleted(row["message"])
         elif row.get("gif"):
             self.set_gif(row["message"])
         elif "looks" in row:
             self.set_looks(row["message"], row.get("file"), row["looks"])
+        elif "different" in row:
+            self.set_different(row["message"], row["different"])
         else:
             self.put(row)
 
@@ -190,6 +193,11 @@ class Live(DuplicateLinks, Jobs):
         if row and "looks" not in row:
             row["file"], row["looks"] = file, looks
             self.put(row)
+
+    def record_different(self, message, other):
+        """Saves that two look-alikes are other pictures, and unlinks them."""
+        storage.append_rows([{"message": message, "different": other}])
+        self.set_different(message, other)
 
     def set_state(self, message, post, state, auto=False, site=ANY_SITE):
         row = self.rows.get(message)

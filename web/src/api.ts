@@ -162,6 +162,8 @@ export function faWaiting(row: Row): string[] {
 }
 /** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
 export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
+/** Says a look-alike is another picture than the older message, so the two cards are no longer linked. */
+export const markDifferent = (message: number) => send("/api/different", { message });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>

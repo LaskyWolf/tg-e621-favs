@@ -139,20 +139,23 @@ describe("Sheet", () => {
 
   it("compares a duplicate with the older message side by side, and deletes it from there", () => {
     const onDelete = vi.fn<(message: number, original: number, same: boolean) => void>();
-    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: false } }), { onDelete });
+    const onDifferent = vi.fn<(message: number) => void>();
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: false } }), { onDelete, onDifferent });
     fireEvent.click(button("Compare"));
     const dialog = screen.getByRole("dialog", { name: "Message 9 beside message 2" });
     expect(within(dialog).getByText("They only look alike.")).toBeTruthy();
     expect(within(dialog).getByAltText("The picture of message 9, larger").getAttribute("src")).toBe("/full/9");
     expect(within(dialog).getByAltText("The picture of message 2, larger").getAttribute("src")).toBe("/full/2");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Keep both" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "They are different" }));
+    expect(onDifferent).toHaveBeenCalledWith(9);
     expect(onDelete).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(button("The picture of message 2"));  // the small picture opens it too
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete #9 from Telegram" }));
     expect(onDelete).toHaveBeenCalledWith(9, 2, false);
     cleanup();
-    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }), { onDelete });
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }),
+         { onDelete, onDifferent });
     fireEvent.click(button("Compare"));
     const done = screen.getByRole("dialog");
     expect(within(done).getByText("Same file.")).toBeTruthy();

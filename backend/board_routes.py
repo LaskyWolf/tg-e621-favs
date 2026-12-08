@@ -157,6 +157,17 @@ def add_board_routes(app, live, token, port, hub=None):
         live.notice(f"Deleted message #{message} from Telegram, a duplicate of #{row['duplicate']['of']}.")
         return web.json_response(live.state(live.seq - 1))
 
+    async def different(request):
+        """A look-alike you compared is another picture than the older message: the two are no longer linked."""
+        message = (await body(request)).get("message")
+        row = live.rows.get(message) if whole(message) else None
+        duplicate = row and row.get("duplicate")
+        if not duplicate or duplicate["same"]:
+            raise web.HTTPBadRequest(text="Only a look-alike can be marked as another picture. Reload the page.")
+        before = live.seq
+        live.record_different(message, duplicate["of"])
+        return web.json_response(live.state(before))
+
     async def fa_posts(request):
         """The Fur Affinity post numbers a request names: one as "post", or several as "posts"."""
         data = await body(request)
@@ -251,4 +262,5 @@ def add_board_routes(app, live, token, port, hub=None):
     app.router.add_post("/api/fa-favorite", fa_favorite)
     app.router.add_post("/api/fa-stop", fa_stop)
     app.router.add_post("/api/delete-duplicate", delete_duplicate)
+    app.router.add_post("/api/different", different)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)
