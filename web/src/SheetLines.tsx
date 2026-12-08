@@ -10,6 +10,7 @@ export const outcomeLabel: Record<Outcome, string> = {
   failed: "Failed",
   skipped: "Skipped",
   undone: "Undone",
+  kept: "Kept in Telegram",
   twitter: "Twitter & Bluesky only",
   gone: "Not on Fur Affinity any more",
 };

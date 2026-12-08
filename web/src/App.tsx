@@ -87,6 +87,7 @@ export default function App() {
                 alsoIn={copiesOf.get(row.message) ?? []}
                 onFind={view.onFind}
                 onDelete={actions.onDeleteDuplicate}
+                onKeep={actions.onKeep}
               />
             ))}
           </PagedGrid>

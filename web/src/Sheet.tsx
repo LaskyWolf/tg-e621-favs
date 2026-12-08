@@ -122,15 +122,32 @@ function Choices({ message, matches, faPending, onChoose }: {
   );
 }
 
-function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete }: {
+/** Keep, or Put back on a kept card: small, under the card, since it is used now and then. */
+function KeepButton({ row, onKeep }: { row: Row; onKeep: (message: number, kept: boolean) => void }) {
+  return row.kept ? (
+    <button className="pen pen-keep" title="Puts the card back where it was" onClick={() => onKeep(row.message, false)}>
+      Put back
+    </button>
+  ) : (
+    <button className="pen pen-keep" title="Never deletes this message from Telegram, and stops asking about it"
+            onClick={() => onKeep(row.message, true)}>
+      Keep
+    </button>
+  );
+}
+
+function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete, onKeep }: {
   row: Row;
   found: Found;
   leftOut: boolean;
   picking: boolean;
   onToggle?: (message: number) => void;
   onDelete?: (message: number, original: number, same: boolean) => void;
+  onKeep?: (message: number, kept: boolean) => void;
 }) {
-  const duplicate = row.deleted ? undefined : row.duplicate;
+  const moving = row.source === "video" || row.source === "gif";
+  // Only a frame of a video is kept, so a video that merely looks like another isn't offered for deleting.
+  const duplicate = row.deleted || row.kept || (moving && !row.duplicate?.same) ? undefined : row.duplicate;
   return (
     <footer className="foot">
       {main ? (
@@ -146,6 +163,7 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
           Delete from Telegram
         </button>
       )}
+      {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>
           {picking ? (leftOut ? "Pick" : "Unpick") : leftOut ? "Put back" : "Leave out"}
@@ -187,6 +205,8 @@ interface Props {
   onFind?: (message: number) => void;
   /** Deletes a duplicate from Telegram, after asking. */
   onDelete?: (message: number, original: number, same: boolean) => void;
+  /** Keeps the card's message in Telegram (true), or puts the card back (false). */
+  onKeep?: (message: number, kept: boolean) => void;
 }
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
@@ -215,7 +235,7 @@ function ExtraImages({ count }: { count: number }) {
 }
 
 export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
-                                pickFor = "download", alsoIn = [], onFind, onDelete }: Props) {
+                                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const found = foundOf(row);
@@ -225,11 +245,12 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
     <article {...paper(row, leftOut, picking, onToggle)}>
       <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
-      <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />
+      {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />}
       {viewing && <CardViewer row={row} matches={found.matches} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind} />
-      <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete} />
+      <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
+            onKeep={onKeep} />
     </article>
   );
 }

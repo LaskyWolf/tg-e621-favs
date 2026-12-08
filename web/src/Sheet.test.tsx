@@ -131,6 +131,35 @@ describe("Sheet", () => {
     expect(onFind).toHaveBeenCalledWith(2);
   });
 
+  it("offers to delete a video only when it is the same file, since only a frame of it is kept", () => {
+    const onDelete = vi.fn<(message: number, original: number, same: boolean) => void>();
+    show(row(9, "no_match", { source: "video", duplicate: { of: 2, same: false } }), { onDelete });
+    expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    cleanup();
+    show(row(9, "no_match", { source: "gif", duplicate: { of: 2, same: true } }), { onDelete });
+    fireEvent.click(button("Delete from Telegram"));
+    expect(onDelete).toHaveBeenCalledWith(9, 2, true);
+  });
+
+  it("keeps a card in Telegram, hides its choices, and puts it back", () => {
+    const onKeep = vi.fn<(message: number, kept: boolean) => void>();
+    const onToggle = vi.fn<(message: number) => void>();
+    show(row(4, "no_match"), { onKeep, onToggle });  // in Manual review, a tab that downloads as a zip
+    fireEvent.click(button("Keep"));
+    expect(onKeep).toHaveBeenCalledWith(4, true);
+    expect(onToggle).not.toHaveBeenCalled();
+    cleanup();
+    show(row(5, "kept", { kept: true, matches: [e621("7")], duplicate: { of: 2, same: true } }), { onKeep, onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+    expect(choices()).toEqual([]);
+    expect(screen.getByText("Kept in Telegram")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    fireEvent.click(button("Put back"));
+    expect(onKeep).toHaveBeenCalledWith(5, false);
+    cleanup();
+    show(row(6, "favorited", { deleted: true }), { onKeep });
+    expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();  // already gone from Telegram
+  });
+
   it("says a duplicate of the same file is not downloaded again, and offers no delete once it is deleted", () => {
     show(row(9, "no_match", { duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
     expect(screen.getByText(/Same file as/).textContent).toBe("Same file as #2. Not downloaded again");
