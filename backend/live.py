@@ -353,6 +353,7 @@ class Live(DuplicateLinks, Jobs):
         def report(done):
             if not done.cancelled() and done.exception():
                 self.notice(f"Removing messages from Telegram stopped: {done.exception()}")
+                storage.log_error(done.exception())
         task.add_done_callback(report)
 
     def open_on_fa(self, count, suffix=""):
@@ -392,14 +393,14 @@ class Live(DuplicateLinks, Jobs):
 
     def stopped(self, text, error):
         """Tells the page why a job stopped. Telegram not answering ends there, since pressing the button again
-        goes on; any other error is raised again, so its details reach the terminal."""
+        goes on; for any other error the traceback goes to log.txt and the terminal too."""
         reason = cause(error)
         if lost_telegram(reason):
             self.notice(f"{text}: Telegram stopped answering ({reason}). Try again in a moment; "
                         "it goes on from where it stopped.")
             return
         self.notice(f"{text} with an error: {reason}")
-        raise error
+        storage.log_error(error)
 
     def changed_rows(self, after):
         changed = sorted((row for row in self.rows.values() if row["seq"] > after), key=lambda row: row["seq"])

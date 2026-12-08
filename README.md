@@ -182,7 +182,7 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 - When Telegram stops answering for a while (about half a minute of retries), the check stops with the notice "Telegram stopped answering". Press **Start** again a moment later: it connects to Telegram again and continues from the same place, without restarting the program.
 - `seen.txt` lists finished messages, so nothing is searched twice.
 - `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs. It only grows, and is read whole at each start: a few MB are read in a moment. Compacting it, with a backup first, is a possible future improvement for chats of tens of thousands of messages.
-- `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. Past 1 MB it becomes `log.old.txt`.
+- `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. When a job stops on an unexpected error, the error's full details (its traceback) follow the notice, here and in the terminal, ready to report. Past 1 MB it becomes `log.old.txt`.
 - `--limit 5` means the next 5 messages after the position.
 - To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.
 - **Show in Telegram** in the large view replies to the saved message in its own chat. Open that chat and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.

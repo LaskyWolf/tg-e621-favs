@@ -141,9 +141,10 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertIn("The run stopped: Telegram stopped answering (Request was unsuccessful 11 time(s))",
                       self.live.notices[-1])
         bug = ExceptionGroup("unhandled errors in a TaskGroup", [KeyError("matches")])
-        with self.assertRaises(ExceptionGroup):  # anything else still reaches the terminal
+        with mock.patch.object(storage, "log_error") as log_error:  # anything else leaves its traceback
             self.live.stopped("The run stopped", bug)
         self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
+        log_error.assert_called_once_with(bug)
 
     async def test_each_job_connects_telegram_again_after_it_gave_up(self):
         class Client:

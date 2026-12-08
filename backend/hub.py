@@ -30,6 +30,12 @@ MAX_CHATS = 500
 KIND_ORDER = {"saved": 0, "channel": 1, "group": 2, "user": 3}
 
 
+def report_crash(task):
+    """Sends an unexpected error of a background task to the log: nothing else awaits these tasks."""
+    if not task.cancelled() and task.exception():
+        storage.log_error(task.exception())
+
+
 class HubError(Exception):
     """A refusal the person can act on; the message is shown on the welcome screen as it is."""
 
@@ -283,9 +289,11 @@ class Hub:
         live = self.make_live(self.client, self.http, self.config, chat, name)
         await live.refresh_progress()
         # Runs beside the page, which shows the GIFs and duplicates as they are found.
-        if not live.gifs_marked:
-            self.background.append(asyncio.create_task(live.mark_gifs()))
-        self.background.append(asyncio.create_task(live.fill_looks()))
+        upkeep = [live.fill_looks()] if live.gifs_marked else [live.mark_gifs(), live.fill_looks()]
+        for job in upkeep:
+            task = asyncio.create_task(job)
+            task.add_done_callback(report_crash)
+            self.background.append(task)
         self.live, self.active = live, chat_id
         self.config["active_chat"] = chat_id
         self.save_config()

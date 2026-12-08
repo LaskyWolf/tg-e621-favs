@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +45,14 @@ def log(text):
             out.write(f"{datetime.now().isoformat(sep=' ', timespec='seconds')} {text}\n")
     except OSError as error:
         print(f"Could not write {path.name}: {error}", file=sys.stderr)
+
+
+def log_error(error):
+    """Writes an unexpected error with its traceback to log.txt and the terminal. A job's task is never awaited,
+    so an error raised there would only show up when the task is thrown away, or not at all."""
+    details = "".join(traceback.format_exception(error)).rstrip()
+    log(f"Details of the error:\n{details}")
+    print(details, file=sys.stderr)
 
 
 def tell(text):

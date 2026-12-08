@@ -108,9 +108,10 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         with self.searching(lost):
             await jobs.Jobs.run(self.live)
         self.assertIn("The run stopped: Telegram stopped answering", self.live.notices[-1])
-        with self.searching(bug), self.assertRaises(KeyError):
+        with self.searching(bug), mock.patch.object(storage, "log_error") as log_error:
             await jobs.Jobs.run(self.live)
         self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
+        self.assertIsInstance(log_error.call_args.args[0], KeyError)  # its traceback goes to the log
 
     async def test_check_all_checks_the_videos_after_the_new_messages_but_not_after_a_stop(self):
         order = []

@@ -346,6 +346,20 @@ class Routes(HubCase):
         self.assertEqual((await response.json())["--chrome-bg"], "rgba(1,2,3,1)")
 
 
+class BackgroundCrash(unittest.IsolatedAsyncioTestCase):
+    async def test_a_background_task_that_crashes_leaves_its_traceback_but_a_stopped_one_does_not(self):
+        async def bug():
+            raise KeyError("looks")
+
+        crashed, stopped = asyncio.create_task(bug()), asyncio.create_task(asyncio.Event().wait())
+        stopped.cancel()
+        await asyncio.gather(crashed, stopped, return_exceptions=True)
+        with mock.patch.object(storage, "log_error") as log_error:
+            hubmodule.report_crash(crashed)
+            hubmodule.report_crash(stopped)
+        log_error.assert_called_once_with(crashed.exception())
+
+
 class DesktopColors(unittest.TestCase):
     def test_the_kde_scheme_becomes_css_variables(self):
         with tempfile.TemporaryDirectory() as folder:
