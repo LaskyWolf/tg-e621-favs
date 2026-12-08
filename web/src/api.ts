@@ -119,6 +119,19 @@ export function searchNumber(text: string): string | null {
 export const hasNumber = (row: Row, wanted: string) =>
   String(row.message) === wanted || row.matches.some((m) => m.post === wanted);
 
+/** A saved message's own text and the links Telegram marked in it. */
+export interface MessageText {
+  text: string;
+  links: string[];
+}
+
+/** The text of a saved message, as Telegram has it; empty once the message was deleted there. */
+export async function fetchText(message: number): Promise<MessageText> {
+  const response = await fetch(`/text/${message}`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return response.json() as Promise<MessageText>;
+}
+
 /** Every card with the number, also ones too old to have come with the page. */
 export async function findRows(wanted: string): Promise<Row[]> {
   const response = await fetch(`/api/find?q=${encodeURIComponent(wanted)}`);

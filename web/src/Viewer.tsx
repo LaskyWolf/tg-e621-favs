@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
-import { messageOf, showInTelegram, type Match } from "./api";
+import { fetchText, messageOf, showInTelegram, type Match, type MessageText } from "./api";
 import { Fallback, fromLine, picturesOf } from "./Pictures";
 import { siteName } from "./sites";
 
@@ -123,6 +123,45 @@ function ShowInTelegram({ message }: { message: number }) {
   );
 }
 
+/** The message's own text and links under the pictures, such as the artist's name or the source; nothing when it
+ * has neither. */
+function TextOfMessage({ message }: { message: number }) {
+  const [found, setFound] = useState<MessageText | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    fetchText(message).then(
+      (text) => {
+        if (current) setFound(text);
+      },
+      (error: unknown) => {
+        if (current) setProblem(messageOf(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [message]);
+  if (problem) return <p className="viewer-text muted">{problem}</p>;
+  if (!found || (!found.text && found.links.length === 0)) return null;
+  return (
+    <section className="viewer-text" aria-label="The message's text">
+      {found.text && <p>{found.text}</p>}
+      {found.links.length > 0 && (
+        <ul>
+          {found.links.map((link) => (
+            <li key={link}>
+              <a href={link} target="_blank" rel="noreferrer">
+                {link}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** The person's own picture: their video playing, the still left of a deleted one, or their image. */
 function Yours({ mine, video, gone }: { mine: string; video?: number; gone: boolean }) {
   if (video !== undefined) return <VideoPlayer message={video} poster={large(mine)} />;
@@ -196,6 +235,7 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
         {mine && <Yours mine={mine} video={video} gone={gone} />}
         {match && <Found match={match} matches={matches} />}
       </div>
+      <TextOfMessage message={message} />
     </dialog>
   );
 }
