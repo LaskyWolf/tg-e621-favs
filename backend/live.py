@@ -1,5 +1,7 @@
 """The board of one chat: every card the page shows, the choices made on them, and the messages they delete."""
+import asyncio
 import json
+import time
 import webbrowser
 
 import furaffinity
@@ -20,6 +22,8 @@ DELETED_NOTE = "Deleted from Telegram after favoriting or skipping"
 FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
 THUMB_CACHE = 3000
 FULL_CACHE = 20
+FA_TABS = 10  # Fur Affinity tabs open at once while the browser favorites the posts you picked
+FA_TAB_WAIT = 120  # seconds after which a tab that never reported gives its place to the next post
 COUNTED = ("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone", "twitter",
            "downloaded", "gone")
 
@@ -97,6 +101,10 @@ class Live(DuplicateLinks, Jobs):
         self.rows = {}
         self.forget_duplicates()
         self.opened = set()  # Fur Affinity posts already opened in the browser, so the next press opens new ones
+        self.fa_queue = []  # Fur Affinity posts you picked on the page, waiting for a tab
+        self.fa_tabs = {}  # post → time.monotonic() its tab opened, until the browser script reports it
+        self.fa_suffix = ""
+        self.background = set()  # tasks the page doesn't wait for, kept so they aren't collected half-way
         self.refused = {}  # (site, post) → "skipped" or "undone", so a later find of it isn't favorited
         self.seq = 0
         self.task = None  # a check of messages or misses
@@ -290,16 +298,57 @@ class Live(DuplicateLinks, Jobs):
         sent = await self.client.send_message(self.chat, "↑ found with Telegram Like bot", reply_to=message)
         self.pointer.write_text(f"{sent.id}\n", encoding="utf-8")
 
-    def mark_fa_done(self, post):
-        """A Fur Affinity post was favorited in the browser: every waiting card of it becomes "already".
-        Returns the messages that changed."""
+    def mark_fa_done(self, post, state="already"):
+        """A Fur Affinity post was favorited ("already"), skipped ("skipped") or found deleted ("gone") in the
+        browser: every card of it waiting for you takes that state, and so does a skipped one now favorited, or a
+        favorite you removed there. Returns the messages that changed."""
+        before = {"already": ("would_favorite", "skipped"), "skipped": ("would_favorite", "already"),
+                  "gone": ("would_favorite",)}[state]
+        self.fa_tabs.pop(post, None)
+        self.fill_fa_tabs()
         changed = []
         for message, row in list(self.rows.items()):
             for found in row["matches"]:
-                if found.get("site") == "furaffinity" and found["post"] == post and found["state"] == "would_favorite":
-                    self.record_choice(message, post, "already", site="furaffinity")
+                if found.get("site") == "furaffinity" and found["post"] == post and found["state"] in before:
+                    self.record_choice(message, post, state, site="furaffinity")
                     changed.append(message)
         return changed
+
+    def favorite_on_fa(self, posts, suffix):
+        """Queues the Fur Affinity posts you picked: the browser opens FA_TABS of them at a time, each address
+        ending in `suffix`, and its script favorites them. Returns how many were added."""
+        waiting = {found["post"] for row in self.rows.values() for found in row["matches"]
+                   if found.get("site") == "furaffinity" and waits(found, row["matches"])}
+        new = [post for post in dict.fromkeys(posts)
+               if post in waiting and post not in self.fa_queue and post not in self.fa_tabs]
+        self.fa_queue += new
+        self.fa_suffix = suffix
+        self.fill_fa_tabs()
+        return len(new)
+
+    def fill_fa_tabs(self, now=None):
+        """Opens queued posts while fewer than FA_TABS tabs wait for their script. A tab silent for FA_TAB_WAIT
+        seconds (closed, or stuck on a check) gives its place up."""
+        now = time.monotonic() if now is None else now
+        for post, opened in list(self.fa_tabs.items()):
+            if now - opened > FA_TAB_WAIT:
+                del self.fa_tabs[post]
+        while self.fa_queue and len(self.fa_tabs) < FA_TABS:
+            post = self.fa_queue.pop(0)
+            webbrowser.open_new_tab(f"{furaffinity.SITE}/view/{post}/{self.fa_suffix}")
+            self.fa_tabs[post] = now
+            self.opened.add(post)
+
+    def stop_fa(self):
+        """Forgets the picked posts not opened yet; the open tabs still report what they do."""
+        self.fa_queue.clear()
+        self.fa_tabs.clear()
+
+    def later(self, job):
+        """Runs a coroutine without making the page wait for it."""
+        task = asyncio.ensure_future(job)
+        self.background.add(task)
+        task.add_done_callback(self.background.discard)
 
     def open_on_fa(self, count, suffix=""):
         """Opens up to `count` waiting Fur Affinity posts, oldest first, in the browser, each address ending in
@@ -369,4 +418,5 @@ class Live(DuplicateLinks, Jobs):
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,
             "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),
             "seq": self.seq, "rows": self.changed_rows(after), "history": len(self.rows),
+            "fa_left": len(self.fa_queue) + len(self.fa_tabs),
         }

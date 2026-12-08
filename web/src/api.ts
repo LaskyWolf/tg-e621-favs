@@ -72,6 +72,8 @@ export interface State {
   seq: number;
   rows: Row[];
   history: number;
+  /** Fur Affinity posts you picked that the browser hasn't favorited yet. */
+  fa_left?: number;
   /** Checked messages whose pictures are all in your favorites, still in Telegram; 0 unless config.json deletes. */
   to_clear: number;
   /** The chat being checked, by name. */
@@ -148,6 +150,16 @@ export const start = (
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
+/** Opens the picked Fur Affinity posts in the browser, a few at a time, where the userscript favorites them. */
+export const favoriteOnFa = (posts: string[]) => send("/api/fa-favorite", { posts });
+export const skipOnFa = (posts: string[]) => send("/api/fa-skip", { posts });
+export const stopOnFa = () => send("/api/fa-stop", {});
+
+/** The Fur Affinity posts of a card still waiting for a choice; none once the picture is in your e621 favorites. */
+export function faWaiting(row: Row): string[] {
+  const inE621 = row.matches.some((m) => !m.site && (m.state === "favorited" || m.state === "already"));
+  return inE621 ? [] : row.matches.filter((m) => m.site === "furaffinity" && m.state === "would_favorite").map((m) => m.post);
+}
 /** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
 export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });

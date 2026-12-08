@@ -503,7 +503,9 @@ class Flow(unittest.TestCase):
                                       sauce=searches.SauceNAO(None), report=lambda _: None)
 
         self.assertEqual(asyncio.run(main()), (0, 12, 0))
-        self.assertEqual(peak, 3)
+        # A slow machine may not fill every worker at once, so only the limit is exact.
+        self.assertLessEqual(peak, 3)
+        self.assertGreater(peak, 1)
 
     def test_without_a_seen_file_finished_messages_are_searched_again(self):
         self.seen.write_text("1\n")

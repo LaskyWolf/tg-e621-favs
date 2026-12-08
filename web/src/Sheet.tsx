@@ -122,10 +122,11 @@ function Choices({ message, matches, faPending, onChoose }: {
   );
 }
 
-function Foot({ row, found: { main, tweet }, leftOut, onToggle, onDelete }: {
+function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete }: {
   row: Row;
   found: Found;
   leftOut: boolean;
+  picking: boolean;
   onToggle?: (message: number) => void;
   onDelete?: (message: number, original: number, same: boolean) => void;
 }) {
@@ -147,7 +148,7 @@ function Foot({ row, found: { main, tweet }, leftOut, onToggle, onDelete }: {
       )}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>
-          {leftOut ? "Put back" : "Leave out"}
+          {picking ? (leftOut ? "Pick" : "Unpick") : leftOut ? "Put back" : "Leave out"}
         </button>
       )}
     </footer>
@@ -178,6 +179,8 @@ interface Props {
   /** Given in the tabs that download as a zip: clicking the sheet's paper, or its footer button, leaves it out of the download. */
   onToggle?: (message: number) => void;
   leftOut?: boolean;
+  /** "favorite": the click picks the card's Fur Affinity post to favorite instead, and an unpicked card is left out. */
+  pickFor?: "download" | "favorite";
   /** Other messages that found the same post; this card stands for them, and a choice applies to all. */
   alsoIn?: number[];
   /** Shows the card of another message, such as the one a duplicate copies. */
@@ -193,13 +196,14 @@ function hang(message: number): CSSProperties {
 
 /** The sheet's paper: its outcome, whether it is left out of the download, and in a zip tab, a click on it (not on
  * its buttons and links) that leaves it out or puts it back. */
-function paper(row: Row, leftOut: boolean, onToggle?: (message: number) => void) {
+function paper(row: Row, leftOut: boolean, picking: boolean, onToggle?: (message: number) => void) {
   const toggle = onToggle && ((event: { target: EventTarget }) => {
     if (!(event.target as Element).closest("button, a, dialog")) onToggle(row.message);
   });
   return {
     className: `sheet sheet-${row.outcome}${onToggle ? " sheet-pickable" : ""}${leftOut ? " sheet-left-out" : ""}`,
-    "aria-label": `Message ${row.message}: ${outcomeLabel[row.outcome]}${leftOut ? ", left out of the download" : ""}`,
+    "aria-label": `Message ${row.message}: ${outcomeLabel[row.outcome]}${
+      picking ? (leftOut ? ", not picked" : ", picked to favorite on FA") : leftOut ? ", left out of the download" : ""}`,
     style: hang(row.message),
     onClick: toggle,
   };
@@ -210,21 +214,22 @@ function ExtraImages({ count }: { count: number }) {
   return <p className="extra">+{count - 1} more image{count > 2 ? "s" : ""}</p>;
 }
 
-export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false, alsoIn = [],
-                                onFind, onDelete }: Props) {
+export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
+                                pickFor = "download", alsoIn = [], onFind, onDelete }: Props) {
+  const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const found = foundOf(row);
   const sticker = row.outcome;
 
   return (
-    <article {...paper(row, leftOut, onToggle)}>
+    <article {...paper(row, leftOut, picking, onToggle)}>
       <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
       <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />
       {viewing && <CardViewer row={row} matches={found.matches} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
-      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} onFind={onFind} />
-      <Foot row={row} found={found} leftOut={leftOut} onToggle={onToggle} onDelete={onDelete} />
+      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind} />
+      <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete} />
     </article>
   );
 }

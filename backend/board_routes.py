@@ -6,7 +6,7 @@ from aiohttp import web
 import furaffinity
 import outcomes
 from checks import DEFAULT_WORKERS
-from live import ANY_SITE
+from live import ANY_SITE, FA_TABS
 from page_input import body, whole
 from services import FAILURES, LimitReached
 
@@ -155,11 +155,36 @@ def add_board_routes(app, live, token, hub=None):
         live.notice(f"Deleted message #{message} from Telegram, a duplicate of #{row['duplicate']['of']}.")
         return web.json_response(live.state(live.seq - 1))
 
-    async def fa_done(request):
-        post = (await body(request)).get("post")
-        if not isinstance(post, str) or not post.isdigit():
+    async def fa_posts(request):
+        """The Fur Affinity post numbers a request names: one as "post", or several as "posts"."""
+        data = await body(request)
+        posts = data["posts"] if "posts" in data else [data.get("post")]
+        if not isinstance(posts, list) or not all(isinstance(post, str) and post.isdigit() for post in posts):
             raise web.HTTPBadRequest(text="post must be a Fur Affinity post number.")
-        await live.clear_done(live.mark_fa_done(post))
+        return posts
+
+    def fa_mark(state):
+        """What the browser script reports for a Fur Affinity post: you favorited it there, skipped it, or the
+        site no longer has it. The page skips several at once; their messages leave Telegram in the background."""
+        async def mark(request):
+            posts = await fa_posts(request)
+            changed = [message for post in posts for message in live.mark_fa_done(post, state)]
+            if len(posts) == 1:
+                await live.clear_done(changed)
+            else:
+                live.later(live.clear_done(changed))
+            return answer()  # the page's next poll brings the changed cards
+        return mark
+
+    async def fa_favorite(request):
+        added = live.favorite_on_fa(await fa_posts(request), f"#tg-fav={token}&auto=1")
+        live.notice(f"Favoriting {added} Fur Affinity {'post' if added == 1 else 'posts'} in your browser, "
+                    f"{FA_TABS} tabs at a time." if added else "None of those Fur Affinity posts is waiting.")
+        return answer()
+
+    async def fa_stop(_):
+        live.stop_fa()
+        live.notice("Stopped favoriting on Fur Affinity. The tabs still open finish what they do.")
         return answer()
 
     def chosen_match(data):
@@ -218,6 +243,10 @@ def add_board_routes(app, live, token, hub=None):
     app.router.add_post("/api/stop", stop)
     app.router.add_post("/api/choose", choose)
     app.router.add_post("/api/open-fa", open_fa)
-    app.router.add_post("/api/fa-done", fa_done)
+    app.router.add_post("/api/fa-done", fa_mark("already"))
+    app.router.add_post("/api/fa-skip", fa_mark("skipped"))
+    app.router.add_post("/api/fa-gone", fa_mark("gone"))
+    app.router.add_post("/api/fa-favorite", fa_favorite)
+    app.router.add_post("/api/fa-stop", fa_stop)
     app.router.add_post("/api/delete-duplicate", delete_duplicate)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)

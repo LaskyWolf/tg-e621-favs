@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copies, downloadedElsewhere, fetchDesktopColors, fetchHub, fetchState, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
+import { copies, downloadedElsewhere, faWaiting, fetchDesktopColors, fetchHub, fetchState, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -134,6 +134,16 @@ describe("searchNumber", () => {
     expect(searchNumber("42")).toBe("42");
     expect(searchNumber("cat")).toBeNull();
     expect(searchNumber("#")).toBeNull();
+  });
+});
+
+describe("faWaiting", () => {
+  it("names the Fur Affinity posts waiting, none once the picture is in your e621 favorites", () => {
+    const fa = { post: "9", via: "fluffle", score: 0.9, trusted: true, site: "furaffinity", state: "would_favorite" } as const;
+    const e621 = { post: "7", via: "fluffle", score: 0.9, trusted: true, state: "would_favorite" } as const;
+    expect(faWaiting({ ...row(1, 1, "would_favorite"), matches: [e621, fa] })).toEqual(["9"]);
+    expect(faWaiting({ ...row(1, 1, "already"), matches: [{ ...e621, state: "already" }, fa] })).toEqual([]);
+    expect(faWaiting({ ...row(1, 1, "skipped"), matches: [{ ...fa, state: "skipped" }] })).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 import asyncio
 import io
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -33,6 +34,7 @@ class FakeLive(live.Live):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
+        self.fa_queue, self.fa_tabs, self.fa_suffix, self.background = [], {}, "", set()
         self.forget_duplicates()
         self.total, self.done = 10, 0
         self.e621_posts = {}
@@ -703,6 +705,63 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("/api/fa-done", {"post": "70"})).status, 200)
         self.assertEqual(self.live.rows[70]["matches"][0]["state"], "already")
         self.assertEqual(self.live.rows[1]["matches"][0]["state"], "would_favorite")
+
+    def put_fa(self, message, post):
+        self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                       "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                       "matches": [{"post": post, "via": "fluffle", "score": 0.9, "trusted": True,
+                                    "site": "furaffinity", "state": "would_favorite"}]})
+
+    async def test_the_browser_script_reports_a_post_skipped_then_favorited_then_removed(self):
+        self.put_fa(71, "71")
+        self.assertEqual((await self.post("/api/fa-skip", {"post": "x"})).status, 400)
+        self.assertEqual((await self.post("/api/fa-skip", {"post": "71"})).status, 200)
+        self.assertEqual(self.live.rows[71]["matches"][0]["state"], "skipped")
+        # +Fav pressed after Skip: it is in your favorites after all.
+        self.assertEqual((await self.post("/api/fa-done", {"post": "71"})).status, 200)
+        self.assertEqual(self.live.rows[71]["matches"][0]["state"], "already")
+        # -Fav pressed on the site after that: you don't want it.
+        self.assertEqual((await self.post("/api/fa-skip", {"post": "71"})).status, 200)
+        self.assertEqual(self.live.rows[71]["matches"][0]["state"], "skipped")
+
+    async def test_picked_posts_open_ten_tabs_at_a_time_and_the_next_when_one_reports(self):
+        for number in range(12):
+            self.put_fa(100 + number, str(500 + number))
+        with mock.patch.object(live.webbrowser, "open_new_tab") as opened:
+            # "7" waits on e621, not on Fur Affinity, and "999" isn't on any card: neither opens.
+            posts = [str(500 + number) for number in range(12)] + ["7", "999", "500"]
+            self.assertEqual((await self.post("/api/fa-favorite", {"posts": posts})).status, 200)
+            self.assertEqual(opened.call_count, live.FA_TABS)
+            self.assertTrue(opened.call_args_list[0].args[0].endswith(f"/view/500/#tg-fav={TOKEN}&auto=1"))
+            self.assertEqual(self.live.state(0)["fa_left"], 12)
+            await self.post("/api/fa-done", {"post": "500"})
+            self.assertEqual(opened.call_count, live.FA_TABS + 1)
+            await self.post("/api/fa-gone", {"post": "501"})
+            self.assertEqual(self.live.rows[101]["matches"][0]["state"], "gone")
+            self.assertEqual(opened.call_count, 12)
+            self.assertEqual(self.live.state(0)["fa_left"], 10)
+            # A tab that never reports gives its place up.
+            self.live.fill_fa_tabs(now=time.monotonic() + live.FA_TAB_WAIT + 1)
+            self.assertEqual(self.live.state(0)["fa_left"], 0)
+            self.assertEqual((await self.post("/api/fa-favorite", {"posts": ["x"]})).status, 400)
+
+    async def test_stop_forgets_the_picked_posts_not_opened_yet(self):
+        for number in range(12):
+            self.put_fa(100 + number, str(500 + number))
+        with mock.patch.object(live.webbrowser, "open_new_tab") as opened:
+            await self.post("/api/fa-favorite", {"posts": [str(500 + number) for number in range(12)]})
+            await self.post("/api/fa-stop", {})
+            await self.post("/api/fa-done", {"post": "500"})
+        self.assertEqual(opened.call_count, live.FA_TABS)
+        self.assertEqual(self.live.state(0)["fa_left"], 0)
+
+    async def test_the_page_skips_several_fur_affinity_posts_at_once(self):
+        self.put_fa(100, "500")
+        self.put_fa(101, "501")
+        self.assertEqual((await self.post("/api/fa-skip", {"posts": ["500", "501"]})).status, 200)
+        await asyncio.gather(*self.live.background)
+        self.assertEqual([self.live.rows[m]["matches"][0]["state"] for m in (100, 101)], ["skipped", "skipped"])
+        self.assertEqual((await self.post("/api/fa-skip", {"posts": "500"})).status, 400)
 
     async def test_the_browser_script_can_be_installed_from_the_program(self):
         response = await self.client.get("/fa-autofav.user.js", headers=HOST)

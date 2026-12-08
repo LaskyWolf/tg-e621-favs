@@ -1,4 +1,4 @@
-import { downloadedElsewhere, hasNumber, kindOf, rowsFor, sortRows, zipped, type Kind, type Outcome, type Row, type Sort } from "./api";
+import { downloadedElsewhere, faWaiting, hasNumber, kindOf, rowsFor, sortRows, zipped, type Kind, type Outcome, type Row, type Sort } from "./api";
 
 export const number = new Intl.NumberFormat();
 
@@ -76,13 +76,17 @@ export interface View {
   kind: Kind;
   /** The number searched for; it overrides the tab and the type. */
   searched: string | null;
+  /** Picking Fur Affinity cards in To review: only cards with a Fur Affinity match waiting show. */
+  faPick?: boolean;
 }
 
 /** The cards the wall shows for `view`, in order. A search finds its message whatever the type. */
-export function visibleRows(rows: Row[], { filter, sort, kind, searched }: View, copiesOf: Map<number, number[]>): Row[] {
+export function visibleRows(rows: Row[], { filter, sort, kind, searched, faPick }: View,
+                            copiesOf: Map<number, number[]>): Row[] {
   if (searched) return sortRows(rows.filter((row) => hasNumber(row, searched)), sort, copiesOf);
   const ofKind = kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind);
-  return sortRows(rowsFor(ofKind, filter === "all" ? "all" : tabs[filter].outcomes), sort, copiesOf);
+  const shown = rowsFor(ofKind, filter === "all" ? "all" : tabs[filter].outcomes);
+  return sortRows(faPick ? shown.filter((row) => faWaiting(row).length > 0) : shown, sort, copiesOf);
 }
 
 /** What the zip bar counts in the shown cards. A duplicate of the same file isn't downloaded again, so it can't be
