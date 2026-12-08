@@ -157,17 +157,21 @@ function Found({ match, matches }: { match: Match; matches: Match[] }) {
 }
 
 /** A duplicate beside the older message's picture, larger, with what to do about it. */
-export function Compare({ mine, message, original, same, onDelete, onDifferent, onClose }: {
+export function Compare({ mine, message, original, same, checked = false, onDelete, onDifferent, onSame, onClose }: {
   /** The duplicate's own picture, as its card shows it. */
   mine: string;
   message: number;
   /** The older message that holds the same picture, or one like it. */
   original: number;
   same: boolean;
+  /** A look-alike you already called the same picture. */
+  checked?: boolean;
   /** Given while the duplicate can be deleted from Telegram. */
   onDelete?: () => void;
   /** Given for a look-alike still in Telegram: says it is another picture, so the cards are no longer linked. */
   onDifferent?: () => void;
+  /** Given for a look-alike still in Telegram: says it is the same picture, so it goes with the older card. */
+  onSame?: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -189,14 +193,20 @@ export function Compare({ mine, message, original, same, onDelete, onDifferent, 
         ✕
       </button>
       <p className={`compare-verdict compare-${same ? "same" : "alike"}`}>
-        {same ? (
+        {checked ? (
+          <>
+            <strong>The same picture, as you said.</strong> This copy goes from Telegram with message #{original}, once
+            you favorite or skip that one.
+          </>
+        ) : same ? (
           <>
             <strong>Same file.</strong> Message #{original} already holds this very picture, so this copy can go.
           </>
         ) : (
           <>
             <strong>They only look alike.</strong> Check the faces, colours, text and size. If anything differs, press
-            They are different: both stay, and the two cards are treated as unrelated from then on.
+            They are different: both stay, unrelated from then on. If they are the same, press They are the same:
+            nothing happens now, and this copy goes with message #{original} once you favorite or skip that one.
           </>
         )}
       </p>
@@ -235,6 +245,17 @@ export function Compare({ mine, message, original, same, onDelete, onDifferent, 
             }}
           >
             They are different
+          </button>
+        )}
+        {onSame && (
+          <button
+            title="Nothing happens now: this copy goes from Telegram with the older card once you favorite or skip it"
+            onClick={() => {
+              close();
+              onSame();
+            }}
+          >
+            They are the same
           </button>
         )}
         {same && onDelete && <button onClick={close}>Not now</button>}

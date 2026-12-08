@@ -33,6 +33,7 @@ class DuplicateLinks:
         self.originals = {}  # message → (not the same file, the message it copies), the smaller the better
         self.copied_by = {}  # message → the later messages it is the original of
         self.different = set()  # frozenset of two look-alike messages you checked are other pictures
+        self.called_same = {}  # message → the look-alikes you checked are the same picture, both ways
 
     def link_duplicates(self, row):
         """Notes in the row the oldest earlier message with the same picture, preferring the same file to a
@@ -82,9 +83,18 @@ class DuplicateLinks:
         self.different.add(frozenset((message, other)))
         self.relink(sorted({message, other}))
 
+    def set_same(self, message, other):
+        """Two look-alikes you compared are the same picture: the later one goes with the older card."""
+        self.called_same.setdefault(message, set()).add(other)
+        self.called_same.setdefault(other, set()).add(message)
+        self.relink(sorted({message, other}))
+
     def show_original(self, row):
         if original := self.originals.get(row["message"]):
             row["duplicate"] = {"of": original[1], "same": not original[0]}
+            older = self.rows.get(original[1], {})
+            if original[1] in self.called_same.get(row["message"], ()) and older.get("file") != row.get("file"):
+                row["duplicate"]["checked"] = True  # the same because you said so, not by its file
         else:
             row.pop("duplicate", None)
 
@@ -92,8 +102,9 @@ class DuplicateLinks:
         """The other messages with the same picture → True for the same Telegram file, False for one that
         only looks the same (it can also be a version of it, with other colors for example). A look-alike
         whose card found other posts on the same site is another picture, such as the next page of a set, and
-        so is one you compared and called different."""
+        so is one you compared and called different. One you called the same counts as the same file."""
         found = dict.fromkeys(self.by_file.get(row.get("file"), ()), True)
+        found.update(dict.fromkeys(self.called_same.get(row["message"], ()), True))
         for look in row.get("looks", ()):
             if plain(look):
                 continue

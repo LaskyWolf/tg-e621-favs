@@ -88,6 +88,7 @@ export default function App() {
                 onFind={view.onFind}
                 onDelete={actions.onDeleteDuplicate}
                 onDifferent={actions.onDifferent}
+                onSame={actions.onSame}
               />
             ))}
           </PagedGrid>

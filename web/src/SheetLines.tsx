@@ -56,7 +56,13 @@ function DuplicateLine({ row, original, same, zip, onFind, onCompare }: {
         picture
       )}
       <span>
-        {same ? <>Same file as {number}</> : <>Looks like {number}: it may be another version</>}
+        {row.duplicate?.checked ? (
+          <>Same picture as {number} (you checked): it goes with that card</>
+        ) : same ? (
+          <>Same file as {number}</>
+        ) : (
+          <>Looks like {number}: it may be another version</>
+        )}
         {zip && downloadedElsewhere(row) && ". Not downloaded again"}
         {onCompare && (
           <>

@@ -140,7 +140,8 @@ describe("Sheet", () => {
   it("compares a duplicate with the older message side by side, and deletes it from there", () => {
     const onDelete = vi.fn<(message: number, original: number, same: boolean) => void>();
     const onDifferent = vi.fn<(message: number) => void>();
-    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: false } }), { onDelete, onDifferent });
+    const onSame = vi.fn<(message: number) => void>();
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: false } }), { onDelete, onDifferent, onSame });
     fireEvent.click(button("Compare"));
     const dialog = screen.getByRole("dialog", { name: "Message 9 beside message 2" });
     expect(within(dialog).getByText("They only look alike.")).toBeTruthy();
@@ -148,6 +149,9 @@ describe("Sheet", () => {
     expect(within(dialog).getByAltText("The picture of message 2, larger").getAttribute("src")).toBe("/full/2");
     fireEvent.click(within(dialog).getByRole("button", { name: "They are different" }));
     expect(onDifferent).toHaveBeenCalledWith(9);
+    fireEvent.click(button("Compare"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "They are the same" }));
+    expect(onSame).toHaveBeenCalledWith(9);
     expect(onDelete).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(button("The picture of message 2"));  // the small picture opens it too
@@ -158,9 +162,18 @@ describe("Sheet", () => {
          { onDelete, onDifferent });
     fireEvent.click(button("Compare"));
     const done = screen.getByRole("dialog");
+    expect(within(done).queryByRole("button", { name: /They are/ })).toBeNull();
     expect(within(done).getByText("Same file.")).toBeTruthy();
     expect(within(done).queryByRole("button", { name: /Delete/ })).toBeNull();  // already gone from Telegram
     expect(within(done).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close"]);
+  });
+
+  it("says a look-alike you called the same goes with the older card", () => {
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true, checked: true } }),
+         { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+    expect(screen.getByText(/Same picture as/).textContent).toBe("Same picture as #2 (you checked): it goes with that card. Not downloaded again Compare");
+    fireEvent.click(button("Compare"));
+    expect(within(screen.getByRole("dialog")).getByText("The same picture, as you said.")).toBeTruthy();
   });
 
   it("lists the other messages, other matches, the closest miss, a failure and the notes", () => {

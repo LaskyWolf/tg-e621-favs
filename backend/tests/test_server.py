@@ -1090,6 +1090,28 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("duplicate", self.live.rows[71])
         self.assertEqual(self.live.rows[72]["duplicate"], {"of": 70, "same": False})
 
+    async def test_a_look_alike_called_the_same_goes_with_the_older_card_once_that_one_is_done(self):
+        self.live.client, self.live.delete_after = SimpleNamespace(is_connected=lambda: True), True
+        self.put_found(80, "photo:1", ["f0f0f0f0f0f0f0f0"], "500")  # already in your favorites
+        self.put_miss(81, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        self.put_miss(82, "photo:3", ["0f0f0f0f0f0f0f0f"])  # no match: it can't be favorited or skipped
+        self.put_miss(83, "photo:4", ["0f0f0f0f0f0f0f0e"])
+        storage.append_rows([{key: value for key, value in self.live.rows[m].items() if key != "seq"}
+                             for m in range(80, 84)])
+        self.assertEqual(self.live.leftover(), [80])  # nothing happens to a look-alike on its own
+        state = await (await self.post("/api/same", {"message": 81})).json()
+        await self.post("/api/same", {"message": 83})
+        self.assertEqual(state["rows"][0]["duplicate"], {"of": 80, "same": True, "checked": True})
+        self.assertEqual((await self.post("/api/same", {"message": 81})).status, 400)  # already the same
+        self.assertEqual(sorted(self.live.leftover()), [80, 81])  # 83 waits for 82
+        with mock.patch.object(pictures, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            await self.live.clear_done([80])
+        self.assertEqual([call.args[2] for call in clear.await_args_list], [80, 81])
+        self.live.rows.clear()
+        self.live.forget_duplicates()
+        self.live.load_history()  # the choice is remembered after a restart
+        self.assertTrue(self.live.rows[83]["duplicate"]["checked"])
+
     async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
         picture = test_favs.drawing()
 

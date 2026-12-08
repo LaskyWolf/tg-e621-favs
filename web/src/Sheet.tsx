@@ -194,6 +194,8 @@ interface Props {
   onDelete?: (message: number, original: number, same: boolean) => void;
   /** Says a look-alike is another picture: the two cards are no longer linked. */
   onDifferent?: (message: number) => void;
+  /** Says a look-alike is the same picture: it goes from Telegram with the older card. */
+  onSame?: (message: number) => void;
 }
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
@@ -222,7 +224,7 @@ function ExtraImages({ count }: { count: number }) {
 }
 
 export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
-                                pickFor = "download", alsoIn = [], onFind, onDelete, onDifferent }: Props) {
+                                pickFor = "download", alsoIn = [], onFind, onDelete, onDifferent, onSame }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -243,8 +245,10 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
           message={row.message}
           original={row.duplicate.of}
           same={row.duplicate.same}
+          checked={row.duplicate.checked}
           onDelete={duplicate && onDelete && (() => onDelete(row.message, duplicate.of, duplicate.same))}
           onDifferent={!row.duplicate.same && !row.deleted && onDifferent ? () => onDifferent(row.message) : undefined}
+          onSame={!row.duplicate.same && !row.deleted && onSame ? () => onSame(row.message) : undefined}
           onClose={() => setComparing(false)}
         />
       )}

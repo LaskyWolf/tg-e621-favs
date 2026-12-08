@@ -160,7 +160,7 @@ class Live(DuplicateLinks, Jobs):
 
     def load_mark(self, row):
         """A line that marks a card from before as deleted, as a GIF, with its looks, or as another picture than
-        a look-alike."""
+        a look-alike, or the same one."""
         if row.get("deleted"):
             self.set_deleted(row["message"])
         elif row.get("gif"):
@@ -169,6 +169,8 @@ class Live(DuplicateLinks, Jobs):
             self.set_looks(row["message"], row.get("file"), row["looks"])
         elif "different" in row:
             self.set_different(row["message"], row["different"])
+        elif "same_as" in row:
+            self.set_same(row["message"], row["same_as"])
         else:
             self.put(row)
 
@@ -198,6 +200,20 @@ class Live(DuplicateLinks, Jobs):
         """Saves that two look-alikes are other pictures, and unlinks them."""
         storage.append_rows([{"message": message, "different": other}])
         self.set_different(message, other)
+
+    def record_same(self, message, other):
+        """Saves that a look-alike is the same picture as the older card, which it then goes with."""
+        storage.append_rows([{"message": message, "same_as": other}])
+        self.set_same(message, other)
+
+    def finished(self, row):
+        """Whether a card's message is no longer needed in Telegram: its pictures are all in your favorites (or
+        skipped, when the chat choice says so), or you called it the same picture as an older card that is."""
+        if done_with(row["matches"], row.get("missed", 0), self.delete_skipped):
+            return True
+        duplicate = row.get("duplicate") or {}
+        older = self.rows.get(duplicate["of"]) if duplicate.get("checked") else None
+        return bool(older) and done_with(older["matches"], older.get("missed", 0), self.delete_skipped)
 
     def set_state(self, message, post, state, auto=False, site=ANY_SITE):
         row = self.rows.get(message)
@@ -270,12 +286,15 @@ class Live(DuplicateLinks, Jobs):
 
     async def clear_done(self, messages):
         """Deletes from Telegram the messages whose pictures are now all in your favorites (or skipped, when
-        the chat choice says so)."""
+        the chat choice says so), and the look-alikes you called the same as them."""
         if not self.delete_after:
             return
-        for message in messages:
+        # The look-alikes you called the same as one of these go with it.
+        followers = [other for other, row in self.rows.items()
+                     if (row.get("duplicate") or {}).get("checked") and row["duplicate"]["of"] in messages]
+        for message in [*messages, *followers]:
             row = self.rows.get(message)
-            if not row or row.get("deleted") or not done_with(row["matches"], row.get("missed", 0), self.delete_skipped):
+            if not row or row.get("deleted") or not self.finished(row):
                 continue
             try:
                 await self.delete_message(message)
@@ -286,8 +305,7 @@ class Live(DuplicateLinks, Jobs):
         """Messages already checked whose pictures are all in your favorites but that are still in Telegram."""
         if not self.delete_after:
             return []
-        return [message for message, row in self.rows.items()
-                if not row.get("deleted") and done_with(row["matches"], row.get("missed", 0), self.delete_skipped)]
+        return [message for message, row in self.rows.items() if not row.get("deleted") and self.finished(row)]
 
     async def show_in_telegram(self, message):
         """Replies to a saved message in its own chat, so tapping the quote in Telegram jumps to it.
