@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import io
 import json
 import random
@@ -215,7 +216,9 @@ class Log(unittest.TestCase):
 
     def test_a_log_that_cannot_be_written_never_stops_the_program(self):
         self.log.mkdir()  # a folder where the file should be
-        storage.log("still running")
+        with contextlib.redirect_stderr(io.StringIO()) as terminal:
+            storage.log("still running")
+        self.assertTrue(terminal.getvalue().startswith("Could not write log.txt:"))
 
 
 class Flow(unittest.TestCase):
