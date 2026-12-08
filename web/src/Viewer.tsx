@@ -156,6 +156,82 @@ function Found({ match, matches }: { match: Match; matches: Match[] }) {
   );
 }
 
+/** A duplicate beside the older message's picture, larger, with what to do about it. */
+export function Compare({ mine, message, original, same, onDelete, onClose }: {
+  /** The duplicate's own picture, as its card shows it. */
+  mine: string;
+  message: number;
+  /** The older message that holds the same picture, or one like it. */
+  original: number;
+  same: boolean;
+  /** Given while the duplicate can be deleted from Telegram. */
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModalZoom(dialog);
+  const close = () => dialog.current?.close();
+  return (
+    // As in the viewer: a click on the backdrop closes it, as Escape and the buttons do, and zoom is an extra.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events
+    <dialog
+      ref={dialog}
+      className="viewer viewer-compare"
+      aria-label={`Message ${message} beside message ${original}`}
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && close()}
+      onDoubleClick={toggleZoom}
+      onMouseMove={followPointer}
+    >
+      <button className="viewer-close" onClick={close} aria-label="Close">
+        ✕
+      </button>
+      <p className={`compare-verdict compare-${same ? "same" : "alike"}`}>
+        {same ? (
+          <>
+            <strong>Same file.</strong> Message #{original} already holds this very picture, so this copy can go.
+          </>
+        ) : (
+          <>
+            <strong>They only look alike.</strong> Check the faces, colours, text and size: if anything differs, it is
+            another version, so keep both.
+          </>
+        )}
+      </p>
+      <div className="viewer-pics">
+        <figure>
+          <span className="pic-frame">
+            <img src={large(mine)} alt={`The picture of message ${message}, larger`} />
+          </span>
+          <figcaption>This card · message #{message}</figcaption>
+        </figure>
+        <figure>
+          <span className="pic-frame">
+            <img src={`/full/${original}`} alt={`The picture of message ${original}, larger`} />
+          </span>
+          <figcaption>The older message #{original}</figcaption>
+        </figure>
+      </div>
+      <p className="compare-actions">
+        {onDelete && (
+          <>
+            <button
+              className="compare-delete"
+              onClick={() => {
+                close();
+                onDelete();
+              }}
+            >
+              Delete #{message} from Telegram
+            </button>
+            <button onClick={close}>{same ? "Not now" : "Keep both"}</button>
+          </>
+        )}
+      </p>
+    </dialog>
+  );
+}
+
 interface Props {
   mine?: string;
   match?: Match;

@@ -30,26 +30,40 @@ function dateOf(row: Row): string {
   return new Date(row.date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** The line on a duplicate's card: the older message's picture and number, to compare the two. `zip`: the card
- * is in a tab that downloads as a zip. */
-function DuplicateLine({ row, original, same, zip, onFind }: {
+/** The line on a duplicate's card: the older message's picture and number. The picture, or Compare, shows the two
+ * side by side. `zip`: the card is in a tab that downloads as a zip. */
+function DuplicateLine({ row, original, same, zip, onFind, onCompare }: {
   row: Row;
   original: number;
   same: boolean;
   zip: boolean;
   onFind?: (message: number) => void;
+  onCompare?: () => void;
 }) {
   const number = onFind ? (
     <button className="link" onClick={() => onFind(original)}>#{original}</button>
   ) : (
     `#${original}`
   );
+  const picture = <img src={`/thumb/${original}`} alt={`The picture of message ${original}`} loading="lazy" />;
   return (
     <p className="duplicate">
-      <img src={`/thumb/${original}`} alt={`The picture of message ${original}`} loading="lazy" />
+      {onCompare ? (
+        <button className="duplicate-pic" title="Shows the two pictures side by side" onClick={onCompare}>
+          {picture}
+        </button>
+      ) : (
+        picture
+      )}
       <span>
-        {same ? <>Same file as {number}</> : <>Looks like {number}: compare them, it may be another version</>}
+        {same ? <>Same file as {number}</> : <>Looks like {number}: it may be another version</>}
         {zip && downloadedElsewhere(row) && ". Not downloaded again"}
+        {onCompare && (
+          <>
+            {" "}
+            <button className="link" onClick={onCompare}>Compare</button>
+          </>
+        )}
       </span>
     </p>
   );
@@ -113,7 +127,7 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
 }
 
 /** The text of a card under its pictures. */
-export default function Lines({ row, found, alsoIn, leftOut, picking = false, onFind }: {
+export default function Lines({ row, found, alsoIn, leftOut, picking = false, onFind, onCompare }: {
   row: Row;
   found: Found;
   alsoIn: number[];
@@ -121,6 +135,8 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
   /** Picking Fur Affinity cards: an unpicked card isn't "left out of the download". */
   picking?: boolean;
   onFind?: (message: number) => void;
+  /** Shows a duplicate beside the older message's picture. */
+  onCompare?: () => void;
 }) {
   return (
     <div className="lines">
@@ -131,7 +147,7 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
         </p>
       )}
       {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
-                                       zip={row.outcome in zipped} onFind={onFind} />}
+                                       zip={row.outcome in zipped} onFind={onFind} onCompare={onCompare} />}
       {leftOut && !picking && <p>Left out of the download</p>}
       {picking && !leftOut && <p>Picked to favorite on FA</p>}
       <OtherMatches row={row} matches={found.matches} />

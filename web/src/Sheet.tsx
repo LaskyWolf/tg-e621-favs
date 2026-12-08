@@ -7,7 +7,7 @@ import type { Choice, Match, Outcome, Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
-import Viewer from "./Viewer";
+import Viewer, { Compare } from "./Viewer";
 
 const siteIcons: Record<string, string> = { e621: e621Icon, "Fur Affinity": faIcon, Twitter: xIcon, Bluesky: blueskyIcon };
 
@@ -122,6 +122,11 @@ function Choices({ message, matches, faPending, onChoose }: {
   );
 }
 
+/** The duplicate a card may still delete from Telegram, if any. */
+function deletable(row: Row) {
+  return row.deleted ? undefined : row.duplicate;
+}
+
 function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete }: {
   row: Row;
   found: Found;
@@ -130,7 +135,7 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
   onToggle?: (message: number) => void;
   onDelete?: (message: number, original: number, same: boolean) => void;
 }) {
-  const duplicate = row.deleted ? undefined : row.duplicate;
+  const duplicate = deletable(row);
   return (
     <footer className="foot">
       {main ? (
@@ -218,7 +223,9 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
                                 pickFor = "download", alsoIn = [], onFind, onDelete }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const found = foundOf(row);
+  const duplicate = deletable(row);
   const sticker = row.outcome;
 
   return (
@@ -228,7 +235,18 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />
       {viewing && <CardViewer row={row} matches={found.matches} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
-      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind} />
+      {comparing && row.duplicate && (
+        <Compare
+          mine={row.images[0]}
+          message={row.message}
+          original={row.duplicate.of}
+          same={row.duplicate.same}
+          onDelete={duplicate && onDelete && (() => onDelete(row.message, duplicate.of, duplicate.same))}
+          onClose={() => setComparing(false)}
+        />
+      )}
+      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
+             onCompare={row.images.length ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete} />
     </article>
   );
