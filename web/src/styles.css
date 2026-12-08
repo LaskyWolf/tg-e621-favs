@@ -460,8 +460,11 @@ main {
   filter: grayscale(1);
 }
 
-.sheet-left-out:hover {
-  opacity: 0.7;
+/* Pointing at a greyed sheet shows it in full colour, so it can be judged before picking it again. */
+.sheet-left-out:hover,
+.sheet-left-out:focus-within {
+  opacity: 1;
+  filter: none;
 }
 
 .batch {
