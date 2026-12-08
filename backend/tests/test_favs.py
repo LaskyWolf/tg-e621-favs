@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import io
 import json
 import random
@@ -215,7 +216,9 @@ class Log(unittest.TestCase):
 
     def test_a_log_that_cannot_be_written_never_stops_the_program(self):
         self.log.mkdir()  # a folder where the file should be
-        storage.log("still running")
+        with contextlib.redirect_stderr(io.StringIO()) as terminal:
+            storage.log("still running")
+        self.assertTrue(terminal.getvalue().startswith("Could not write log.txt:"))
 
 
 class Flow(unittest.TestCase):
@@ -1096,6 +1099,23 @@ class Keeping(unittest.TestCase):
         with self.assertRaises(OSError):
             self.clear(message(5))
         self.assertEqual(self.deleted, [])
+
+    def test_an_unreadable_image_goes_once_its_original_is_kept(self):
+        self.assertTrue(self.clear(message(5, data=b"not a picture")))
+        self.assertEqual((storage.KEPT / "originals" / "5.jpg").read_bytes(), b"not a picture")
+        self.assertFalse((storage.KEPT / "5.jpg").exists())
+        self.assertEqual(self.deleted, [5])
+
+    def test_a_video_stays_when_its_picture_cannot_be_read(self):
+        async def download_media(_, thumb=None):
+            return b"not a picture"
+
+        video = SimpleNamespace(id=5, file=SimpleNamespace(mime_type="video/mp4", size=10), media=None,
+                                download_media=download_media)
+        with self.assertRaisesRegex(OSError, "^its picture can't be read$"):
+            self.clear(video)
+        self.assertEqual(self.deleted, [])
+        self.assertFalse((storage.KEPT / "originals").exists())
 
 
 
