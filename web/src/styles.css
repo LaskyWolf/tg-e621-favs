@@ -463,7 +463,7 @@ main {
 
 /* Pointing at a greyed sheet shows it in full colour, so it can be judged before picking it again. */
 .sheet-left-out:hover,
-.sheet-left-out:focus-within {
+.sheet-left-out:has(:focus-visible) {
   opacity: 1;
   filter: none;
 }

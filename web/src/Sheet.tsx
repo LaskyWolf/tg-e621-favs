@@ -140,11 +140,13 @@ function KeepButton({ row, onKeep }: { row: Row; onKeep: (message: number, kept:
   );
 }
 
+/** A video or GIF: only one frame of it is kept when its message is deleted. */
+const isMoving = (row: Row) => row.source === "video" || row.source === "gif";
+
 /** The duplicate a card may still delete from Telegram, if any. Only a frame of a video is kept, so a video that
  * merely looks like another isn't offered for deleting. */
 function deletable(row: Row) {
-  const moving = row.source === "video" || row.source === "gif";
-  return row.deleted || row.kept || (moving && !row.duplicate?.same) ? undefined : row.duplicate;
+  return row.deleted || row.kept || (isMoving(row) && !row.duplicate?.same) ? undefined : row.duplicate;
 }
 
 function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete, onKeep }: {
@@ -191,7 +193,7 @@ function CardViewer({ row, matches, faPending, onChoose, onClose }: {
   onChoose: OnChoose;
   onClose: () => void;
 }) {
-  const moving = row.source === "video" || row.source === "gif";
+  const moving = isMoving(row);
   return (
     <Viewer
       mine={row.images[0]}
@@ -281,9 +283,10 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
           original={row.duplicate.of}
           same={row.duplicate.same}
           checked={row.duplicate.checked}
+          moving={isMoving(row)}
           onDelete={duplicate && onDelete && (() => onDelete(row.message, duplicate.of, duplicate.same))}
           onDifferent={!row.duplicate.same && !row.deleted && onDifferent ? () => onDifferent(row.message) : undefined}
-          onSame={!row.duplicate.same && !row.deleted && onSame ? () => onSame(row.message) : undefined}
+          onSame={!row.duplicate.same && !row.deleted && !isMoving(row) && onSame ? () => onSame(row.message) : undefined}
           onClose={() => setComparing(false)}
         />
       )}

@@ -194,6 +194,9 @@ def add_board_routes(app, live, token, port, hub=None):
         """A look-alike you compared is the same picture: it goes from Telegram with the older card."""
         message = (await body(request)).get("message")
         older, before = look_alike(message), live.seq
+        if live.rows[message].get("source") in MOVING:
+            raise web.HTTPBadRequest(text="Only a frame of a video is kept, so two videos can't be called the same "
+                                          "from their pictures.")
         live.record_same(message, older)
         return web.json_response(live.state(before))
 

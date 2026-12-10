@@ -239,7 +239,7 @@ function Found({ match, matches }: { match: Match; matches: Match[] }) {
 }
 
 /** A duplicate beside the older message's picture, larger, with what to do about it. */
-export function Compare({ mine, message, original, same, checked = false, onDelete, onDifferent, onSame, onClose }: {
+export function Compare({ mine, message, original, same, checked = false, moving = false, onDelete, onDifferent, onSame, onClose }: {
   /** The duplicate's own picture, as its card shows it. */
   mine: string;
   message: number;
@@ -248,6 +248,8 @@ export function Compare({ mine, message, original, same, checked = false, onDele
   same: boolean;
   /** A look-alike you already called the same picture. */
   checked?: boolean;
+  /** A video or GIF: the two pictures are one frame each, too little to call them the same. */
+  moving?: boolean;
   /** Given while the duplicate can be deleted from Telegram. */
   onDelete?: () => void;
   /** Given for a look-alike still in Telegram: says it is another picture, so the cards are no longer linked. */
@@ -283,6 +285,11 @@ export function Compare({ mine, message, original, same, checked = false, onDele
         ) : same ? (
           <>
             <strong>Same file.</strong> Message #{original} already holds this very picture, so this copy can go.
+          </>
+        ) : moving ? (
+          <>
+            <strong>They only look alike.</strong> These are single frames of two videos, so neither can go because of
+            them. If they differ, press They are different: both stay, unrelated from then on.
           </>
         ) : (
           <>

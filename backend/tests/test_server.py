@@ -1184,6 +1184,16 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(duplicates, {30: None, 31: {"of": 30, "same": True}, 32: {"of": 30, "same": False},
                                       33: None, 34: None})
 
+    async def test_a_video_that_only_looks_alike_cannot_be_called_the_same(self):
+        # Only a frame of a deleted video is kept, so a video must never go because of what one frame looks like.
+        self.put_miss(60, "document:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(61, "document:2", ["f0f0f0f0f0f0f0f1"])
+        for message in (60, 61):
+            self.live.rows[message]["source"] = "video"
+        response = await self.post("/api/same", {"message": 61})
+        self.assertEqual(response.status, 400)
+        self.assertEqual(self.live.rows[61]["duplicate"], {"of": 60, "same": False})
+
     def put_found(self, message, file, looks, *posts):
         """A card that found these posts, each "post" for e621 or "fa:post" for Fur Affinity."""
         row = {"message": message, "date": None, "apply": False, "source": "photo",

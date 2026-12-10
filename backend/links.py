@@ -40,7 +40,7 @@ def tweet_id(url):
 def text_of(message):
     """{"text", "links"} of a Telegram message: its text, and every link Telegram marked in it."""
     return {"text": getattr(message, "message", None) or "",
-            "links": links(message) if getattr(message, "entities", None) else []}
+            "links": list(dict.fromkeys(links(message))) if getattr(message, "entities", None) else []}
 
 
 def links(message):

@@ -199,6 +199,16 @@ describe("Sheet", () => {
     expect(within(done).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close"]);
   });
 
+  it("never offers to call a video the same as its look-alike, since only a frame of it is kept", () => {
+    show(row(9, "no_match", { source: "video", images: ["/thumb/9"], duplicate: { of: 2, same: false } }),
+         { onDifferent: vi.fn<(message: number) => void>(), onSame: vi.fn<(message: number) => void>() });
+    fireEvent.click(button("Compare"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "They are different" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "They are the same" })).toBeNull();
+    expect(dialog.textContent).not.toContain("press They are the same");
+  });
+
   it("says a look-alike you called the same goes with the older card", () => {
     show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true, checked: true } }),
          { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
