@@ -95,6 +95,9 @@ class Live(DuplicateLinks, Jobs):
         self.sauce = SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
+        # The last pictures read from Telegram as they are, so a card's small and large copies come from one download,
+        # and the reads under way, so two requests for one picture share it.
+        self.sent_pictures, self.reading_pictures = LimitedDict(FULL_CACHE), {}
         self.notices = []  # before the files are read, since a damaged line in them is reported here
         self.previews = {}
         self.load_previews()

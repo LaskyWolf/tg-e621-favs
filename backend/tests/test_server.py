@@ -32,6 +32,7 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
+        self.sent_pictures, self.reading_pictures = {}, {}
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
         self.fa_queue, self.fa_tabs, self.fa_suffix, self.background = [], {}, "", set()
@@ -315,6 +316,37 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/thumb/5", headers=HOST)
         self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
         self.assertEqual(await response.read(), first)
+
+    async def test_a_cards_small_and_large_pictures_come_from_one_download_even_when_asked_together(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (2000, 1000), "red").save(out, "JPEG")
+        downloads = []
+        go = asyncio.Event()
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    downloads.append(ids)
+                    await go.wait()
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        asked = [asyncio.ensure_future(self.client.get(address, headers=HOST))
+                 for address in ("/thumb/5", "/full/5", "/full/5")]
+        await asyncio.sleep(0.05)
+        go.set()
+        sizes = []
+        for response in await asyncio.gather(*asked):
+            with pictures.Image.open(io.BytesIO(await response.read())) as picture:
+                sizes.append(picture.size)
+        self.assertEqual(sizes, [(240, 120), (1600, 800), (1600, 800)])
+        self.live.full = {}
+        self.assertEqual((await self.client.get("/full/5", headers=HOST)).status, 200)
+        self.assertEqual(downloads, [5])
+        self.assertEqual(self.live.reading_pictures, {})
 
     async def test_a_small_picture_that_cannot_be_kept_on_disk_still_shows(self):
         out = io.BytesIO()

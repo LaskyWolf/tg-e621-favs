@@ -241,8 +241,8 @@ class TelegramPictures(BoardCase):
             response = await self.get(path)
             self.assertEqual((response.status, response.content_type), (200, "image/jpeg"), path)
             self.assertEqual(Image.open(io.BytesIO(await response.read())).format, "JPEG")
-        self.assertEqual(asked, [1, 1, 2])  # the thumbnail of 1 came from the cache the second time
-        self.assertEqual(downloads, [None, None, -1])  # a video gives its preview picture, not the video
+        self.assertEqual(asked, [1, 2])  # the large picture of 1 came from the same download as its thumbnail
+        self.assertEqual(downloads, [None, -1])  # a video gives its preview picture, not the video
 
     async def test_a_message_without_a_picture_has_none_to_show(self):
         self.telegram({3: "application/pdf"})
