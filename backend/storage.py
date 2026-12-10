@@ -89,6 +89,22 @@ def refused_posts(results_path=DEFAULT):
     return refused
 
 
+def kept_messages(results_path=DEFAULT):
+    """The messages you keep in Telegram, read from results_path, so a terminal --apply never deletes them."""
+    results_path = RESULTS if results_path is DEFAULT else results_path
+    kept = set()
+    if not results_path.exists():
+        return kept
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            if "kept" in row:
+                (kept.add if row["kept"] else kept.discard)(row["message"])
+        except (ValueError, KeyError, TypeError):
+            continue  # a damaged line; the page reports these
+    return kept
+
+
 def note_choice(refused, matches, choice):
     """Updates `refused` with one choice among a message's (site, post) matches."""
     for site, post in matches:

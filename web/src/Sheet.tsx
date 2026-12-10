@@ -195,7 +195,8 @@ function CardViewer({ row, matches, faPending, onChoose, onClose }: {
       video={moving && !row.deleted ? row.message : undefined}
       gone={moving && row.deleted}
       message={row.message}
-      actions={<Choices message={row.message} matches={matches} faPending={faPending} onChoose={onChoose} inViewer />}
+      actions={row.kept ? undefined : <Choices message={row.message} matches={matches} faPending={faPending}
+                                              onChoose={onChoose} inViewer />}
       onClose={onClose}
     />
   );

@@ -50,7 +50,11 @@ async def check_here(args):
             if position:
                 print(f"Continuing after message {position}")
 
+            kept = storage.kept_messages()
+
             async def delete(number):
+                if number in kept:  # you pressed Keep on its card
+                    return
                 await clear_message(client, chat, number)
                 storage.record_deleted(number)
                 print(f"message {number}: deleted from {name}")

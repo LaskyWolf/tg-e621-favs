@@ -152,6 +152,8 @@ describe("Sheet", () => {
     show(row(5, "kept", { kept: true, matches: [e621("7")], duplicate: { of: 2, same: true } }), { onKeep, onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
     expect(choices()).toEqual([]);
     expect(screen.getByText("Kept in Telegram")).toBeTruthy();
+    fireEvent.click(button(/pictures of message 5 larger/));
+    expect(choices()).toEqual([]);  // nor in the large view
     expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
     fireEvent.click(button("Put back"));
     expect(onKeep).toHaveBeenCalledWith(5, false);

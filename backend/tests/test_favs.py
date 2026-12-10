@@ -736,6 +736,13 @@ class Flow(unittest.TestCase):
         self.results.write_text("\n".join(map(json.dumps, lines)) + "\n", encoding="utf-8")
         self.assertEqual(storage.refused_posts(self.results), {("furaffinity", "7"): "skipped"})
 
+    def test_kept_messages_reads_the_last_keep_of_each_message(self):
+        lines = [{"message": 1, "kept": True}, {"message": 2, "kept": True}, {"message": 2, "kept": False},
+                 {"message": 3, "matches": [], "kept": True}]
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\nnot json\n", encoding="utf-8")
+        self.assertEqual(storage.kept_messages(self.results), {1, 3})
+        self.assertEqual(storage.kept_messages(self.results.with_name("missing.jsonl")), set())
+
     def test_the_terminal_names_a_post_turned_down_before(self):
         self.go(self.scored(500), [message(1)], apply=True, remember=False, refused={(None, "7"): "skipped"})
         with mock.patch("builtins.print") as printed:
