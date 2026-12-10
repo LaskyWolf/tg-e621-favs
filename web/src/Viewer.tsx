@@ -9,6 +9,16 @@ function large(src: string): string {
   return src.replace("?name=small", "?name=large");
 }
 
+/** The pictures a card's viewer shows first: the large copy of yours and of what it found. */
+export function largePictures(mine: string | undefined, match: Match | undefined, matches: Match[]): string[] {
+  return [...(mine ? [large(mine)] : []), ...(match ? [picturesOf(match, matches, true)[0].src] : [])];
+}
+
+/** Starts fetching the next card's large pictures, so its viewer opens without waiting for them. */
+function fetchNext(dialog: HTMLDialogElement | null) {
+  for (const src of JSON.parse(neighbour(dialog, 1)?.dataset.large ?? "[]") as string[]) new Image().src = src;
+}
+
 /** Magnifies every picture in the viewer by `scale` (1 to 8; 1 resets) around the point under the pointer, so
  * both pictures show the same spot side by side. */
 function zoomAt(event: { target: EventTarget | null; clientX: number; clientY: number }, scale: number) {
@@ -210,6 +220,7 @@ interface Props {
 export default function Viewer({ mine, match, matches = [], video, gone = false, message, actions, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
+  useEffect(() => fetchNext(dialog.current), []);
   return (
     // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
     // extras on top of the buttons.
