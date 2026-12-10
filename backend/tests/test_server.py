@@ -899,6 +899,22 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted.report(dict(second, matches=[dict(second["matches"][0])]))  # checked again
         self.assertEqual(restarted.rows[2]["chosen"], chosen[2])
 
+    async def test_a_card_the_check_favorited_takes_its_place_among_the_choices_when_it_was_checked(self):
+        def card(message, state):
+            return {"message": message, "date": None, "apply": True, "outcome": state, "source": "photo",
+                    "images": [], "closest": None, "missed": 0, "notes": [], "chosen": 999,
+                    "matches": [{"post": str(message), "via": "fluffle", "score": 0.95, "trusted": True,
+                                 "state": state}]}
+
+        storage.append_rows([card(5, "favorited"), card(6, "would_favorite"),
+                             {"message": 6, "post": "6", "state": "skipped"}, card(7, "favorited"),
+                             card(5, "favorited")])  # message 5 checked again later
+        restarted = FakeLive()
+        restarted.load_history()
+        self.assertEqual([restarted.rows[message].get("chosen") for message in (1, 5, 6, 7)], [None, 1, 2, 3])
+        restarted.report(card(8, "already"))  # found by a running check
+        self.assertEqual(restarted.rows[8]["chosen"], 4)
+
     async def test_gifs_saved_as_videos_are_marked_once_and_stay_marked_after_a_restart(self):
         for message in (2, 3, 4):
             self.live.put({**self.live.rows[1], "message": message, "source": "video"})

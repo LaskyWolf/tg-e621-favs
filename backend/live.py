@@ -70,7 +70,8 @@ class Live(DuplicateLinks, Jobs):
 
     fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
     # Counts the choices made, in the order results.jsonl keeps them: a card's "chosen" is the count at its last one,
-    # so the page can put the latest choices first, the older ones too.
+    # so the page can put the latest choices first, the older ones too. A check that favorites a card, or finds it
+    # already favorited or skipped, counts as a choice too.
     choices = 0
 
     chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
@@ -157,6 +158,7 @@ class Live(DuplicateLinks, Jobs):
         elif row.get("gifs_marked"):
             self.gifs_marked = True
         elif "matches" in row:  # a whole card, which can carry "deleted" and "gif" too
+            self.number_decided(row)
             self.put(row)
         else:
             self.load_mark(row)
@@ -188,7 +190,18 @@ class Live(DuplicateLinks, Jobs):
         self.link_duplicates(row)
 
     def report(self, row):
+        self.number_decided(row)
         self.put(row)
+
+    def number_decided(self, row):
+        """Gives a card the check decided, such as one it favorited, its place among the choices, unless the message
+        already has one. A number saved in results.jsonl counted another run, so it is never used."""
+        row.pop("chosen", None)
+        if "chosen" in self.rows.get(row["message"], {}):
+            return
+        if any(found.get("state", "would_favorite") != "would_favorite" for found in row.get("matches", ())):
+            self.choices += 1
+            row["chosen"] = self.choices
 
     def set_looks(self, message, file, looks):
         row = self.rows.get(message)
