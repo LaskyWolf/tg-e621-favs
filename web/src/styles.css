@@ -940,6 +940,12 @@ button.pics:disabled {
   border-radius: var(--radius);
 }
 
+/* A column: the pictures take the room the buttons below them leave. */
+.viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
 .viewer::backdrop {
   background: rgba(0, 0, 0, 0.8);
 }
@@ -975,7 +981,45 @@ button.pics:disabled {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--space-5);
-  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The card's choices under the pictures, light pen on the dark viewer. */
+.viewer-actions .choices {
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+.viewer-actions .pen:not(.pen-favorite) {
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.viewer-actions .pen:not(.pen-favorite):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--text-muted);
+}
+
+/* Previous and next card, at the middle of each side. */
+.viewer-step {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  min-height: 64px;
+  padding: 0;
+  font-size: 28px;
+  line-height: 1;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.viewer-step-before {
+  left: var(--space-1);
+}
+
+.viewer-step-after {
+  right: var(--space-1);
 }
 
 .viewer-one {

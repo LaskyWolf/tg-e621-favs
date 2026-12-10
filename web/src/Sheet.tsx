@@ -93,11 +93,13 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
   return texts[action];
 }
 
-function Choices({ message, matches, faPending, onChoose }: {
+function Choices({ message, matches, faPending, onChoose, inViewer = false }: {
   message: number;
   matches: Match[];
   faPending: boolean;
   onChoose: OnChoose;
+  /** In the large view, a favorite or skip also opens the next card there. */
+  inViewer?: boolean;
 }) {
   return (
     <span className="choices">
@@ -111,6 +113,7 @@ function Choices({ message, matches, faPending, onChoose }: {
               className={`pen pen-${action}`}
               disabled={faPending && onFa(m)}
               title={title}
+              data-next={inViewer && action !== "undo" ? "" : undefined}
               onClick={() => onChoose(message, m.post, m.site, action)}
             >
               {label}
@@ -155,8 +158,15 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
   );
 }
 
-/** The viewer of a card. A saved video plays, unless it was deleted from Telegram. */
-function CardViewer({ row, matches, onClose }: { row: Row; matches: Match[]; onClose: () => void }) {
+/** The viewer of a card, with the card's choices. A saved video plays, unless it was deleted from Telegram. A
+ * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view. */
+function CardViewer({ row, matches, faPending, onChoose, onClose }: {
+  row: Row;
+  matches: Match[];
+  faPending: boolean;
+  onChoose: OnChoose;
+  onClose: () => void;
+}) {
   const moving = row.source === "video" || row.source === "gif";
   return (
     <Viewer
@@ -166,6 +176,7 @@ function CardViewer({ row, matches, onClose }: { row: Row; matches: Match[]; onC
       video={moving && !row.deleted ? row.message : undefined}
       gone={moving && row.deleted}
       message={row.message}
+      actions={<Choices message={row.message} matches={matches} faPending={faPending} onChoose={onChoose} inViewer />}
       onClose={onClose}
     />
   );
@@ -226,7 +237,8 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
       <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />
-      {viewing && <CardViewer row={row} matches={found.matches} onClose={() => setViewing(false)} />}
+      {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
+                              onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete} />

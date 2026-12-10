@@ -238,6 +238,7 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 - **Press:** a sticker presses on (scale 1.5 and -14deg to rest, 380ms, overshoot easing `--ease-press`) only when an outcome arrives after page load. Each message and outcome pair presses once per tab, so filtering, "Show older" or "Show more" does not replay it.
 - **Peel:** on a fresh undo the mark turns from a red, rotated ring to the grey ring (380ms, `--ease-out`).
 - **Viewer zoom:** in the larger view, a double-click magnifies both pictures 3x around the pointer, and a second one resets them. Ctrl + wheel or a touchpad pinch zooms between 1x and 8x. Moving the pointer looks around the magnified pictures, and both always show the same spot.
+- **Viewer controls:** the card's choice buttons sit centred under the pictures, drawn light on the dark viewer, with Favorite still red. A favorite or skip there opens the next card; an undo stays. Narrow ‹ and › buttons sit at the middle of the left and right edges, each shown only when there is a card that way.
 - **Reduced motion:** press and peel are off, a hovered sheet straightens without moving, the progress bar does not animate, and a loading picture shows a still dot instead of the spinner.
 
 ### Loading picture
