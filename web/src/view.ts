@@ -22,6 +22,18 @@ export type ZipTab = keyof typeof zipped;
 export const zipTabsOf = (filter: Filter) =>
   filter === "all" ? [] : tabs[filter].outcomes.filter((o): o is ZipTab => o in zipped);
 
+// The outcomes whose cards all come with the page, however old: the program sends them so they can be reviewed
+// or downloaded. Of the others only the newest come along.
+const sentWhole: readonly string[] = ["would_favorite", "twitter", "no_match", "downloaded", "kept"];
+
+/** The cards the page must ask for before it can show this view whole: "all", some outcomes, or null for none.
+ * All only needs every card once a type or an order picks among them; until then it shows the newest. */
+export function missingFor(filter: Filter, sort: Sort, kind: Kind): "all" | Outcome[] | null {
+  if (filter === "all") return sort !== "usual" || kind !== "all" ? "all" : null;
+  const { outcomes } = tabs[filter];
+  return outcomes.every((outcome) => sentWhole.includes(outcome)) ? null : outcomes;
+}
+
 export const SORT_KEY = "sort";
 export const sorts: [Sort, string][] = [
   ["usual", "Usual order"],

@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { copies, findRows, mergeRows, messageOf, searchNumber, type Kind, type Row, type Sort } from "./api";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { copies, fetchTabRows, findRows, mergeRows, messageOf, searchNumber, type Kind, type Outcome, type Row,
+         type Sort } from "./api";
 import { usePaging } from "./usePaging";
-import { KIND_KEY, kinds, LEFT_OUT_KEY, remember, saved, savedLeftOut, SORT_KEY, sorts, visibleRows,
+import { KIND_KEY, kinds, LEFT_OUT_KEY, missingFor, remember, saved, savedLeftOut, SORT_KEY, sorts, visibleRows,
          type Filter } from "./view";
 
 /** The cards picked to favorite on Fur Affinity; forgotten on reload, since the board changes meanwhile. */
@@ -35,8 +36,42 @@ export function useLeftOut() {
   return { leftOut, keepLeftOut, onToggle };
 }
 
+/** Asks the program, once each, for the cards a view lacks (see missingFor) and adds them to `rows`. `key` names
+ * them: "all", or the outcomes joined by commas, or null when nothing is missing. `loading` is true until they
+ * are in, unless asking failed; `complete` is true once the page holds every card the view can show. */
+function useMissing(key: string | null, filter: Filter, setRows: Dispatch<SetStateAction<Row[]>>,
+                    setError: (error: string | null) => void) {
+  const [loaded, setLoaded] = useState<ReadonlySet<string>>(() => new Set());
+  const [failed, setFailed] = useState<string | null>(null);
+  const covered = key === null || loaded.has("all") || loaded.has(key);
+  useEffect(() => {
+    if (covered || key === null) return;
+    let current = true;
+    fetchTabRows(key === "all" ? "all" : (key.split(",") as Outcome[])).then(
+      (found) => {
+        // Kept even when the view changed meanwhile: the cards belong on the board all the same.
+        setRows((rows) => [...mergeRows(rows, found)].sort((a, b) => a.seq - b.seq));
+        setLoaded((done) => new Set(done).add(key));
+      },
+      (problem: unknown) => {
+        if (!current) return;
+        setFailed(key);
+        setError(messageOf(problem));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [covered, key, setRows, setError]);
+  return {
+    loading: !covered && failed !== key,
+    complete: loaded.has("all") || (key === null ? filter !== "all" : loaded.has(key)),
+  };
+}
+
 /** Which cards the wall shows: the tab, order and type chosen, or a search by number, a page at a time. A search
- * also asks the program for cards too old to have come with the page, and adds them to `rows`. */
+ * also asks the program for cards too old to have come with the page, and adds them to `rows`, and so does a view
+ * that needs them, such as Favorited or All of one type. */
 export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, setError: (error: string | null) => void) {
   const [filter, setFilter] = useState<Filter>("all");
   const [picking, setPicking] = useState(false);
@@ -45,6 +80,9 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState<string | null>(null);
 
+  const missing = searched ? null : missingFor(filter, sort, kind);
+  const { loading, complete } = useMissing(missing === "all" ? "all" : missing?.join(",") ?? null, filter, setRows,
+                                           setError);
   const copiesOf = useMemo(() => copies(rows), [rows]);
   const faPick = picking && filter === "would_favorite" && !searched;
   const visible = useMemo(
@@ -105,5 +143,5 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
     },
   };
 
-  return { filter, sort, kind, query, searched, faPick, copiesOf, visible, paging, ...handlers };
+  return { filter, sort, kind, query, searched, faPick, copiesOf, visible, paging, loading, complete, ...handlers };
 }

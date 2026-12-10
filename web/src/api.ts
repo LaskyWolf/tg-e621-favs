@@ -131,6 +131,14 @@ export async function findRows(wanted: string): Promise<Row[]> {
   return ((await response.json()) as { rows: Row[] }).rows;
 }
 
+/** Every card with one of `outcomes`, or every card for "all", however old: the page only comes with the newest. */
+export async function fetchTabRows(outcomes: "all" | readonly Outcome[]): Promise<Row[]> {
+  const wanted = outcomes === "all" ? "all" : outcomes.join(",");
+  const response = await fetch(`/api/rows?outcomes=${encodeURIComponent(wanted)}`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return ((await response.json()) as { rows: Row[] }).rows;
+}
+
 /** `done`: a Fur Affinity post you favorited yourself on the site. */
 export type Choice = "favorite" | "skip" | "undo" | "done";
 

@@ -516,6 +516,21 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.live.rows[2]["deleted"])
         self.assertEqual(self.live.leftover(), [])
 
+    async def test_a_tab_gets_every_card_with_its_outcomes_however_old(self):
+        with mock.patch.object(live, "FIRST_PAGE", 1):
+            for message, outcome in ((2, "favorited"), (3, "skipped"), (4, "already"), (5, "no_match")):
+                self.live.put({"message": message, "date": None, "apply": True, "outcome": outcome, "source": "photo",
+                               "images": [], "closest": None, "missed": 0, "notes": [], "matches": []})
+                self.live.rows[message]["outcome"] = outcome
+            first = (await (await self.client.get("/api/state", headers=HOST)).json())["rows"]
+            self.assertNotIn(2, [row["message"] for row in first])  # too old to come with the page
+        found = await (await self.client.get("/api/rows?outcomes=favorited,already", headers=HOST)).json()
+        self.assertEqual([row["message"] for row in found["rows"]], [2, 4])
+        every = await (await self.client.get("/api/rows?outcomes=all", headers=HOST)).json()
+        self.assertEqual([row["message"] for row in every["rows"]], [1, 2, 3, 4, 5])
+        none = await (await self.client.get("/api/rows?outcomes=", headers=HOST)).json()
+        self.assertEqual(none["rows"], [])
+
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
         self.assertEqual([row["message"] for row in found["rows"]], [1])

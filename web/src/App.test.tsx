@@ -157,13 +157,49 @@ describe("App", () => {
 
   it("shows a tab's cards, and says when a tab is empty", async () => {
     program(state({ rows: [row(1, "would_favorite", { matches: [match("7")] }), row(2, "no_match")] },
-                  { would_favorite: 1, no_match: 1, skipped: 1 }));
+                  { would_favorite: 1, no_match: 1, skipped: 1 }), { "/api/rows": json({ rows: [] }) });
     render(<App />);
     await screen.findAllByRole("article");
     fireEvent.click(tab("Manual review"));
     expect(sheets()).toEqual(["Message 2: No match"]);
     fireEvent.click(tab("Skipped"));
-    expect(screen.getByText("Nothing marked “Skipped” among the 2 shown.")).toBeTruthy();
+    expect(await screen.findByText("Nothing marked “Skipped” among the 2 shown.")).toBeTruthy();
+  });
+
+  it("asks once for the older cards of a tab, or of All once a type or an order picks among them", async () => {
+    const old = (message: number, outcome: Row["outcome"], extra: Partial<Row> = {}) =>
+      row(message, outcome, { seq: message, ...extra });
+    const fetch = program(state({ rows: [old(10, "no_match", { source: "video" })], history: 30 },
+                                 { no_match: 1, favorited: 1, already: 1, would_favorite: 1, skipped: 1 }), {
+      "/api/rows?outcomes=favorited%2Calready": json({ rows: [old(3, "favorited"), old(1, "already")] }),
+      "/api/rows?outcomes=all": json({ rows: [old(2, "skipped", { source: "video" }), old(1, "already")] }),
+    });
+    render(<App />);
+    await screen.findAllByRole("article");
+    expect(screen.getByText(/Showing the newest 1 of 30/)).toBeTruthy();
+    fireEvent.click(tab("Favorited"));
+    expect(screen.getByRole("status").textContent).toBe("Loading the older cards…");
+    await waitFor(() => expect(sheets()).toEqual(["Message 3: Favorited", "Message 1: Already in favorites"]));
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+    fireEvent.click(tab("To review"));
+    fireEvent.click(tab("Favorited"));
+    fireEvent.click(tab("All"));
+    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "video" } });
+    await waitFor(() => expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]));
+    fireEvent.click(tab("Skipped"));  // already in with every card
+    const asked = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/rows"));
+    expect(asked).toEqual(["/api/rows?outcomes=favorited%2Calready", "/api/rows?outcomes=all"]);
+  });
+
+  it("says so when the older cards don't come", async () => {
+    program(state({ rows: [row(1)] }, { no_match: 1, failed: 1 }), {
+      "/api/rows": new Response("The program is busy", { status: 503 }),
+    });
+    render(<App />);
+    await screen.findAllByRole("article");
+    fireEvent.click(tab("Failed"));
+    expect(await screen.findByText("The program is busy")).toBeTruthy();
+    expect(screen.queryByText("Loading the older cards…")).toBeNull();
   });
 
   it("remembers the order and the type for the next visit", async () => {

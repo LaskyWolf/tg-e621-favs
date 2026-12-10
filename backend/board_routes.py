@@ -132,6 +132,15 @@ def add_board_routes(app, live, token, port, hub=None):
                 if str(message) == wanted or any(found["post"] == wanted for found in row["matches"])]
         return web.json_response({"rows": rows[:50]})
 
+    async def tab_rows(request):
+        """Every card with one of the outcomes in ?outcomes= (comma-separated), or every card for "all", oldest change
+        first. The page asks for them when a tab opens whose older cards didn't come with the page, such as Favorited,
+        or when All is filtered or sorted."""
+        wanted = set(request.query.get("outcomes", "").split(","))
+        rows = sorted((row for row in live.rows.values() if "all" in wanted or row["outcome"] in wanted),
+                      key=lambda row: row["seq"])
+        return web.json_response({"rows": rows})
+
     async def show_in_telegram(request):
         message = (await body(request)).get("message")
         if not whole(message):
@@ -260,6 +269,7 @@ def add_board_routes(app, live, token, port, hub=None):
         return web.json_response(live.state(live.seq - 1))
 
     app.router.add_get("/api/find", find)
+    app.router.add_get("/api/rows", tab_rows)
     app.router.add_post("/api/start", start)
     app.router.add_post("/api/stop", stop)
     app.router.add_post("/api/choose", choose)

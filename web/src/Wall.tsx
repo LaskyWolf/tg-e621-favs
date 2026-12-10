@@ -49,9 +49,16 @@ export function Wall({ loading, rows, visible, filter, searched, children }: {
   return <>{children}</>;
 }
 
-/** Says the page holds only the newest cards, when the chat has more. */
-export function HistoryNote({ shown, history }: { shown: number; history: number | undefined }) {
-  if (history === undefined || history <= shown) return null;
+/** Says the page is fetching the older cards the view needs, or that it holds only the newest cards, when the chat
+ * has more and the view could show them. */
+export function HistoryNote({ shown, history, loading = false, complete = false }: {
+  shown: number;
+  history: number | undefined;
+  loading?: boolean;
+  complete?: boolean;
+}) {
+  if (loading) return <p className="history-note" role="status">Loading the older cards…</p>;
+  if (complete || history === undefined || history <= shown) return null;
   return (
     <p className="history-note">
       Showing the newest {number.format(shown)} of {number.format(history)} checked messages. All of
