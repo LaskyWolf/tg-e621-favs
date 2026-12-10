@@ -139,6 +139,29 @@ describe("Viewer", () => {
     expect(viewerImage()).toBe("/full/1");
   });
 
+  it("shows the message's text and links under the pictures, and nothing for a message without text", async () => {
+    serve({ "/text/1": json({ text: "by an artist 🦊", links: ["https://x.com/a/status/1"] }), "/text/2": json({ text: "", links: [] }) });
+    show();
+    const text = await screen.findByRole("region", { name: "The message's text" });
+    expect(within(text).getByText("by an artist 🦊")).toBeTruthy();
+    const link = within(text).getByRole("link", { name: "https://x.com/a/status/1" }) as HTMLAnchorElement;
+    expect([link.href, link.target]).toEqual(["https://x.com/a/status/1", "_blank"]);
+    cleanup();
+    const fetch = serve({ "/text/2": json({ text: "", links: [] }) });
+    show({ message: 2 });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetch).toHaveBeenCalledWith("/text/2");
+    expect(screen.queryByRole("region", { name: "The message's text" })).toBeNull();
+  });
+
+  it("says when Telegram does not send the text", async () => {
+    serve({ "/text/1": new Response("Telegram didn't send the message's text. Try again later.", { status: 503 }) });
+    show();
+    expect(await screen.findByText("Telegram didn't send the message's text. Try again later.")).toBeTruthy();
+  });
+
   it("moves to the card before or after with the side buttons, shown only where there is a card", () => {
     const pic = (message: number) => row(message, "no_match", { images: [`/thumb/${message}`] });
     render(

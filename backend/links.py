@@ -37,6 +37,12 @@ def tweet_id(url):
     return found[1] if found else None
 
 
+def text_of(message):
+    """{"text", "links"} of a Telegram message: its text, and every link Telegram marked in it."""
+    return {"text": getattr(message, "message", None) or "",
+            "links": links(message) if getattr(message, "entities", None) else []}
+
+
 def links(message):
     """Every link Telegram detected in the message, including ones hidden behind text."""
     found = []

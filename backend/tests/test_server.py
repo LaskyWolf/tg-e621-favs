@@ -294,6 +294,26 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         for address in ("/thumb/5", "/full/5", "/video/5"):
             self.assertEqual((await self.client.get(address, headers=HOST)).status, 404, address)
 
+    async def test_a_message_text_comes_from_telegram_and_is_empty_once_deleted(self):
+        class Client:
+            refuse = False
+
+            async def get_messages(self, chat, ids):
+                if self.refuse:
+                    raise FileReferenceExpiredError(request=None)
+                return {6: SimpleNamespace(message="by an artist 🦊", entities=None)}.get(ids)
+
+        self.live.client = Client()
+
+        async def text(message):
+            response = await self.client.get(f"/text/{message}", headers=HOST)
+            return response.status, (await response.json()) if response.status == 200 else None
+
+        self.assertEqual(await text(6), (200, {"text": "by an artist 🦊", "links": []}))
+        self.assertEqual(await text(7), (200, {"text": "", "links": []}))  # deleted from Telegram
+        self.live.client.refuse = True
+        self.assertEqual((await text(6))[0], 503)
+
     async def test_a_cards_small_picture_is_kept_on_disk_so_a_restart_does_not_ask_telegram_again(self):
         out = io.BytesIO()
         pictures.Image.new("RGB", (400, 300), "red").save(out, "JPEG")

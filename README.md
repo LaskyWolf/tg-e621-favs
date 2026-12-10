@@ -188,6 +188,7 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 - `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. When a job stops on an unexpected error, the error's full details (its traceback) follow the notice, here and in the terminal, ready to report. Past 1 MB it becomes `log.old.txt`.
 - `--limit 5` means the next 5 messages after the position.
 - To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.
+- The large view shows the message's own text and links under the pictures, such as the artist's name or the source, as Telegram has it. Links open in a new tab. The text isn't kept, so a message deleted from Telegram shows none.
 - **Show in Telegram** in the large view replies to the saved message in its own chat. Open that chat and tap the quote in the newest message to jump to the original. The next press deletes the previous reply; `telegram-pointer.txt` remembers which one it is.
 
 ## Speed and limits

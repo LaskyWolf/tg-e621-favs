@@ -9,6 +9,7 @@ from aiohttp import hdrs, web
 import furaffinity
 import pictures
 import storage
+from links import text_of
 from page_input import number_in_path
 from services import FAILURES, LimitReached
 
@@ -98,6 +99,15 @@ def add_picture_routes(app, live):
         except FAILURES:  # Telegram refused it, or the picture is damaged
             raise web.HTTPNotFound(text="Telegram didn't send this picture.")
         return web.Response(body=cache[message], content_type="image/jpeg", headers=CACHED)
+
+    async def message_text(request):
+        """The text and links of a saved message, asked of Telegram; empty once the message was deleted there."""
+        message = number_in_path(request, "message")
+        try:
+            found = await live.client.get_messages(live.chat, ids=message)
+        except FAILURES:
+            raise web.HTTPServiceUnavailable(text="Telegram didn't send the message's text. Try again later.")
+        return web.json_response(text_of(found) if found else {"text": "", "links": []})
 
     async def thumb(request):
         """A card's small picture: from memory, from disk, or else from Telegram, and then kept on disk."""
@@ -214,6 +224,7 @@ def add_picture_routes(app, live):
                 raise web.HTTPServiceUnavailable(text=FA_IMAGE_DOWN)
 
     app.router.add_get(r"/thumb/{message}", thumb)
+    app.router.add_get(r"/text/{message}", message_text)
     app.router.add_get(r"/full/{message}", full)
     app.router.add_get(r"/video/{message}", video)
     app.router.add_get(r"/e621/{post}", e621_preview)

@@ -953,7 +953,7 @@ button.pics:disabled {
   border-radius: var(--radius);
 }
 
-/* A column: the pictures take the room the buttons below them leave. */
+/* A column: the pictures take the room the buttons and the message's text below them leave. */
 .viewer[open] {
   display: flex;
   flex-direction: column;
@@ -996,6 +996,26 @@ button.pics:disabled {
   gap: var(--space-5);
   flex: 1;
   min-height: 0;
+}
+
+/* The message's own text, kept short so the pictures stay large; a long one scrolls. */
+.viewer-text {
+  flex: none;
+  max-height: 8em;
+  margin: var(--space-3) 0 0;
+  overflow: auto;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.viewer-text p,
+.viewer-text ul {
+  margin: 0;
+}
+
+.viewer-text ul {
+  padding-left: var(--space-5);
 }
 
 /* The card's choices under the pictures, light pen on the dark viewer. */
