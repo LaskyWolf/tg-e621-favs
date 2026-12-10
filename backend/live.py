@@ -95,6 +95,8 @@ class Live(DuplicateLinks, Jobs):
         self.sauce = SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
+        # e621's pictures already fetched, so showing one again doesn't wait for e621: many small, few large.
+        self.e621_small, self.e621_large = LimitedDict(THUMB_CACHE), LimitedDict(FULL_CACHE)
         self.notices = []  # before the files are read, since a damaged line in them is reported here
         self.previews = {}
         self.load_previews()

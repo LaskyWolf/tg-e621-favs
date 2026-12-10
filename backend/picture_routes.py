@@ -115,12 +115,18 @@ def add_picture_routes(app, live):
         urls = live.previews[post]
         if not urls:  # e621 leaves deleted posts out of its search
             raise web.HTTPNotFound(text="Deleted from e621")
-        url = urls["large" if request.query.get("size") == "large" else "preview"]
+        large = request.query.get("size") == "large"
+        url = urls["large" if large else "preview"]
         if not url:
             raise web.HTTPNotFound(text="e621 has no picture for this post")
-        return await e621_picture(url)
+        cache = live.e621_large if large else live.e621_small
+        if url not in cache:
+            cache[url] = await e621_picture(url)
+        content, kind = cache[url]
+        return web.Response(body=content, content_type=kind, headers=CACHED)
 
     async def e621_picture(url):
+        """(content, kind) of a picture on e621's image servers."""
         # Fetched here rather than redirected: e621's image servers refuse a picture another site's page asks for
         # without a Referer, and the page sends none (Fur Affinity needs that).
         try:
@@ -128,8 +134,7 @@ def add_picture_routes(app, live):
             response.raise_for_status()
         except FAILURES:
             raise web.HTTPServiceUnavailable(text="e621 isn't answering. Reload the page later.")
-        kind = response.headers.get("content-type", "image/jpeg").split(";")[0]
-        return web.Response(body=response.content, content_type=kind, headers=CACHED)
+        return response.content, response.headers.get("content-type", "image/jpeg").split(";")[0]
 
     async def fluffle_thumb(request):
         """A Fluffle thumbnail, fetched here so the browser's blockers can't stop it. Only Fluffle's own host."""
