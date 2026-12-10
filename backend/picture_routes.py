@@ -61,14 +61,34 @@ def save_thumb(path, image):
 def add_picture_routes(app, live):
     fa_image_turn = asyncio.Lock()
 
-    async def picture(message, side):
+    async def read_original(message):
         kept = storage.KEPT / f"{message}.jpg"
         if kept.exists():  # the message was deleted from Telegram after favoriting
-            return await pictures.preview_later(kept.read_bytes(), side, "JPEG")
+            return kept.read_bytes()
         image = await shown_picture(await live.client.get_messages(live.chat, ids=message))
         if not image:
             raise web.HTTPNotFound()
-        return await pictures.preview_later(image, side, "JPEG")
+        live.sent_pictures[message] = image
+        return image
+
+    async def original(message):
+        """The message's picture as it was sent. Read once, even when its small and large copies are asked for
+        together or one after the other."""
+        if message in live.sent_pictures:
+            return live.sent_pictures[message]
+        if message not in live.reading_pictures:
+            def done(task):
+                live.reading_pictures.pop(message, None)
+                if not task.cancelled():
+                    task.exception()  # seen here, so a read whose requests all went away leaves no unseen error
+
+            live.reading_pictures[message] = asyncio.ensure_future(read_original(message))
+            live.reading_pictures[message].add_done_callback(done)
+        # Shielded: a request that goes away doesn't stop the read the others wait for.
+        return await asyncio.shield(live.reading_pictures[message])
+
+    async def picture(message, side):
+        return await pictures.preview_later(await original(message), side, "JPEG")
 
     async def telegram_image(request, cache, side):
         message = number_in_path(request, "message")
