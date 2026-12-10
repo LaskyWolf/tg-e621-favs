@@ -294,7 +294,8 @@ select:disabled {
 .dot-twitter { background: var(--ink); box-shadow: 0 0 0 1.5px var(--text-muted); }
 .dot-would_favorite { box-shadow: inset 0 0 0 2px var(--red); }
 .dot-undone,
-.dot-skipped { box-shadow: inset 0 0 0 2px var(--grey); }
+.dot-skipped,
+.dot-kept { box-shadow: inset 0 0 0 2px var(--grey); }
 
 .progress {
   position: relative;
@@ -526,6 +527,7 @@ a.primary:hover {
 /* Rings are pen marks, so they stay on the paper; solid stickers may overhang. */
 .sticker-would_favorite,
 .sticker-skipped,
+.sticker-kept,
 .sticker-undone {
   top: 6px;
   right: 6px;
@@ -539,6 +541,7 @@ a.primary:hover {
 }
 
 .sticker-skipped,
+.sticker-kept,
 .sticker-undone {
   background: transparent;
   box-shadow: none;
@@ -719,6 +722,13 @@ button.link:hover:not(:disabled) {
 
 .pen-delete:hover:not(:disabled) {
   border-color: var(--red-ink);
+}
+
+/* Keep and Put back: a small pen button, since they are used now and then. */
+.pen.pen-keep {
+  min-height: 22px;
+  padding: 0 var(--space-2);
+  font-size: 12px;
 }
 
 .foot {
@@ -940,7 +950,7 @@ button.pics:disabled {
   border-radius: var(--radius);
 }
 
-/* A column: the pictures take the room the message's text below them leaves. */
+/* A column: the pictures take the room the buttons and the message's text below them leave. */
 .viewer[open] {
   display: flex;
   flex-direction: column;
@@ -1003,6 +1013,43 @@ button.pics:disabled {
 
 .viewer-text ul {
   padding-left: var(--space-5);
+}
+
+/* The card's choices under the pictures, light pen on the dark viewer. */
+.viewer-actions .choices {
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+.viewer-actions .pen:not(.pen-favorite) {
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.viewer-actions .pen:not(.pen-favorite):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--text-muted);
+}
+
+/* Previous and next card, at the middle of each side. */
+.viewer-step {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  min-height: 64px;
+  padding: 0;
+  font-size: 28px;
+  line-height: 1;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.viewer-step-before {
+  left: var(--space-1);
+}
+
+.viewer-step-after {
+  right: var(--space-1);
 }
 
 .viewer-one {

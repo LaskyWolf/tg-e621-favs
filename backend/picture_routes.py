@@ -1,5 +1,6 @@
 """The pictures and videos the cards show, from Telegram, e621, Fluffle and Fur Affinity."""
 import asyncio
+import os
 import re
 import time
 
@@ -22,12 +23,12 @@ CACHED = {"Cache-Control": "max-age=86400"}
 
 
 async def shown_picture(message):
-    """The picture a card shows for a Telegram message: an image, or the preview picture Telegram keeps for a
-    video. None for other messages."""
+    """The picture a card shows for a Telegram message: an image, or a video's picture (see
+    pictures.video_picture). None for other messages."""
     video = bool(message) and pictures.is_video(message)
     if not message or not message.file or not ((message.file.mime_type or "").startswith("image/") or video):
         return None
-    return await message.download_media(bytes, thumb=-1) if video else await message.download_media(bytes)
+    return await pictures.video_picture(message) if video else await message.download_media(bytes)
 
 
 def byte_range(request, file):
@@ -47,17 +48,48 @@ def byte_range(request, file):
     return start, stop, headers
 
 
+def save_thumb(path, image):
+    """Keeps a card's small picture on disk. One that can't be written is simply asked of Telegram again later."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_bytes(image)
+        os.replace(part, path)  # never a half-written picture, even if the program stops meanwhile
+    except OSError:
+        pass
+
+
 def add_picture_routes(app, live):
     fa_image_turn = asyncio.Lock()
 
-    async def picture(message, side):
+    async def read_original(message):
         kept = storage.KEPT / f"{message}.jpg"
         if kept.exists():  # the message was deleted from Telegram after favoriting
-            return await pictures.preview_later(kept.read_bytes(), side, "JPEG")
+            return kept.read_bytes()
         image = await shown_picture(await live.client.get_messages(live.chat, ids=message))
         if not image:
             raise web.HTTPNotFound()
-        return await pictures.preview_later(image, side, "JPEG")
+        live.sent_pictures[message] = image
+        return image
+
+    async def original(message):
+        """The message's picture as it was sent. Read once, even when its small and large copies are asked for
+        together or one after the other."""
+        if message in live.sent_pictures:
+            return live.sent_pictures[message]
+        if message not in live.reading_pictures:
+            def done(task):
+                live.reading_pictures.pop(message, None)
+                if not task.cancelled():
+                    task.exception()  # seen here, so a read whose requests all went away leaves no unseen error
+
+            live.reading_pictures[message] = asyncio.ensure_future(read_original(message))
+            live.reading_pictures[message].add_done_callback(done)
+        # Shielded: a request that goes away doesn't stop the read the others wait for.
+        return await asyncio.shield(live.reading_pictures[message])
+
+    async def picture(message, side):
+        return await pictures.preview_later(await original(message), side, "JPEG")
 
     async def telegram_image(request, cache, side):
         message = number_in_path(request, "message")
@@ -78,7 +110,13 @@ def add_picture_routes(app, live):
         return web.json_response(text_of(found) if found else {"text": "", "links": []})
 
     async def thumb(request):
-        return await telegram_image(request, live.thumbs, THUMB_SIDE)
+        """A card's small picture: from memory, from disk, or else from Telegram, and then kept on disk."""
+        saved = storage.THUMBS / f"{number_in_path(request, 'message')}.jpg"
+        if saved.exists():
+            return web.Response(body=saved.read_bytes(), content_type="image/jpeg", headers=CACHED)
+        response = await telegram_image(request, live.thumbs, THUMB_SIDE)
+        save_thumb(saved, response.body)
+        return response
 
     async def full(request):
         return await telegram_image(request, live.full, FULL_SIDE)
@@ -125,12 +163,18 @@ def add_picture_routes(app, live):
         urls = live.previews[post]
         if not urls:  # e621 leaves deleted posts out of its search
             raise web.HTTPNotFound(text="Deleted from e621")
-        url = urls["large" if request.query.get("size") == "large" else "preview"]
+        large = request.query.get("size") == "large"
+        url = urls["large" if large else "preview"]
         if not url:
             raise web.HTTPNotFound(text="e621 has no picture for this post")
-        return await e621_picture(url)
+        cache = live.e621_large if large else live.e621_small
+        if url not in cache:
+            cache[url] = await e621_picture(url)
+        content, kind = cache[url]
+        return web.Response(body=content, content_type=kind, headers=CACHED)
 
     async def e621_picture(url):
+        """(content, kind) of a picture on e621's image servers."""
         # Fetched here rather than redirected: e621's image servers refuse a picture another site's page asks for
         # without a Referer, and the page sends none (Fur Affinity needs that).
         try:
@@ -138,8 +182,7 @@ def add_picture_routes(app, live):
             response.raise_for_status()
         except FAILURES:
             raise web.HTTPServiceUnavailable(text="e621 isn't answering. Reload the page later.")
-        kind = response.headers.get("content-type", "image/jpeg").split(";")[0]
-        return web.Response(body=response.content, content_type=kind, headers=CACHED)
+        return response.content, response.headers.get("content-type", "image/jpeg").split(";")[0]
 
     async def fluffle_thumb(request):
         """A Fluffle thumbnail, fetched here so the browser's blockers can't stop it. Only Fluffle's own host."""

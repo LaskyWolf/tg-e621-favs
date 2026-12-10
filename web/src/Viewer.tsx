@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { fetchText, messageOf, showInTelegram, type Match, type MessageText } from "./api";
 import { Fallback, fromLine, picturesOf } from "./Pictures";
 import { siteName } from "./sites";
@@ -7,6 +7,16 @@ import { siteName } from "./sites";
 function large(src: string): string {
   if (src.startsWith("/thumb/")) return src.replace("/thumb/", "/full/");
   return src.replace("?name=small", "?name=large");
+}
+
+/** The pictures a card's viewer shows first: the large copy of yours and of what it found. */
+export function largePictures(mine: string | undefined, match: Match | undefined, matches: Match[]): string[] {
+  return [...(mine ? [large(mine)] : []), ...(match ? [picturesOf(match, matches, true)[0].src] : [])];
+}
+
+/** Starts fetching the next card's large pictures, so its viewer opens without waiting for them. */
+function fetchNext(dialog: HTMLDialogElement | null) {
+  for (const src of JSON.parse(neighbour(dialog, 1)?.dataset.large ?? "[]") as string[]) new Image().src = src;
 }
 
 /** Magnifies every picture in the viewer by `scale` (1 to 8; 1 resets) around the point under the pointer, so
@@ -40,17 +50,50 @@ function followPointer(event: MouseEvent) {
   if (event.target instanceof HTMLImageElement && zoomOf(event.target)) zoomAt(event, Number(zoomOf(event.target)));
 }
 
-/** The left and right arrows close this viewer and open the one of the card before or after. */
-function stepToNeighbour(event: KeyboardEvent, dialog: HTMLDialogElement | null) {
-  if ((event.key !== "ArrowRight" && event.key !== "ArrowLeft") || event.target instanceof HTMLVideoElement) return;
+/** The open button of the card before (-1) or after (1) the one this viewer belongs to, if there is one. */
+function neighbour(dialog: HTMLDialogElement | null, step: 1 | -1): HTMLButtonElement | undefined {
   // The cards' own open buttons, in the order they hang on the wall.
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("article.sheet > button.pics:not(:disabled)")];
   const here = buttons.indexOf(dialog?.closest("article")?.querySelector("button.pics") as HTMLButtonElement);
-  const next = buttons[here + (event.key === "ArrowRight" ? 1 : -1)];
-  if (here < 0 || !next) return;
-  event.preventDefault();
+  return here < 0 ? undefined : buttons[here + step];
+}
+
+/** Closes this viewer and opens the one of the card before or after; false when there is no such card. */
+function stepTo(dialog: HTMLDialogElement | null, step: 1 | -1): boolean {
+  const next = neighbour(dialog, step);
+  if (!next) return false;
   dialog?.close();
   next.click();
+  return true;
+}
+
+/** The left and right arrows close this viewer and open the one of the card before or after. */
+function stepToNeighbour(event: KeyboardEvent, dialog: HTMLDialogElement | null) {
+  if ((event.key !== "ArrowRight" && event.key !== "ArrowLeft") || event.target instanceof HTMLVideoElement) return;
+  if (stepTo(dialog, event.key === "ArrowRight" ? 1 : -1)) event.preventDefault();
+}
+
+/** The ‹ and › buttons at the sides, each shown only while there is a card that way. */
+function StepButtons({ dialog }: { dialog: RefObject<HTMLDialogElement | null> }) {
+  const before = useRef<HTMLButtonElement>(null);
+  const after = useRef<HTMLButtonElement>(null);
+  // The cards are only on the page once the dialog hangs in its card, so they are looked up after the render.
+  useEffect(() => {
+    if (before.current) before.current.hidden = !neighbour(dialog.current, -1);
+    if (after.current) after.current.hidden = !neighbour(dialog.current, 1);
+  }, [dialog]);
+  return (
+    <>
+      <button ref={before} className="viewer-step viewer-step-before" aria-label="Previous card" hidden
+              onClick={() => stepTo(dialog.current, -1)}>
+        ‹
+      </button>
+      <button ref={after} className="viewer-step viewer-step-after" aria-label="Next card" hidden
+              onClick={() => stepTo(dialog.current, 1)}>
+        ›
+      </button>
+    </>
+  );
 }
 
 /** Opens the dialog, and lets a pinch or Ctrl + wheel zoom its pictures. */
@@ -206,13 +249,17 @@ interface Props {
   gone?: boolean;
   /** The saved message this card is about. */
   message: number;
+  /** The card's choice buttons, shown under the pictures. One marked `data-next` also opens the card after, if
+   * there is one, once its own click is done. */
+  actions?: ReactNode;
   onClose: () => void;
 }
 
 /** Both pictures of a card, larger, in a modal dialog. */
-export default function Viewer({ mine, match, matches = [], video, gone = false, message, onClose }: Props) {
+export default function Viewer({ mine, match, matches = [], video, gone = false, message, actions, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
+  useEffect(() => fetchNext(dialog.current), []);
   return (
     // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
     // extras on top of the buttons.
@@ -222,7 +269,10 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
       className="viewer"
       aria-label="Both pictures, larger"
       onClose={onClose}
-      onClick={(event) => event.target === dialog.current && dialog.current.close()}
+      onClick={(event) => {
+        if (event.target === dialog.current) dialog.current.close();
+        else if ((event.target as Element).closest(".viewer-actions [data-next]")) stepTo(dialog.current, 1);
+      }}
       onDoubleClick={toggleZoom}
       onMouseMove={followPointer}
       onKeyDown={(event) => stepToNeighbour(event, dialog.current)}
@@ -235,7 +285,9 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
         {mine && <Yours mine={mine} video={video} gone={gone} />}
         {match && <Found match={match} matches={matches} />}
       </div>
+      {actions && <div className="viewer-actions">{actions}</div>}
       <TextOfMessage message={message} />
+      <StepButtons dialog={dialog} />
     </dialog>
   );
 }
