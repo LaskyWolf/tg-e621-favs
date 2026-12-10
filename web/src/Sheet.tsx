@@ -3,7 +3,7 @@ import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import xIcon from "./icons/x.svg";
-import type { Choice, Match, Outcome, Row } from "./api";
+import type { Choice, Copy, Match, Outcome, Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
@@ -199,8 +199,9 @@ interface Props {
   leftOut?: boolean;
   /** "favorite": the click picks the card's Fur Affinity post to favorite instead, and an unpicked card is left out. */
   pickFor?: "download" | "favorite";
-  /** Other messages that found the same post; this card stands for them, and a choice applies to all. */
-  alsoIn?: number[];
+  /** Other messages that found the same post, and whether their picture is this one's; this card stands for them,
+   * and a choice applies to all. */
+  alsoIn?: Copy[];
   /** Shows the card of another message, such as the one a duplicate copies. */
   onFind?: (message: number) => void;
   /** Deletes a duplicate from Telegram, after asking. */

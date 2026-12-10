@@ -233,6 +233,24 @@ export function copies(rows: Row[]): Map<number, number[]> {
   return others;
 }
 
+/** Another message on the same card, and how its picture relates to the card's: the same Telegram file, a
+ * look-alike, or null when nothing ties them (another picture that found the same post, such as a set's next page). */
+export interface Copy {
+  message: number;
+  note: "same file" | "looks alike" | null;
+}
+
+/** How `other`'s picture relates to `row`'s, from the duplicate links the program made. Two copies of one older
+ * message are the same file only when both are. */
+export function copyOf(row: Row, other: Row | undefined, message: number): Copy {
+  const mine = row.duplicate, theirs = other?.duplicate;
+  const same = theirs?.of === row.message ? theirs.same
+    : mine?.of === message ? mine.same
+    : mine && theirs && mine.of === theirs.of ? mine.same && theirs.same
+    : null;
+  return { message, note: same === null ? null : same ? "same file" : "looks alike" };
+}
+
 /** The cards one tab shows, one per find: every row, or the rows with one of `outcomes`. A tab with Favorited
  * puts the latest favorite first: a row's seq goes up each time it changes. */
 export function rowsFor(rows: Row[], outcomes: "all" | readonly Outcome[]): Row[] {

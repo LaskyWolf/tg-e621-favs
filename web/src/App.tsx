@@ -1,4 +1,5 @@
-import { downloadedElsewhere, favoriteOnFa, skipOnFa, stopOnFa } from "./api";
+import { useMemo } from "react";
+import { copyOf, downloadedElsewhere, favoriteOnFa, skipOnFa, stopOnFa } from "./api";
 import FaBar from "./FaBar";
 import FilterBar from "./FilterBar";
 import Sheet from "./Sheet";
@@ -47,6 +48,7 @@ export default function App() {
   const { leftOut, keepLeftOut, onToggle } = useLeftOut();
   const { faPicked, setFaPicked, onFaToggle } = useFaPicks();
   const { visible, copiesOf, paging } = view;
+  const byMessage = useMemo(() => new Map(rows.map((row) => [row.message, row])), [rows]);
   const zip = zipTabsOf(view.filter);
   const latest = state?.notices.at(-1);
 
@@ -84,7 +86,7 @@ export default function App() {
                 onToggle={view.faPick ? onFaToggle : zip.length > 0 && !downloadedElsewhere(row) ? onToggle : undefined}
                 leftOut={view.faPick ? !faPicked.has(row.message) : zip.length > 0 && leftOut.has(row.message)}
                 pickFor={view.faPick ? "favorite" : "download"}
-                alsoIn={copiesOf.get(row.message) ?? []}
+                alsoIn={(copiesOf.get(row.message) ?? []).map((other) => copyOf(row, byMessage.get(other), other))}
                 onFind={view.onFind}
                 onDelete={actions.onDeleteDuplicate}
                 onKeep={actions.onKeep}

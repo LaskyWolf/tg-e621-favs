@@ -170,20 +170,20 @@ describe("Sheet", () => {
     show(row(10, "would_favorite", {
       date: "2024-03-05T10:00:00", source: "furaffinity link", notes: ["read from the caption"],
       matches: [e621("7", { auto: true, post_score: 40 }), fa("70", { state: "gone" }), fa("71", { state: "skipped" })],
-    }), { alsoIn: [11, 12] });
+    }), { alsoIn: [{ message: 11, note: "same file" }, { message: 12, note: null }] });
     expect(screen.getByText("Fur Affinity link")).toBeTruthy();
     expect(screen.getByText(new Date("2024-03-05T10:00:00").toLocaleDateString(undefined,
       { day: "numeric", month: "short", year: "numeric" }), { exact: false })).toBeTruthy();
-    expect(screen.getByText("Also saved in messages #11, #12")).toBeTruthy();
+    expect(screen.getByText("Also saved in messages #11 (same file), #12")).toBeTruthy();
     expect(screen.getByText("Favorited automatically · score 40")).toBeTruthy();
     expect(screen.getByText("Fur Affinity #70 was deleted from the site")).toBeTruthy();
     expect(screen.getByText("Also Fur Affinity #71: skipped")).toBeTruthy();
     expect(screen.getByText("Read from the caption")).toBeTruthy();
     cleanup();
     show(row(11, "failed", { error: "Fluffle timed out", source: "sticker",
-                             closest: { post: "5", via: "fluffle", score: 0.5, trusted: false } }), { alsoIn: [3] });
+                             closest: { post: "5", via: "fluffle", score: 0.5, trusted: false } }), { alsoIn: [{ message: 3, note: "looks alike" }] });
     expect(screen.getByText("sticker")).toBeTruthy();
-    expect(screen.getByText("Also saved in message #3")).toBeTruthy();
+    expect(screen.getByText("Also saved in message #3 (looks alike)")).toBeTruthy();
     expect(screen.getByText("Closest e621 #5, too far to trust (Fluffle, 50% similar)")).toBeTruthy();
     expect(screen.getByText("Fluffle timed out. Will retry next run.")).toBeTruthy();
   });
