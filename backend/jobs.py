@@ -13,6 +13,14 @@ TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when i
 BATCH = 100  # messages asked of Telegram at once
 
 
+
+def rechecked(searched, gone):
+    """What Check again says once done: the misses it searched, and those already deleted from Telegram."""
+    text = f"Checked {searched} {'miss' if searched == 1 else 'misses'} again."
+    if gone:
+        text += f" {gone} {'was' if gone == 1 else 'were'} already deleted from Telegram."
+    return text
+
 class Jobs:
     """The part of Live that runs its jobs. Each job tells the page how it ended through notice() or stopped()."""
 
@@ -70,15 +78,19 @@ class Jobs:
         # Misses another site has are the likeliest to move, for example to the Twitter & Bluesky list.
         misses.sort(key=lambda message: not any("not on e621" in note for note in self.rows[message]["notes"]))
 
+        gone = []  # deleted from the chat since: nothing left to search
+
         async def messages():
             async for message in self.client.iter_messages(self.chat, ids=misses):
-                if message:  # None when the message was deleted from the chat
+                if message:
                     yield message
+                else:
+                    gone.append(message)
 
         try:
             await self.reconnect()
             await self.check(messages(), seen_path=None, remember=False)
-            self.notice(f"Checked {len(misses)} misses again.")
+            self.notice(rechecked(len(misses) - len(gone), len(gone)))
         except asyncio.CancelledError:
             self.notice("Stopped checking misses.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task

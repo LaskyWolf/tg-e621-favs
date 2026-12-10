@@ -152,7 +152,12 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.searched, [3, 2])  # message 1 is a match, not a miss
         self.assertIsNone(self.options["seen_path"])
         self.assertFalse(self.options["remember"])
-        self.assertEqual(self.live.notices[-1], "Checked 3 misses again.")
+        self.assertEqual(self.live.notices[-1], "Checked 2 misses again. 1 was already deleted from Telegram.")
+
+    def test_check_again_says_how_many_it_searched_and_how_many_were_gone(self):
+        self.assertEqual(jobs.rechecked(1, 0), "Checked 1 miss again.")
+        self.assertEqual(jobs.rechecked(10, 0), "Checked 10 misses again.")
+        self.assertEqual(jobs.rechecked(0, 2), "Checked 0 misses again. 2 were already deleted from Telegram.")
 
     async def test_checking_misses_reports_a_stop_and_a_lost_telegram(self):
         async def endless(messages, *args, **kwargs):
