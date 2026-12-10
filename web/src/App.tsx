@@ -65,7 +65,7 @@ export default function App() {
       </div>
 
       <main>
-        <Wall loading={!state && !offline} rows={rows} visible={visible} filter={view.filter} searched={view.searched}>
+        <Wall loading={(!state && !offline) || (view.loading && visible.length === 0)} rows={rows} visible={visible} filter={view.filter} searched={view.searched}>
           <FaBar filter={view.filter} searched={view.searched} visible={visible} page={paging.page}
                  faPick={view.faPick} faPicked={faPicked} faLeft={state?.fa_left ?? 0} onPicked={setFaPicked}
                  onFaPick={(on) => { setFaPicked(new Set()); view.onFaPick(on); }}
@@ -94,7 +94,7 @@ export default function App() {
             ))}
           </PagedGrid>
         </Wall>
-        <HistoryNote shown={rows.length} history={state?.history} />
+        <HistoryNote shown={rows.length} history={state?.history} loading={view.loading} complete={view.complete} />
       </main>
     </div>
   );
