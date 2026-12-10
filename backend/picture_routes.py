@@ -21,12 +21,12 @@ CACHED = {"Cache-Control": "max-age=86400"}
 
 
 async def shown_picture(message):
-    """The picture a card shows for a Telegram message: an image, or the preview picture Telegram keeps for a
-    video. None for other messages."""
+    """The picture a card shows for a Telegram message: an image, or a video's picture (see
+    pictures.video_picture). None for other messages."""
     video = bool(message) and pictures.is_video(message)
     if not message or not message.file or not ((message.file.mime_type or "").startswith("image/") or video):
         return None
-    return await message.download_media(bytes, thumb=-1) if video else await message.download_media(bytes)
+    return await pictures.video_picture(message) if video else await message.download_media(bytes)
 
 
 def byte_range(request, file):
