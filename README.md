@@ -17,7 +17,7 @@ The repository is named `tg-e621-favs`.
 | In the message | What happens |
 |---|---|
 | Image, photo or image file | Searched |
-| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Start check** also searches the videos and GIFs saved before videos were searched |
+| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). A video Telegram made no preview for, such as a webm sent as a file, is searched by that frame alone, which also stands in for its picture on the card. Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Start check** also searches the videos and GIFs saved before videos were searched |
 | e621 post link | Favorited directly, with no search |
 | Fur Affinity submission link | Shown as a Fur Affinity card, with no search |
 | Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X doesn't give the tweet's photos (it is private, age-restricted or deleted), Telegram's preview image is searched instead |
@@ -133,7 +133,7 @@ What is kept of a deleted message:
 | In the message | Kept |
 |---|---|
 | Image | The file as it was sent, in `kept/originals/`, and a copy up to 1600 px in `kept/` for the card. If the original can't be saved, the message stays in Telegram. If the file can't be read as a picture, only the original is kept and the card shows no picture |
-| Video or GIF | Only its preview picture: the video itself is on e621 or Fur Affinity. If that picture can't be read, the message stays |
+| Video or GIF | Only its preview picture, or the frame from its middle when Telegram made no preview: the video itself is on e621 or Fur Affinity. If that picture can't be read, the message stays |
 | Image over 50 MB | Nothing: it is too large to be searched, so its message is deleted only when a link in it is in your favorites |
 
 ## Fur Affinity
