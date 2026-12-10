@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import tempfile
 import time
 import unittest
@@ -431,6 +432,42 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(deleted, [[1]])
             self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
+
+    async def test_a_kept_card_stays_in_telegram_in_its_own_tab_and_can_be_put_back(self):
+        deleted = []
+
+        class Client:
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = True
+        self.put_miss(2)
+        state = await (await self.post("/api/keep", {"message": 1, "kept": True})).json()
+        await self.post("/api/keep", {"message": 2, "kept": True})
+        self.assertEqual([(row["message"], row["outcome"]) for row in state["rows"]], [(1, "kept")])
+        self.assertEqual((state["counts"]["kept"], state["counts"]["would_favorite"]), (1, 0))
+        self.assertEqual(self.live.rows[2]["outcome"], "kept")  # a card without a match can be kept too
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+        self.assertEqual((response.status, deleted), (200, []))  # a skip doesn't delete it...
+        self.assertNotIn(1, self.live.leftover())  # ...and neither does anything else
+        await self.post("/api/keep", {"message": 2, "kept": False})
+        self.assertEqual((self.live.rows[2]["outcome"], self.live.rows[2]["kept"]), ("no_match", False))
+        self.assertEqual((await self.post("/api/keep", {"message": 2, "kept": "yes"})).status, 400)
+        self.assertEqual((await self.post("/api/keep", {"message": 99, "kept": True})).status, 400)
+        lines = [json.loads(line) for line in storage.RESULTS.read_text().splitlines()]
+        self.assertIn({"message": 1, "kept": True}, lines)
+        self.assertEqual(lines[-1], {"message": 2, "kept": False})
+
+    async def test_a_kept_card_comes_back_kept_after_a_restart_and_a_new_check(self):
+        self.put_miss(5)
+        storage.append_rows([{key: value for key, value in self.live.rows[5].items() if key != "seq"}])
+        self.live.record_kept(5, True)
+        self.live.rows.clear()
+        self.live.load_history()
+        self.assertEqual(self.live.rows[5]["outcome"], "kept")
+        self.put_miss(5)  # checked again
+        self.assertEqual((self.live.rows[5]["outcome"], self.live.rows[5]["kept_from"]), ("kept", "no_match"))
 
     async def test_skipping_keeps_the_message_when_only_favorites_are_deleted(self):
         deleted = []
@@ -1196,6 +1233,19 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         clear.assert_awaited_once_with(self.live.client, self.live.chat, 61)
         self.assertTrue(self.live.rows[61]["deleted"])
         self.assertEqual([row["message"] for row in state["rows"]], [61])
+
+    async def test_a_video_duplicate_goes_only_while_an_older_copy_of_the_same_file_is_in_telegram(self):
+        self.live.client = SimpleNamespace(is_connected=lambda: True)
+        for message, file, look in ((70, "file:1", "f0f0f0f0f0f0f0f0"), (71, "file:2", "f0f0f0f0f0f0f0f1"),
+                                    (72, "file:1", "f0f0f0f0f0f0f0f0"), (73, "file:1", "f0f0f0f0f0f0f0f0")):
+            self.put_miss(message, file, [look])
+            self.live.rows[message]["source"] = "video"
+        with mock.patch.object(pictures, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 71})).status, 400)  # looks like
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 72})).status, 200)
+            self.live.rows[70]["deleted"] = True  # only a frame of the older copy is left
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 73})).status, 400)
+        clear.assert_awaited_once_with(self.live.client, self.live.chat, 72)
 
     async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
         picture = test_favs.drawing()

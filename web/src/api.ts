@@ -1,6 +1,7 @@
 /** "gone": Fur Affinity no longer has the submission, so there is nothing to favorite. */
 export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone" | "gone";
-export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded";
+/** "kept": a card you keep in Telegram; it shows in its own tab whatever its matches say. */
+export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded" | "kept";
 
 export interface Match {
   post: string;
@@ -41,6 +42,8 @@ export interface Row {
   date: string | null;
   apply: boolean;
   outcome: Outcome;
+  /** Kept in Telegram: never deleted there, and its matches wait until it is put back. */
+  kept?: boolean;
   source: string | null;
   images: string[];
   matches: Match[];
@@ -164,6 +167,8 @@ export function faWaiting(row: Row): string[] {
 }
 /** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
 export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
+/** Keeps a card's message in Telegram, or puts the card back where it was. */
+export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
