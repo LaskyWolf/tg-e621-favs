@@ -7,7 +7,7 @@ import type { Choice, Copy, Match, Outcome, Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
-import Viewer, { largePictures } from "./Viewer";
+import Viewer, { Compare, largePictures } from "./Viewer";
 
 const siteIcons: Record<string, string> = { e621: e621Icon, "Fur Affinity": faIcon, Twitter: xIcon, Bluesky: blueskyIcon };
 
@@ -140,6 +140,13 @@ function KeepButton({ row, onKeep }: { row: Row; onKeep: (message: number, kept:
   );
 }
 
+/** The duplicate a card may still delete from Telegram, if any. Only a frame of a video is kept, so a video that
+ * merely looks like another isn't offered for deleting. */
+function deletable(row: Row) {
+  const moving = row.source === "video" || row.source === "gif";
+  return row.deleted || row.kept || (moving && !row.duplicate?.same) ? undefined : row.duplicate;
+}
+
 function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete, onKeep }: {
   row: Row;
   found: Found;
@@ -149,9 +156,7 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
   onDelete?: (message: number, original: number, same: boolean) => void;
   onKeep?: (message: number, kept: boolean) => void;
 }) {
-  const moving = row.source === "video" || row.source === "gif";
-  // Only a frame of a video is kept, so a video that merely looks like another isn't offered for deleting.
-  const duplicate = row.deleted || row.kept || (moving && !row.duplicate?.same) ? undefined : row.duplicate;
+  const duplicate = deletable(row);
   return (
     <footer className="foot">
       {main ? (
@@ -219,6 +224,10 @@ interface Props {
   onFind?: (message: number) => void;
   /** Deletes a duplicate from Telegram, after asking. */
   onDelete?: (message: number, original: number, same: boolean) => void;
+  /** Says a look-alike is another picture: the two cards are no longer linked. */
+  onDifferent?: (message: number) => void;
+  /** Says a look-alike is the same picture: it goes from Telegram with the older card. */
+  onSame?: (message: number) => void;
   /** Keeps the card's message in Telegram (true), or puts the card back (false). */
   onKeep?: (message: number, kept: boolean) => void;
 }
@@ -249,10 +258,12 @@ function ExtraImages({ count }: { count: number }) {
 }
 
 export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
-                                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep }: Props) {
+                                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const found = foundOf(row);
+  const duplicate = deletable(row);
   const sticker = row.outcome;
 
   return (
@@ -263,7 +274,21 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
                               onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
-      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind} />
+      {comparing && row.duplicate && (
+        <Compare
+          mine={row.images[0]}
+          message={row.message}
+          original={row.duplicate.of}
+          same={row.duplicate.same}
+          checked={row.duplicate.checked}
+          onDelete={duplicate && onDelete && (() => onDelete(row.message, duplicate.of, duplicate.same))}
+          onDifferent={!row.duplicate.same && !row.deleted && onDifferent ? () => onDifferent(row.message) : undefined}
+          onSame={!row.duplicate.same && !row.deleted && onSame ? () => onSame(row.message) : undefined}
+          onClose={() => setComparing(false)}
+        />
+      )}
+      <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
+             onCompare={row.images.length ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
             onKeep={onKeep} />
     </article>

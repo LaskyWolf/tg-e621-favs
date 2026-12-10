@@ -701,6 +701,21 @@ a.primary:hover {
   border: 1px solid #c8c2b4;
 }
 
+/* The older picture opens the comparison: a bare button around it, with a red edge while pointed at. */
+.duplicate-pic {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: zoom-in;
+}
+
+.duplicate-pic:hover img,
+.duplicate-pic:focus-visible img {
+  border-color: var(--red-ink);
+}
+
 button.link {
   min-height: 0;
   padding: 0;
@@ -1109,6 +1124,39 @@ button.pics:disabled {
   .viewer-one {
     grid-template-rows: minmax(0, 1fr);
   }
+}
+
+/* The comparison of a duplicate: what it is on top, the two pictures, then what to do. */
+.viewer-compare[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.viewer-compare .viewer-pics {
+  flex: 1;
+  min-height: 0;
+}
+
+.compare-verdict {
+  margin: 0 80px 0 0;
+  font-size: 15px;
+}
+
+.compare-alike strong,
+.compare-delete {
+  color: #ff8a7a;
+}
+
+.compare-delete:hover:not(:disabled) {
+  border-color: var(--red);
+}
+
+.compare-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-3);
+  margin: 0;
 }
 
 /* Welcome screen and chat bar */

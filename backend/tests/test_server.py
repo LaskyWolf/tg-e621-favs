@@ -1270,6 +1270,48 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.live.rows[61]["deleted"])
         self.assertEqual([row["message"] for row in state["rows"]], [61])
 
+    async def test_a_look_alike_called_different_is_unlinked_for_good(self):
+        self.put_miss(70, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        self.put_miss(71, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        self.put_miss(72, "photo:3", ["f0f0f0f0f0f0f0f3"])
+        self.put_miss(73, "photo:1", ["f0f0f0f0f0f0f0f0"])
+        storage.append_rows([{key: value for key, value in self.live.rows[m].items() if key != "seq"}
+                             for m in range(70, 74)])
+        self.assertEqual((await self.post("/api/different", {"message": 73})).status, 400)  # the same file
+        self.assertEqual((await self.post("/api/different", {"message": 70})).status, 400)  # no duplicate
+        state = await (await self.post("/api/different", {"message": 71})).json()
+        self.assertEqual([row["message"] for row in state["rows"]], [71])
+        self.assertNotIn("duplicate", self.live.rows[71])
+        self.assertEqual(self.live.rows[72]["duplicate"], {"of": 70, "same": False})  # the others stay linked
+        self.live.rows.clear()
+        self.live.forget_duplicates()
+        self.live.load_history()  # after a restart...
+        self.put_miss(71, "photo:2", ["f0f0f0f0f0f0f0f1"])  # ...and a new check
+        self.assertNotIn("duplicate", self.live.rows[71])
+        self.assertEqual(self.live.rows[72]["duplicate"], {"of": 70, "same": False})
+
+    async def test_a_look_alike_called_the_same_goes_with_the_older_card_once_that_one_is_done(self):
+        self.live.client, self.live.delete_after = SimpleNamespace(is_connected=lambda: True), True
+        self.put_found(80, "photo:1", ["f0f0f0f0f0f0f0f0"], "500")  # already in your favorites
+        self.put_miss(81, "photo:2", ["f0f0f0f0f0f0f0f1"])
+        self.put_miss(82, "photo:3", ["0f0f0f0f0f0f0f0f"])  # no match: it can't be favorited or skipped
+        self.put_miss(83, "photo:4", ["0f0f0f0f0f0f0f0e"])
+        storage.append_rows([{key: value for key, value in self.live.rows[m].items() if key != "seq"}
+                             for m in range(80, 84)])
+        self.assertEqual(self.live.leftover(), [80])  # nothing happens to a look-alike on its own
+        state = await (await self.post("/api/same", {"message": 81})).json()
+        await self.post("/api/same", {"message": 83})
+        self.assertEqual(state["rows"][0]["duplicate"], {"of": 80, "same": True, "checked": True})
+        self.assertEqual((await self.post("/api/same", {"message": 81})).status, 400)  # already the same
+        self.assertEqual(sorted(self.live.leftover()), [80, 81])  # 83 waits for 82
+        with mock.patch.object(pictures, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            await self.live.clear_done([80])
+        self.assertEqual([call.args[2] for call in clear.await_args_list], [80, 81])
+        self.live.rows.clear()
+        self.live.forget_duplicates()
+        self.live.load_history()  # the choice is remembered after a restart
+        self.assertTrue(self.live.rows[83]["duplicate"]["checked"])
+
     async def test_a_video_duplicate_goes_only_while_an_older_copy_of_the_same_file_is_in_telegram(self):
         self.live.client = SimpleNamespace(is_connected=lambda: True)
         for message, file, look in ((70, "file:1", "f0f0f0f0f0f0f0f0"), (71, "file:2", "f0f0f0f0f0f0f0f1"),

@@ -57,7 +57,8 @@ export interface Row {
   deleted?: boolean;
   /** The oldest earlier message with the same picture. `same`: the same Telegram file; otherwise it only looks
    * the same, and can be another version of it. */
-  duplicate?: { of: number; same: boolean };
+  /** `checked`: a look-alike you called the same picture; it goes from Telegram with the older card. */
+  duplicate?: { of: number; same: boolean; checked?: boolean };
 }
 
 export type Counts = Record<Outcome, number>;
@@ -188,6 +189,10 @@ export function faWaiting(row: Row): string[] {
 }
 /** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
 export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
+/** Says a look-alike is another picture than the older message, so the two cards are no longer linked. */
+export const markDifferent = (message: number) => send("/api/different", { message });
+/** Says a look-alike is the same picture: it goes from Telegram with the older card once that one is done. */
+export const markSame = (message: number) => send("/api/same", { message });
 /** Keeps a card's message in Telegram, or puts the card back where it was. */
 export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });

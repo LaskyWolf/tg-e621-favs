@@ -89,6 +89,8 @@ export default function App() {
                 alsoIn={(copiesOf.get(row.message) ?? []).map((other) => copyOf(row, byMessage.get(other), other))}
                 onFind={view.onFind}
                 onDelete={actions.onDeleteDuplicate}
+                onDifferent={actions.onDifferent}
+                onSame={actions.onSame}
                 onKeep={actions.onKeep}
               />
             ))}

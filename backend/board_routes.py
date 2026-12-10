@@ -175,6 +175,28 @@ def add_board_routes(app, live, token, port, hub=None):
         live.notice(f"Deleted message #{message} from Telegram, a duplicate of #{row['duplicate']['of']}.")
         return web.json_response(live.state(live.seq - 1))
 
+    def look_alike(message):
+        """The message number of a look-alike's older card, or a 400."""
+        row = live.rows.get(message) if whole(message) else None
+        duplicate = row and row.get("duplicate")
+        if not duplicate or duplicate["same"]:
+            raise web.HTTPBadRequest(text="Only a look-alike can be marked like that. Reload the page.")
+        return duplicate["of"]
+
+    async def different(request):
+        """A look-alike you compared is another picture than the older message: the two are no longer linked."""
+        message = (await body(request)).get("message")
+        older, before = look_alike(message), live.seq
+        live.record_different(message, older)
+        return web.json_response(live.state(before))
+
+    async def same(request):
+        """A look-alike you compared is the same picture: it goes from Telegram with the older card."""
+        message = (await body(request)).get("message")
+        older, before = look_alike(message), live.seq
+        live.record_same(message, older)
+        return web.json_response(live.state(before))
+
     async def keep(request):
         """Keeps a card's message in Telegram ("kept": true), or puts the card back where it was ("kept": false)."""
         data = await body(request)
@@ -280,5 +302,7 @@ def add_board_routes(app, live, token, port, hub=None):
     app.router.add_post("/api/fa-favorite", fa_favorite)
     app.router.add_post("/api/fa-stop", fa_stop)
     app.router.add_post("/api/delete-duplicate", delete_duplicate)
+    app.router.add_post("/api/different", different)
+    app.router.add_post("/api/same", same)
     app.router.add_post("/api/keep", keep)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)

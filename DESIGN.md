@@ -228,8 +228,9 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 - A duplicate of the same file can't be picked: it has no Leave out button, and its duplicate line ends with "Not downloaded again".
 
 ### Duplicate line
-- On a sheet whose picture an older message holds, a line in Bid-Pen Red: a 44px square of the older picture (cover, 1px hairline #c8c2b4), then "Same file as #N" or "Looks like #N: compare them, it may be another version". It spans two ruled lines.
+- On a sheet whose picture an older message holds, a line in Bid-Pen Red: a 44px square of the older picture (cover, 1px hairline #c8c2b4), then "Same file as #N" or "Looks like #N: it may be another version", and a **Compare** text button. It spans two ruled lines.
 - The number is a text button (`button.link`): no fill or border, weight 600, underlined 3px below, Ink on hover. It opens that message's sheet.
+- The small picture is a bare button too (zoom-in cursor, its hairline turns Bid-Pen Red on hover). It and Compare open the comparison: the viewer's dark dialog with, on top, "**Same file.** …this copy can go" or "**They only look alike.** …" with what each button does (that heading in a light red, #ff8a7a), or "**The same picture, as you said.**" once you called it the same, the two pictures side by side ("This card · message #X" and "The older message #N", zoom as in the viewer), and under them **Delete #X from Telegram** (light red label, red border on hover), with **Not now** for the same file or **They are different** and **They are the same** for a look-alike: the first unlinks the two cards for good, the second makes the copy go with the older card (its line then says "Same picture as #N (you checked): it goes with that card"). Once the duplicate is deleted, only the ✕ is left.
 - The footer gets a **Delete from Telegram** pen button with a Bid-Pen Red label, which turns its border red on hover, like Undo. It asks before deleting. A video or GIF that only looks like another gets no such button.
 
 ### Sticker (signature)
