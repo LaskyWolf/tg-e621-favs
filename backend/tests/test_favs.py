@@ -200,6 +200,21 @@ class Log(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.log = Path(folder.name) / "log.txt"
 
+    def test_an_unexpected_error_leaves_its_traceback_in_the_log_and_the_terminal(self):
+        def fail():
+            return {}["matches"]
+
+        try:
+            fail()
+        except KeyError as error:
+            with contextlib.redirect_stderr(io.StringIO()) as terminal:
+                storage.log_error(error)
+        written = self.log.read_text(encoding="utf-8")
+        self.assertIn("Details of the error:\nTraceback (most recent call last):", written)
+        self.assertIn('in fail\n    return {}["matches"]', written)
+        self.assertTrue(written.rstrip().endswith("KeyError: 'matches'"))
+        self.assertIn("KeyError: 'matches'", terminal.getvalue())
+
     def test_notices_are_kept_with_their_time_beside_the_results(self):
         storage.log("Message 5 stays in Telegram: àè 🦊")
         storage.log("Stopped.")
