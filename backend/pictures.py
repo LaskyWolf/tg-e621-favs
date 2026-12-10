@@ -83,12 +83,18 @@ def is_image(message):
 
 
 async def message_picture(message):
-    """The message's picture: a video's preview picture, or the image itself. None without one."""
+    """The message's picture: a video's picture (see video_picture), or the image itself. None without one."""
     if is_video(message):
-        return await message.download_media(bytes, thumb=-1)
+        return await video_picture(message)
     if is_image(message):
         return await message.download_media(bytes)
     return None
+
+
+async def video_picture(message):
+    """Telegram's preview picture of a video or, when Telegram made none (a webm sent as a file, for example), the
+    frame in its middle. None when neither can be had."""
+    return await message.download_media(bytes, thumb=-1) or await video_frame(message)
 
 
 async def video_frame(message):
@@ -97,7 +103,8 @@ async def video_frame(message):
         return None
     with tempfile.TemporaryDirectory() as folder:
         path = await message.download_media(f"{folder}/video")
-        middle = (message.file.duration or 0) / 2
+        # A video sent as a file, such as a webm, may come without its length.
+        middle = (message.file.duration or await video_length(path)) / 2
         try:
             ffmpeg = await asyncio.create_subprocess_exec(
                 "ffmpeg", "-v", "error", "-ss", f"{middle:.2f}", "-i", path, "-frames:v", "1",
@@ -107,6 +114,21 @@ async def video_frame(message):
             return None
         frame, _ = await ffmpeg.communicate()
     return frame if ffmpeg.returncode == 0 and frame else None
+
+
+async def video_length(path):
+    """How many seconds the video at `path` lasts, as ffprobe reads it; 0 when it can't."""
+    try:
+        ffprobe = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except FileNotFoundError:
+        return 0
+    seconds, _ = await ffprobe.communicate()
+    try:
+        return float(seconds)
+    except ValueError:
+        return 0
 
 
 async def clear_message(client, chat, number):

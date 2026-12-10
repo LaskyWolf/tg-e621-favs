@@ -138,4 +138,94 @@ describe("Viewer", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowLeft" });
     expect(viewerImage()).toBe("/full/1");
   });
+
+  it("shows the message's text and links under the pictures, and nothing for a message without text", async () => {
+    serve({ "/text/1": json({ text: "by an artist 🦊", links: ["https://x.com/a/status/1"] }), "/text/2": json({ text: "", links: [] }) });
+    show();
+    const text = await screen.findByRole("region", { name: "The message's text" });
+    expect(within(text).getByText("by an artist 🦊")).toBeTruthy();
+    const link = within(text).getByRole("link", { name: "https://x.com/a/status/1" }) as HTMLAnchorElement;
+    expect([link.href, link.target]).toEqual(["https://x.com/a/status/1", "_blank"]);
+    cleanup();
+    const fetch = serve({ "/text/2": json({ text: "", links: [] }) });
+    show({ message: 2 });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetch).toHaveBeenCalledWith("/text/2");
+    expect(screen.queryByRole("region", { name: "The message's text" })).toBeNull();
+  });
+
+  it("says when Telegram does not send the text", async () => {
+    serve({ "/text/1": new Response("Telegram didn't send the message's text. Try again later.", { status: 503 }) });
+    show();
+    expect(await screen.findByText("Telegram didn't send the message's text. Try again later.")).toBeTruthy();
+  });
+
+  it("moves to the card before or after with the side buttons, shown only where there is a card", () => {
+    const pic = (message: number) => row(message, "no_match", { images: [`/thumb/${message}`] });
+    render(
+      <>
+        <Sheet row={pic(1)} baseline={0} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={pic(2)} baseline={0} onChoose={vi.fn<OnChoose>()} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
+    const viewer = () => within(screen.getByRole("dialog"));
+    expect(viewer().queryByRole("button", { name: "Previous card" })).toBeNull();
+    fireEvent.click(viewer().getByRole("button", { name: "Next card" }));
+    expect(viewer().getByRole("img").getAttribute("src")).toBe("/full/2");
+    expect(viewer().queryByRole("button", { name: "Next card" })).toBeNull();
+    fireEvent.click(viewer().getByRole("button", { name: "Previous card" }));
+    expect(viewer().getByRole("img").getAttribute("src")).toBe("/full/1");
+  });
+
+  it("starts fetching the next card's large pictures as soon as a viewer opens", () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("Image", class {
+      set src(src: string) {
+        fetched.push(src);
+      }
+    });
+    render(
+      <>
+        <Sheet row={row(1, "no_match", { images: ["/thumb/1"] })} baseline={0} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={row(2, "would_favorite", { images: ["/thumb/2"], matches: [match] })} baseline={0}
+               onChoose={vi.fn<OnChoose>()} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
+    expect(fetched).toEqual(["/full/2", "/e621/7?size=large"]);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Next card" }));
+    expect(fetched).toHaveLength(2);  // the last card has none after it
+  });
+
+  it("offers the card's choices, and opens the next card after a favorite or skip but not after an undo", () => {
+    const e621 = (post: string, state: Match["state"]): Match => ({ ...match, post, state });
+    const onChoose = vi.fn<OnChoose>();
+    render(
+      <>
+        <Sheet row={row(1, "would_favorite", { images: ["/thumb/1"], matches: [e621("7", "would_favorite")] })}
+               baseline={0} onChoose={onChoose} />
+        <Sheet row={row(2, "favorited", { images: ["/thumb/2"], matches: [e621("8", "favorited")] })}
+               baseline={0} onChoose={onChoose} />
+        <Sheet row={row(3, "would_favorite", { images: ["/thumb/3"], matches: [e621("9", "would_favorite")] })}
+               baseline={0} onChoose={onChoose} />
+      </>,
+    );
+    const viewer = () => within(screen.getByRole("dialog"));
+    const mine = () => viewer().getAllByRole("img")[0].getAttribute("src");
+    fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
+    fireEvent.click(viewer().getByRole("button", { name: "Favorite on e621" }));
+    expect(onChoose).toHaveBeenLastCalledWith(1, "7", undefined, "favorite");
+    expect(mine()).toBe("/full/2");
+    fireEvent.click(viewer().getByRole("button", { name: "Undo e621 favorite" }));
+    expect(onChoose).toHaveBeenLastCalledWith(2, "8", undefined, "undo");
+    expect(mine()).toBe("/full/2");
+    fireEvent.click(viewer().getByRole("button", { name: "Next card" }));
+    fireEvent.click(viewer().getByRole("button", { name: "Skip e621" }));
+    expect(onChoose).toHaveBeenLastCalledWith(3, "9", undefined, "skip");
+    // The last card has none after it, so its viewer stays open.
+    expect(mine()).toBe("/full/3");
+  });
 });

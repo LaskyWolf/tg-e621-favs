@@ -50,6 +50,7 @@ class Lookup:
                                                   for post_of in (e621_post_id, fa_post_id, tweet_id))
         self.photos = []  # (url the page shows, image bytes)
         self.still = None  # a video's preview picture, searched after the photos
+        self.still_is_frame = False  # Telegram made no preview, so the still is already the middle frame
         self.matches = [searches.match(post, "link", None) for post in self.posts]
         self.matches += [searches.match(post, "link", None, False, "furaffinity") for post in self.fa_posts]
         self.notes = []
@@ -99,6 +100,9 @@ class Lookup:
 
     async def read_still(self):
         self.still = await self.message.download_media(bytes, thumb=-1)
+        if not self.still:  # no preview, as for a webm sent as a file: the middle frame stands in for it
+            self.still = await pictures.video_frame(self.message)
+            self.still_is_frame = bool(self.still)
         if self.still:
             self.thumbs[self.message.id] = await pictures.preview_later(self.still, THUMB_SIDE, "JPEG")
 
@@ -114,6 +118,9 @@ class Lookup:
             self.notes.append(f"SauceNAO not used: {self.sauce.off}")
 
     async def search_video(self):
+        if self.still_is_frame:
+            await self.search(self.still)
+            return
         if await self.search(self.still, last=False):
             return
         # The preview is often a title card or a blurred first frame; the middle of the video is likelier

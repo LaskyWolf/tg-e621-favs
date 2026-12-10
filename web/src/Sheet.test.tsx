@@ -131,6 +131,37 @@ describe("Sheet", () => {
     expect(onFind).toHaveBeenCalledWith(2);
   });
 
+  it("offers to delete a video only when it is the same file, since only a frame of it is kept", () => {
+    const onDelete = vi.fn<(message: number, original: number, same: boolean) => void>();
+    show(row(9, "no_match", { source: "video", duplicate: { of: 2, same: false } }), { onDelete });
+    expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    cleanup();
+    show(row(9, "no_match", { source: "gif", duplicate: { of: 2, same: true } }), { onDelete });
+    fireEvent.click(button("Delete from Telegram"));
+    expect(onDelete).toHaveBeenCalledWith(9, 2, true);
+  });
+
+  it("keeps a card in Telegram, hides its choices, and puts it back", () => {
+    const onKeep = vi.fn<(message: number, kept: boolean) => void>();
+    const onToggle = vi.fn<(message: number) => void>();
+    show(row(4, "no_match"), { onKeep, onToggle });  // in Manual review, a tab that downloads as a zip
+    fireEvent.click(button("Keep"));
+    expect(onKeep).toHaveBeenCalledWith(4, true);
+    expect(onToggle).not.toHaveBeenCalled();
+    cleanup();
+    show(row(5, "kept", { kept: true, matches: [e621("7")], duplicate: { of: 2, same: true } }), { onKeep, onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+    expect(choices()).toEqual([]);
+    expect(screen.getByText("Kept in Telegram")).toBeTruthy();
+    fireEvent.click(button(/pictures of message 5 larger/));
+    expect(choices()).toEqual([]);  // nor in the large view
+    expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    fireEvent.click(button("Put back"));
+    expect(onKeep).toHaveBeenCalledWith(5, false);
+    cleanup();
+    show(row(6, "favorited", { deleted: true }), { onKeep });
+    expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();  // already gone from Telegram
+  });
+
   it("says a duplicate of the same file is not downloaded again, and offers no delete once it is deleted", () => {
     show(row(9, "no_match", { duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
     expect(screen.getByText(/Same file as/).textContent).toBe("Same file as #2. Not downloaded again");
@@ -180,20 +211,20 @@ describe("Sheet", () => {
     show(row(10, "would_favorite", {
       date: "2024-03-05T10:00:00", source: "furaffinity link", notes: ["read from the caption"],
       matches: [e621("7", { auto: true, post_score: 40 }), fa("70", { state: "gone" }), fa("71", { state: "skipped" })],
-    }), { alsoIn: [11, 12] });
+    }), { alsoIn: [{ message: 11, note: "same file" }, { message: 12, note: null }] });
     expect(screen.getByText("Fur Affinity link")).toBeTruthy();
     expect(screen.getByText(new Date("2024-03-05T10:00:00").toLocaleDateString(undefined,
       { day: "numeric", month: "short", year: "numeric" }), { exact: false })).toBeTruthy();
-    expect(screen.getByText("Also saved in messages #11, #12")).toBeTruthy();
+    expect(screen.getByText("Also saved in messages #11 (same file), #12")).toBeTruthy();
     expect(screen.getByText("Favorited automatically · score 40")).toBeTruthy();
     expect(screen.getByText("Fur Affinity #70 was deleted from the site")).toBeTruthy();
     expect(screen.getByText("Also Fur Affinity #71: skipped")).toBeTruthy();
     expect(screen.getByText("Read from the caption")).toBeTruthy();
     cleanup();
     show(row(11, "failed", { error: "Fluffle timed out", source: "sticker",
-                             closest: { post: "5", via: "fluffle", score: 0.5, trusted: false } }), { alsoIn: [3] });
+                             closest: { post: "5", via: "fluffle", score: 0.5, trusted: false } }), { alsoIn: [{ message: 3, note: "looks alike" }] });
     expect(screen.getByText("sticker")).toBeTruthy();
-    expect(screen.getByText("Also saved in message #3")).toBeTruthy();
+    expect(screen.getByText("Also saved in message #3 (looks alike)")).toBeTruthy();
     expect(screen.getByText("Closest e621 #5, too far to trust (Fluffle, 50% similar)")).toBeTruthy();
     expect(screen.getByText("Fluffle timed out. Will retry next run.")).toBeTruthy();
   });

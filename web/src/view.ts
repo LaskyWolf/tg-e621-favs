@@ -2,13 +2,15 @@ import { downloadedElsewhere, faWaiting, hasNumber, kindOf, rowsFor, sortRows, z
 
 export const number = new Intl.NumberFormat();
 
-export type Filter = "all" | "would_favorite" | "favorites" | "manual" | "skipped" | "downloaded" | "failed" | "undone";
+export type Filter =
+  | "all" | "would_favorite" | "favorites" | "manual" | "skipped" | "kept" | "downloaded" | "failed" | "undone";
 // Each tab past All shows one or more outcomes. Manual review holds what the program could not favorite on e621.
 export const tabs: Record<Exclude<Filter, "all">, { label: string; outcomes: Outcome[] }> = {
   would_favorite: { label: "To review", outcomes: ["would_favorite"] },
   favorites: { label: "Favorited", outcomes: ["favorited", "already"] },
   manual: { label: "Manual review", outcomes: ["no_match", "twitter"] },
   skipped: { label: "Skipped", outcomes: ["skipped"] },
+  kept: { label: "Kept", outcomes: ["kept"] },
   downloaded: { label: "Downloaded", outcomes: ["downloaded"] },
   failed: { label: "Failed", outcomes: ["failed"] },
   undone: { label: "Undone", outcomes: ["undone"] },
@@ -23,6 +25,7 @@ export const zipTabsOf = (filter: Filter) =>
 export const SORT_KEY = "sort";
 export const sorts: [Sort, string][] = [
   ["usual", "Usual order"],
+  ["chosen", "Latest choice first"],
   ["newest", "Newest message first"],
   ["oldest", "Oldest message first"],
   ["score", "Highest e621 score"],

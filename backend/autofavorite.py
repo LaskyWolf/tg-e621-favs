@@ -31,8 +31,8 @@ class AutoFavorite:
 
     def waiting(self):
         """(message, post) of the waiting e621 matches and of the waiting Fur Affinity ones."""
-        allowed = [(message, found) for message, row in self.live.rows.items() for found in row["matches"]
-                   if waits(found, row["matches"]) and (self.everything or auto_match(found))]
+        allowed = [(message, found) for message, row in self.live.rows.items() if not row.get("kept")
+                   for found in row["matches"] if waits(found, row["matches"]) and (self.everything or auto_match(found))]
         on_fa = [(message, found["post"]) for message, found in allowed if found.get("site") == "furaffinity"]
         on_e621 = [(message, found["post"]) for message, found in allowed if found.get("site") != "furaffinity"]
         return on_e621, on_fa

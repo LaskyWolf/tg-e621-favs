@@ -14,6 +14,8 @@ FLAGS = ("misses", "auto", "nuke", "videos", "clear")
 # action: the match states it is allowed from
 ALLOWED = {"favorite": ("would_favorite", "skipped", "undone"), "skip": ("would_favorite",),
            "undo": ("favorited",), "done": ("would_favorite",)}
+# Only a frame of a video or GIF is kept when its message is deleted.
+MOVING = ("video", "gif")
 
 
 def workers_of(data):
@@ -149,6 +151,13 @@ def add_board_routes(app, live, token, port, hub=None):
         row = live.rows.get(message) if whole(message) else None
         if not row or not row.get("duplicate") or row.get("deleted"):
             raise web.HTTPBadRequest(text="Only a duplicate still in Telegram can be deleted here. Reload the page.")
+        if row.get("kept"):
+            raise web.HTTPBadRequest(text="This card is kept in Telegram. Put it back first.")
+        original = live.rows.get(row["duplicate"]["of"], {})
+        if (row.get("source") in MOVING and not outcomes.done_with(row["matches"], row.get("missed", 0), skips=False)
+                and not (row["duplicate"]["same"] and original and not original.get("deleted"))):
+            raise web.HTTPBadRequest(text="Only a frame of a video is kept, so it goes only when it is in your "
+                                          "favorites, or when an older message still in Telegram has the same file.")
         try:
             await live.reconnect()
             await live.delete_message(message)
@@ -178,6 +187,16 @@ def add_board_routes(app, live, token, port, hub=None):
         older, before = look_alike(message), live.seq
         live.record_same(message, older)
         return web.json_response(live.state(before))
+
+    async def keep(request):
+        """Keeps a card's message in Telegram ("kept": true), or puts the card back where it was ("kept": false)."""
+        data = await body(request)
+        message, kept = data.get("message"), data.get("kept")
+        row = live.rows.get(message) if whole(message) else None
+        if not row or not isinstance(kept, bool) or row.get("deleted"):
+            raise web.HTTPBadRequest(text="Only a card still in Telegram can be kept. Reload the page.")
+        live.record_kept(message, kept)
+        return web.json_response(live.state(live.seq - 1))
 
     async def fa_posts(request):
         """The Fur Affinity post numbers a request names: one as "post", or several as "posts"."""
@@ -275,4 +294,5 @@ def add_board_routes(app, live, token, port, hub=None):
     app.router.add_post("/api/delete-duplicate", delete_duplicate)
     app.router.add_post("/api/different", different)
     app.router.add_post("/api/same", same)
+    app.router.add_post("/api/keep", keep)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)
