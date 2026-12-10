@@ -1,4 +1,4 @@
-import { downloadedElsewhere, zipped, type Match, type Outcome, type Row } from "./api";
+import { downloadedElsewhere, zipped, type Copy, type Match, type Outcome, type Row } from "./api";
 import { author, how, siteName, tweetHow, type Found } from "./sites";
 
 export const outcomeLabel: Record<Outcome, string> = {
@@ -116,7 +116,7 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
 export default function Lines({ row, found, alsoIn, leftOut, picking = false, onFind }: {
   row: Row;
   found: Found;
-  alsoIn: number[];
+  alsoIn: Copy[];
   leftOut: boolean;
   /** Picking Fur Affinity cards: an unpicked card isn't "left out of the download". */
   picking?: boolean;
@@ -127,7 +127,8 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
       <Summary row={row} found={found} />
       {alsoIn.length > 0 && (
         <p className="muted">
-          Also saved in {alsoIn.length === 1 ? "message" : "messages"} {alsoIn.map((m) => `#${m}`).join(", ")}
+          Also saved in {alsoIn.length === 1 ? "message" : "messages"}{" "}
+          {alsoIn.map(({ message, note }) => (note ? `#${message} (${note})` : `#${message}`)).join(", ")}
         </p>
       )}
       {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
