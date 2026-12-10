@@ -353,6 +353,38 @@ class Flow(unittest.TestCase):
         self.assertEqual((self.rows[0]["source"], self.outcomes()), ("video", ["would_favorite"]))
         self.assertEqual(self.rows[0]["images"], ["/thumb/1"])
 
+    def test_a_video_without_a_preview_is_searched_by_a_frame_from_its_middle(self):
+        searches = []
+
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                searches.append(request)
+            return self.found(request)
+
+        async def download_media(_, thumb=None):
+            return None  # Telegram made no preview, as for a webm sent as a file
+
+        video = SimpleNamespace(id=1, date=None, media=None, download_media=download_media,
+                                get_entities_text=lambda: [],
+                                file=SimpleNamespace(mime_type="video/webm", size=10, duration=None))
+        with mock.patch.object(pictures, "video_frame", mock.AsyncMock(return_value=jpeg())) as frame:
+            self.go(handler, [video], apply=False)
+        frame.assert_awaited_once()  # the frame is the still: it isn't fetched again after a miss
+        self.assertEqual(len(searches), 1)
+        self.assertEqual((self.rows[0]["source"], self.outcomes()), ("video", ["would_favorite"]))
+        self.assertEqual(self.rows[0]["images"], ["/thumb/1"])
+
+    def test_a_video_without_a_preview_or_a_frame_counts_as_missed_once(self):
+        async def download_media(_, thumb=None):
+            return None
+
+        video = SimpleNamespace(id=1, date=None, media=None, download_media=download_media,
+                                get_entities_text=lambda: [],
+                                file=SimpleNamespace(mime_type="video/webm", size=10, duration=None))
+        with mock.patch.object(pictures, "video_frame", mock.AsyncMock(return_value=None)):
+            self.go(self.found, [video], apply=False)
+        self.assertEqual(self.rows, [])  # nothing to search: the same as before videos had frames
+
     def test_a_gif_is_told_apart_from_a_video(self):
         gif = SimpleNamespace(media=None, gif=object(), file=SimpleNamespace(mime_type="video/mp4"))
         video = SimpleNamespace(media=None, gif=None, file=SimpleNamespace(mime_type="video/mp4"))
@@ -378,6 +410,30 @@ class Flow(unittest.TestCase):
             frame = asyncio.run(main())
         with Image.open(io.BytesIO(frame)) as picture:
             self.assertEqual(picture.size, (64, 64))
+
+    def test_the_middle_frame_of_a_real_video_sent_without_its_length(self):
+        with tempfile.TemporaryDirectory() as folder:
+            clip = Path(folder) / "clip.webm"
+            async def main():
+                # Black for a second, then white: the middle frame is white only when the length was read.
+                ffmpeg = await asyncio.create_subprocess_exec(
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:size=64x64:rate=5:duration=1",
+                    "-f", "lavfi", "-i", "color=white:size=64x64:rate=5:duration=3",
+                    "-filter_complex", "[0][1]concat=n=2:v=1", str(clip))
+                await ffmpeg.wait()
+
+                async def download_media(path):
+                    target = f"{path}.webm"
+                    Path(target).write_bytes(clip.read_bytes())
+                    return target
+
+                video = SimpleNamespace(download_media=download_media,
+                                        file=SimpleNamespace(size=clip.stat().st_size, duration=None))
+                return await pictures.video_frame(video)
+
+            frame = asyncio.run(main())
+        with Image.open(io.BytesIO(frame)) as picture:
+            self.assertGreater(picture.convert("L").getpixel((32, 32)), 200)
 
     def test_dry_run_never_writes_to_e621_or_records_progress(self):
         self.assertEqual(self.go(self.found, [message(1)], apply=False), (1, 0, 0))
@@ -679,6 +735,13 @@ class Flow(unittest.TestCase):
                  {"message": 1, "post": "7", "site": "furaffinity", "state": "skipped"}]
         self.results.write_text("\n".join(map(json.dumps, lines)) + "\n", encoding="utf-8")
         self.assertEqual(storage.refused_posts(self.results), {("furaffinity", "7"): "skipped"})
+
+    def test_kept_messages_reads_the_last_keep_of_each_message(self):
+        lines = [{"message": 1, "kept": True}, {"message": 2, "kept": True}, {"message": 2, "kept": False},
+                 {"message": 3, "matches": [], "kept": True}]
+        self.results.write_text("\n".join(map(json.dumps, lines)) + "\nnot json\n", encoding="utf-8")
+        self.assertEqual(storage.kept_messages(self.results), {1, 3})
+        self.assertEqual(storage.kept_messages(self.results.with_name("missing.jsonl")), set())
 
     def test_the_terminal_names_a_post_turned_down_before(self):
         self.go(self.scored(500), [message(1)], apply=True, remember=False, refused={(None, "7"): "skipped"})

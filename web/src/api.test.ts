@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copies, downloadedElsewhere, faWaiting, fetchDesktopColors, fetchHub, fetchState, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
+import { copies, copyOf, downloadedElsewhere, faWaiting, fetchDesktopColors, fetchHub, fetchState, hasNumber, kindOf, mergeRows, percent, predict, rowsFor, searchNumber, sortRows, zipOf, type Row, type Sort } from "./api";
 
 const row = (message: number, seq: number, outcome: Row["outcome"] = "no_match"): Row => ({
   seq, message, date: null, apply: true, outcome, source: "photo", images: [], matches: [],
@@ -90,6 +90,20 @@ describe("duplicates", () => {
     const others = copies(wall);
     expect([others.get(1), others.get(3), others.get(2), others.get(4)]).toEqual([[3], [1], [], []]);
   });
+
+  it("says whether another message on the card holds the same file, a look-alike, or another picture", () => {
+    const first = row(1, 1);
+    const forwarded = { ...row(2, 2), duplicate: { of: 1, same: true } };
+    const screenshot = { ...row(3, 3), duplicate: { of: 1, same: false } };
+    const forwardedAgain = { ...row(4, 4), duplicate: { of: 1, same: true } };
+    expect(copyOf(first, forwarded, 2)).toEqual({ message: 2, note: "same file" });
+    expect(copyOf(forwarded, first, 1)).toEqual({ message: 1, note: "same file" });
+    expect(copyOf(first, screenshot, 3).note).toBe("looks alike");
+    expect(copyOf(forwarded, forwardedAgain, 4).note).toBe("same file"); // both copies of the same file
+    expect(copyOf(forwarded, screenshot, 3).note).toBe("looks alike");
+    expect(copyOf(first, row(5, 5), 5).note).toBeNull(); // another picture that found the same post
+    expect(copyOf(first, undefined, 6).note).toBeNull(); // not loaded on the page
+  });
 });
 
 describe("sortRows", () => {
@@ -113,6 +127,12 @@ describe("sortRows", () => {
   it("orders by when the message was saved, with its number when the date is missing", () => {
     expect(order("newest")).toEqual([2, 1, 4, 3]);
     expect(order("oldest")).toEqual([3, 4, 1, 2]);
+  });
+
+  it("puts the card chosen last first and cards never chosen last", () => {
+    const chosen = (r: Row, n?: number): Row => (n === undefined ? r : { ...r, chosen: n });
+    const cards = [chosen(wall[0], 3), chosen(wall[1]), chosen(wall[2], 9), chosen(wall[3], 5)];
+    expect(sortRows(cards, "chosen", new Map()).map((r) => r.message)).toEqual([3, 4, 1, 2]);
   });
 
   it("puts the best e621 score first and cards without one last", () => {
