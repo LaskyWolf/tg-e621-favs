@@ -224,7 +224,7 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 
 ### Twitter tab
 - A bar above the grid: "N of M picked", **Select all**, **Deselect all**, **Leave out look-alikes (N)** when some sheets look like an older message's, and **Download N as zip** (primary, pushed to the right).
-- Clicking a sheet's paper leaves it out: 45% opacity and greyscale, 70% on hover, plus the line "Left out of the download". The footer's **Leave out** / **Put back** pen button does the same from the keyboard.
+- Clicking a sheet's paper leaves it out: 45% opacity and greyscale, back in full colour while pointed at or focused, plus the line "Left out of the download". The footer's **Leave out** / **Put back** pen button does the same from the keyboard.
 - A duplicate of the same file can't be picked: it has no Leave out button, and its duplicate line ends with "Not downloaded again".
 
 ### Duplicate line
