@@ -102,7 +102,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl")):
+        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl"), ("THUMBS", "thumbs")):
             patcher = mock.patch.object(storage, name, Path(folder.name) / file)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -289,6 +289,50 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.live.client = Client()
         for address in ("/thumb/5", "/full/5", "/video/5"):
             self.assertEqual((await self.client.get(address, headers=HOST)).status, 404, address)
+
+    async def test_a_cards_small_picture_is_kept_on_disk_so_a_restart_does_not_ask_telegram_again(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (400, 300), "red").save(out, "JPEG")
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        first = await (await self.client.get("/thumb/5", headers=HOST)).read()
+        self.assertEqual((storage.THUMBS / "5.jpg").read_bytes(), first)
+        self.assertEqual(list(storage.THUMBS.iterdir()), [storage.THUMBS / "5.jpg"])  # no half-written file left
+
+        class Away:
+            async def get_messages(self, chat, ids):
+                raise AssertionError("Telegram should not be asked")
+
+        self.live.client, self.live.thumbs = Away(), {}  # as after a restart
+        response = await self.client.get("/thumb/5", headers=HOST)
+        self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
+        self.assertEqual(await response.read(), first)
+
+    async def test_a_small_picture_that_cannot_be_kept_on_disk_still_shows(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError("disk full")):
+            response = await self.client.get("/thumb/5", headers=HOST)
+        self.assertEqual(response.status, 200)
+        self.assertFalse((storage.THUMBS / "5.jpg").exists())
 
     async def test_a_video_that_telegram_stops_sending_just_ends(self):
         video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))

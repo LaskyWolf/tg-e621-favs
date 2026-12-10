@@ -18,6 +18,7 @@ web/tsconfig.tsbuildinfo
 chats/
 chats-backup-*/
 kept/
+thumbs/
 HANDOFF.md
 log.txt
 log.old.txt

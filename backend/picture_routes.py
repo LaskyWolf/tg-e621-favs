@@ -1,5 +1,6 @@
 """The pictures and videos the cards show, from Telegram, e621, Fluffle and Fur Affinity."""
 import asyncio
+import os
 import re
 import time
 
@@ -46,6 +47,17 @@ def byte_range(request, file):
     return start, stop, headers
 
 
+def save_thumb(path, image):
+    """Keeps a card's small picture on disk. One that can't be written is simply asked of Telegram again later."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_bytes(image)
+        os.replace(part, path)  # never a half-written picture, even if the program stops meanwhile
+    except OSError:
+        pass
+
+
 def add_picture_routes(app, live):
     fa_image_turn = asyncio.Lock()
 
@@ -68,7 +80,13 @@ def add_picture_routes(app, live):
         return web.Response(body=cache[message], content_type="image/jpeg", headers=CACHED)
 
     async def thumb(request):
-        return await telegram_image(request, live.thumbs, THUMB_SIDE)
+        """A card's small picture: from memory, from disk, or else from Telegram, and then kept on disk."""
+        saved = storage.THUMBS / f"{number_in_path(request, 'message')}.jpg"
+        if saved.exists():
+            return web.Response(body=saved.read_bytes(), content_type="image/jpeg", headers=CACHED)
+        response = await telegram_image(request, live.thumbs, THUMB_SIDE)
+        save_thumb(saved, response.body)
+        return response
 
     async def full(request):
         return await telegram_image(request, live.full, FULL_SIDE)
