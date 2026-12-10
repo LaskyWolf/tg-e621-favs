@@ -32,6 +32,7 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
+        self.e621_small, self.e621_large = {}, {}
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
         self.fa_queue, self.fa_tabs, self.fa_suffix, self.background = [], {}, "", set()
@@ -419,10 +420,24 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                                   request=httpx.Request("GET", url))
 
         self.live.http = SimpleNamespace(get=get)
-        for query in ("", "?size=large"):
+        for query in ("", "?size=large", "", "?size=large"):
             response = await self.client.get(f"/e621/7{query}", headers=HOST, allow_redirects=False)
-            self.assertEqual((response.status, await response.read()), (200, b"jpeg"))
+            self.assertEqual((response.status, response.content_type, await response.read()),
+                             (200, "image/jpeg", b"jpeg"))
+        # The second time, both sizes come from the program's memory without asking e621.
         self.assertEqual(asked, ["https://static1.e621.net/7-small.jpg", "https://static1.e621.net/7-large.jpg"])
+
+    async def test_an_e621_picture_that_failed_is_asked_for_again(self):
+        answers = [httpx.Response(503), httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})]
+
+        async def get(url):
+            answer = answers.pop(0)
+            answer.request = httpx.Request("GET", url)
+            return answer
+
+        self.live.http = SimpleNamespace(get=get)
+        self.assertEqual((await self.client.get("/e621/7", headers=HOST)).status, 503)
+        self.assertEqual((await self.client.get("/e621/7", headers=HOST)).status, 200)
 
     async def test_e621_picture_links_are_asked_once_even_across_restarts(self):
         for post in ("7", "404", "7", "404"):
