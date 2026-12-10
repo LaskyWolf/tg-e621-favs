@@ -63,7 +63,7 @@ The first time, the page walks through three steps:
 2. **Telegram**: your phone number, the code Telegram sends to its app, and your two-step password if the account has one.
 3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite its picture* to turn on [deleting](#deleting-favorited-messages). *Also delete it when I skip the picture* is a second choice under it; leave it off to keep skipped pictures.
 
-Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
+Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The cards' small pictures are kept there too, in `thumbs/`, so after a restart they show at once instead of being asked of Telegram again. Deleting that folder is safe: the pictures come back from Telegram. The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
 
 The keys are saved in `config.json` and the login in `telegram.session`, both readable only by you. Someone who ran the program before goes straight to the board.
 

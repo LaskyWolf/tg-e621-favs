@@ -41,7 +41,8 @@ class BoardCase(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.data = Path(folder.name)
-        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl"), ("KEPT", "kept")):
+        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl"), ("KEPT", "kept"),
+                           ("THUMBS", "thumbs")):
             patcher = mock.patch.object(storage, name, self.data / file)
             patcher.start()
             self.addCleanup(patcher.stop)
