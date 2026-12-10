@@ -35,6 +35,8 @@ export interface Tweet {
 
 export interface Row {
   seq: number;
+  /** Grows with each choice made: higher on the card chosen last. Missing on a card never chosen. */
+  chosen?: number;
   message: number;
   date: string | null;
   apply: boolean;
@@ -245,7 +247,7 @@ export function kindOf(row: Row): Exclude<Kind, "all"> {
 }
 
 /** "usual": a tab's own order. The others put the best first; cards without the number go last. */
-export type Sort = "usual" | "newest" | "oldest" | "score" | "similar" | "copies";
+export type Sort = "usual" | "chosen" | "newest" | "oldest" | "score" | "similar" | "copies";
 
 /** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
 const closeness = (match: Match) =>
@@ -262,6 +264,7 @@ export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]
       const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
       return sort === "newest" ? when : -when;
     }
+    if (sort === "chosen") return row.chosen ?? null;
     if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
     if (sort === "similar") return best(row.matches.map(closeness));
     return 1 + (copiesOf.get(row.message)?.length ?? 0);

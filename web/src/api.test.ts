@@ -115,6 +115,12 @@ describe("sortRows", () => {
     expect(order("oldest")).toEqual([3, 4, 1, 2]);
   });
 
+  it("puts the card chosen last first and cards never chosen last", () => {
+    const chosen = (r: Row, n?: number): Row => (n === undefined ? r : { ...r, chosen: n });
+    const cards = [chosen(wall[0], 3), chosen(wall[1]), chosen(wall[2], 9), chosen(wall[3], 5)];
+    expect(sortRows(cards, "chosen", new Map()).map((r) => r.message)).toEqual([3, 4, 1, 2]);
+  });
+
   it("puts the best e621 score first and cards without one last", () => {
     expect(order("score")).toEqual([4, 1, 2, 3]);
   });

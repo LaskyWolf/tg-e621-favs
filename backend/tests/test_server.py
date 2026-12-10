@@ -970,6 +970,42 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted.load_history()
         self.assertEqual(restarted.rows[1]["outcome"], "skipped")
 
+    async def test_each_card_remembers_the_order_of_its_last_choice_even_after_a_restart_or_a_new_check(self):
+        second = {"message": 2, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                  "images": [], "closest": None, "missed": 0, "notes": [],
+                  "matches": [{"post": "8", "via": "fluffle", "score": 0.95, "trusted": True,
+                               "state": "would_favorite"}]}
+        self.live.put(dict(second, matches=[dict(second["matches"][0])]))
+        self.assertNotIn("chosen", self.live.rows[1])
+        await self.choose("favorite")
+        await self.choose("skip", message=2, post="8")
+        await self.choose("undo")
+        await self.choose("favorite", message=1, post="404")  # no such match: not a choice of this card
+        chosen = {message: row["chosen"] for message, row in self.live.rows.items()}
+        self.assertGreater(chosen[1], chosen[2])
+        restarted = FakeLive()
+        restarted.put(dict(second, matches=[dict(second["matches"][0])]))
+        restarted.load_history()
+        self.assertEqual({message: row["chosen"] for message, row in restarted.rows.items()}, chosen)
+        restarted.report(dict(second, matches=[dict(second["matches"][0])]))  # checked again
+        self.assertEqual(restarted.rows[2]["chosen"], chosen[2])
+
+    async def test_a_card_the_check_favorited_takes_its_place_among_the_choices_when_it_was_checked(self):
+        def card(message, state):
+            return {"message": message, "date": None, "apply": True, "outcome": state, "source": "photo",
+                    "images": [], "closest": None, "missed": 0, "notes": [], "chosen": 999,
+                    "matches": [{"post": str(message), "via": "fluffle", "score": 0.95, "trusted": True,
+                                 "state": state}]}
+
+        storage.append_rows([card(5, "favorited"), card(6, "would_favorite"),
+                             {"message": 6, "post": "6", "state": "skipped"}, card(7, "favorited"),
+                             card(5, "favorited")])  # message 5 checked again later
+        restarted = FakeLive()
+        restarted.load_history()
+        self.assertEqual([restarted.rows[message].get("chosen") for message in (1, 5, 6, 7)], [None, 1, 2, 3])
+        restarted.report(card(8, "already"))  # found by a running check
+        self.assertEqual(restarted.rows[8]["chosen"], 4)
+
     async def test_gifs_saved_as_videos_are_marked_once_and_stay_marked_after_a_restart(self):
         for message in (2, 3, 4):
             self.live.put({**self.live.rows[1], "message": message, "source": "video"})

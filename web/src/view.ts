@@ -23,6 +23,7 @@ export const zipTabsOf = (filter: Filter) =>
 export const SORT_KEY = "sort";
 export const sorts: [Sort, string][] = [
   ["usual", "Usual order"],
+  ["chosen", "Latest choice first"],
   ["newest", "Newest message first"],
   ["oldest", "Oldest message first"],
   ["score", "Highest e621 score"],
