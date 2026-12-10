@@ -157,6 +157,26 @@ describe("Viewer", () => {
     expect(viewer().getByRole("img").getAttribute("src")).toBe("/full/1");
   });
 
+  it("starts fetching the next card's large pictures as soon as a viewer opens", () => {
+    const fetched: string[] = [];
+    vi.stubGlobal("Image", class {
+      set src(src: string) {
+        fetched.push(src);
+      }
+    });
+    render(
+      <>
+        <Sheet row={row(1, "no_match", { images: ["/thumb/1"] })} baseline={0} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={row(2, "would_favorite", { images: ["/thumb/2"], matches: [match] })} baseline={0}
+               onChoose={vi.fn<OnChoose>()} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
+    expect(fetched).toEqual(["/full/2", "/e621/7?size=large"]);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Next card" }));
+    expect(fetched).toHaveLength(2);  // the last card has none after it
+  });
+
   it("offers the card's choices, and opens the next card after a favorite or skip but not after an undo", () => {
     const e621 = (post: string, state: Match["state"]): Match => ({ ...match, post, state });
     const onChoose = vi.fn<OnChoose>();

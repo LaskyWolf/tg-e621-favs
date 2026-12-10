@@ -7,7 +7,7 @@ import type { Choice, Match, Outcome, Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
-import Viewer from "./Viewer";
+import Viewer, { largePictures } from "./Viewer";
 
 const siteIcons: Record<string, string> = { e621: e621Icon, "Fur Affinity": faIcon, Twitter: xIcon, Bluesky: blueskyIcon };
 
@@ -48,6 +48,7 @@ function Pair({ row, found, onOpen }: { row: Row; found: Found; onOpen: () => vo
       onClick={onOpen}
       disabled={!mine && !found.main}
       aria-label={`Show the pictures of message ${row.message} larger`}
+      data-large={JSON.stringify(largePictures(mine, found.matches[0], found.matches))}
     >
       {mine ? (
         <Picture pics={[{ src: mine, from: "Telegram" }]} alt={`Your image from message ${row.message}`} />
