@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import tempfile
 import time
 import unittest
@@ -32,6 +33,8 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
+        self.e621_small, self.e621_large = {}, {}
+        self.sent_pictures, self.reading_pictures = {}, {}
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
         self.opened = set()
         self.fa_queue, self.fa_tabs, self.fa_suffix, self.background = [], {}, "", set()
@@ -102,7 +105,7 @@ class Guard(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl")):
+        for name, file in (("RESULTS", "results.jsonl"), ("PREVIEWS", "previews.jsonl"), ("THUMBS", "thumbs")):
             patcher = mock.patch.object(storage, name, Path(folder.name) / file)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -291,6 +294,81 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         for address in ("/thumb/5", "/full/5", "/video/5"):
             self.assertEqual((await self.client.get(address, headers=HOST)).status, 404, address)
 
+    async def test_a_cards_small_picture_is_kept_on_disk_so_a_restart_does_not_ask_telegram_again(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (400, 300), "red").save(out, "JPEG")
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        first = await (await self.client.get("/thumb/5", headers=HOST)).read()
+        self.assertEqual((storage.THUMBS / "5.jpg").read_bytes(), first)
+        self.assertEqual(list(storage.THUMBS.iterdir()), [storage.THUMBS / "5.jpg"])  # no half-written file left
+
+        class Away:
+            async def get_messages(self, chat, ids):
+                raise AssertionError("Telegram should not be asked")
+
+        self.live.client, self.live.thumbs = Away(), {}  # as after a restart
+        response = await self.client.get("/thumb/5", headers=HOST)
+        self.assertEqual((response.status, response.content_type), (200, "image/jpeg"))
+        self.assertEqual(await response.read(), first)
+
+    async def test_a_cards_small_and_large_pictures_come_from_one_download_even_when_asked_together(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (2000, 1000), "red").save(out, "JPEG")
+        downloads = []
+        go = asyncio.Event()
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    downloads.append(ids)
+                    await go.wait()
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        asked = [asyncio.ensure_future(self.client.get(address, headers=HOST))
+                 for address in ("/thumb/5", "/full/5", "/full/5")]
+        await asyncio.sleep(0.05)
+        go.set()
+        sizes = []
+        for response in await asyncio.gather(*asked):
+            with pictures.Image.open(io.BytesIO(await response.read())) as picture:
+                sizes.append(picture.size)
+        self.assertEqual(sizes, [(240, 120), (1600, 800), (1600, 800)])
+        self.live.full = {}
+        self.assertEqual((await self.client.get("/full/5", headers=HOST)).status, 200)
+        self.assertEqual(downloads, [5])
+        self.assertEqual(self.live.reading_pictures, {})
+
+    async def test_a_small_picture_that_cannot_be_kept_on_disk_still_shows(self):
+        out = io.BytesIO()
+        pictures.Image.new("RGB", (40, 30), "red").save(out, "JPEG")
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                async def download_media(_):
+                    return out.getvalue()
+
+                return SimpleNamespace(id=ids, media=None, download_media=download_media,
+                                       file=SimpleNamespace(mime_type="image/jpeg", size=6))
+
+        self.live.client = Client()
+        with mock.patch.object(Path, "write_bytes", side_effect=OSError("disk full")):
+            response = await self.client.get("/thumb/5", headers=HOST)
+        self.assertEqual(response.status, 200)
+        self.assertFalse((storage.THUMBS / "5.jpg").exists())
+
     async def test_a_video_that_telegram_stops_sending_just_ends(self):
         video = SimpleNamespace(id=9, media=None, document="doc", file=SimpleNamespace(mime_type="video/mp4", size=6))
 
@@ -356,6 +434,42 @@ class Guard(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(deleted, [[1]])
             self.assertEqual(self.live.rows[1]["matches"][0]["state"], "skipped")
 
+    async def test_a_kept_card_stays_in_telegram_in_its_own_tab_and_can_be_put_back(self):
+        deleted = []
+
+        class Client:
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = True
+        self.put_miss(2)
+        state = await (await self.post("/api/keep", {"message": 1, "kept": True})).json()
+        await self.post("/api/keep", {"message": 2, "kept": True})
+        self.assertEqual([(row["message"], row["outcome"]) for row in state["rows"]], [(1, "kept")])
+        self.assertEqual((state["counts"]["kept"], state["counts"]["would_favorite"]), (1, 0))
+        self.assertEqual(self.live.rows[2]["outcome"], "kept")  # a card without a match can be kept too
+        response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "skip"})
+        self.assertEqual((response.status, deleted), (200, []))  # a skip doesn't delete it...
+        self.assertNotIn(1, self.live.leftover())  # ...and neither does anything else
+        await self.post("/api/keep", {"message": 2, "kept": False})
+        self.assertEqual((self.live.rows[2]["outcome"], self.live.rows[2]["kept"]), ("no_match", False))
+        self.assertEqual((await self.post("/api/keep", {"message": 2, "kept": "yes"})).status, 400)
+        self.assertEqual((await self.post("/api/keep", {"message": 99, "kept": True})).status, 400)
+        lines = [json.loads(line) for line in storage.RESULTS.read_text().splitlines()]
+        self.assertIn({"message": 1, "kept": True}, lines)
+        self.assertEqual(lines[-1], {"message": 2, "kept": False})
+
+    async def test_a_kept_card_comes_back_kept_after_a_restart_and_a_new_check(self):
+        self.put_miss(5)
+        storage.append_rows([{key: value for key, value in self.live.rows[5].items() if key != "seq"}])
+        self.live.record_kept(5, True)
+        self.live.rows.clear()
+        self.live.load_history()
+        self.assertEqual(self.live.rows[5]["outcome"], "kept")
+        self.put_miss(5)  # checked again
+        self.assertEqual((self.live.rows[5]["outcome"], self.live.rows[5]["kept_from"]), ("kept", "no_match"))
+
     async def test_skipping_keeps_the_message_when_only_favorites_are_deleted(self):
         deleted = []
 
@@ -420,10 +534,24 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                                   request=httpx.Request("GET", url))
 
         self.live.http = SimpleNamespace(get=get)
-        for query in ("", "?size=large"):
+        for query in ("", "?size=large", "", "?size=large"):
             response = await self.client.get(f"/e621/7{query}", headers=HOST, allow_redirects=False)
-            self.assertEqual((response.status, await response.read()), (200, b"jpeg"))
+            self.assertEqual((response.status, response.content_type, await response.read()),
+                             (200, "image/jpeg", b"jpeg"))
+        # The second time, both sizes come from the program's memory without asking e621.
         self.assertEqual(asked, ["https://static1.e621.net/7-small.jpg", "https://static1.e621.net/7-large.jpg"])
+
+    async def test_an_e621_picture_that_failed_is_asked_for_again(self):
+        answers = [httpx.Response(503), httpx.Response(200, content=b"jpeg", headers={"content-type": "image/jpeg"})]
+
+        async def get(url):
+            answer = answers.pop(0)
+            answer.request = httpx.Request("GET", url)
+            return answer
+
+        self.live.http = SimpleNamespace(get=get)
+        self.assertEqual((await self.client.get("/e621/7", headers=HOST)).status, 503)
+        self.assertEqual((await self.client.get("/e621/7", headers=HOST)).status, 200)
 
     async def test_e621_picture_links_are_asked_once_even_across_restarts(self):
         for post in ("7", "404", "7", "404"):
@@ -880,6 +1008,42 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         restarted.load_history()
         self.assertEqual(restarted.rows[1]["outcome"], "skipped")
 
+    async def test_each_card_remembers_the_order_of_its_last_choice_even_after_a_restart_or_a_new_check(self):
+        second = {"message": 2, "date": None, "apply": False, "outcome": "would_favorite", "source": "photo",
+                  "images": [], "closest": None, "missed": 0, "notes": [],
+                  "matches": [{"post": "8", "via": "fluffle", "score": 0.95, "trusted": True,
+                               "state": "would_favorite"}]}
+        self.live.put(dict(second, matches=[dict(second["matches"][0])]))
+        self.assertNotIn("chosen", self.live.rows[1])
+        await self.choose("favorite")
+        await self.choose("skip", message=2, post="8")
+        await self.choose("undo")
+        await self.choose("favorite", message=1, post="404")  # no such match: not a choice of this card
+        chosen = {message: row["chosen"] for message, row in self.live.rows.items()}
+        self.assertGreater(chosen[1], chosen[2])
+        restarted = FakeLive()
+        restarted.put(dict(second, matches=[dict(second["matches"][0])]))
+        restarted.load_history()
+        self.assertEqual({message: row["chosen"] for message, row in restarted.rows.items()}, chosen)
+        restarted.report(dict(second, matches=[dict(second["matches"][0])]))  # checked again
+        self.assertEqual(restarted.rows[2]["chosen"], chosen[2])
+
+    async def test_a_card_the_check_favorited_takes_its_place_among_the_choices_when_it_was_checked(self):
+        def card(message, state):
+            return {"message": message, "date": None, "apply": True, "outcome": state, "source": "photo",
+                    "images": [], "closest": None, "missed": 0, "notes": [], "chosen": 999,
+                    "matches": [{"post": str(message), "via": "fluffle", "score": 0.95, "trusted": True,
+                                 "state": state}]}
+
+        storage.append_rows([card(5, "favorited"), card(6, "would_favorite"),
+                             {"message": 6, "post": "6", "state": "skipped"}, card(7, "favorited"),
+                             card(5, "favorited")])  # message 5 checked again later
+        restarted = FakeLive()
+        restarted.load_history()
+        self.assertEqual([restarted.rows[message].get("chosen") for message in (1, 5, 6, 7)], [None, 1, 2, 3])
+        restarted.report(card(8, "already"))  # found by a running check
+        self.assertEqual(restarted.rows[8]["chosen"], 4)
+
     async def test_gifs_saved_as_videos_are_marked_once_and_stay_marked_after_a_restart(self):
         for message in (2, 3, 4):
             self.live.put({**self.live.rows[1], "message": message, "source": "video"})
@@ -1070,6 +1234,19 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         clear.assert_awaited_once_with(self.live.client, self.live.chat, 61)
         self.assertTrue(self.live.rows[61]["deleted"])
         self.assertEqual([row["message"] for row in state["rows"]], [61])
+
+    async def test_a_video_duplicate_goes_only_while_an_older_copy_of_the_same_file_is_in_telegram(self):
+        self.live.client = SimpleNamespace(is_connected=lambda: True)
+        for message, file, look in ((70, "file:1", "f0f0f0f0f0f0f0f0"), (71, "file:2", "f0f0f0f0f0f0f0f1"),
+                                    (72, "file:1", "f0f0f0f0f0f0f0f0"), (73, "file:1", "f0f0f0f0f0f0f0f0")):
+            self.put_miss(message, file, [look])
+            self.live.rows[message]["source"] = "video"
+        with mock.patch.object(pictures, "clear_message", mock.AsyncMock(return_value=True)) as clear:
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 71})).status, 400)  # looks like
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 72})).status, 200)
+            self.live.rows[70]["deleted"] = True  # only a frame of the older copy is left
+            self.assertEqual((await self.post("/api/delete-duplicate", {"message": 73})).status, 400)
+        clear.assert_awaited_once_with(self.live.client, self.live.chat, 72)
 
     async def test_cards_checked_before_get_their_look_once_from_telegram_or_the_kept_copy(self):
         picture = test_favs.drawing()

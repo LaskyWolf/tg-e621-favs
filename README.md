@@ -4,7 +4,7 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 
 - Installs as a desktop app on Windows and Linux (Flatpak), or runs from source.
 - Searches Fluffle, and SauceNAO when you give it a key; follows e621, Fur Affinity, X and Bluesky links.
-- Shows each message as a card next to its match, with Favorite, Skip and Undo.
+- Shows each message as a card next to its match, with Favorite, Skip, Undo and Keep.
 - Favorites by itself only the matches that pass a rule you set, or every waiting match when you ask.
 - Finds pictures you saved twice, and can delete messages from Telegram once their pictures are in your favorites.
 - Downloads the pictures only on Twitter or Bluesky, or found nowhere, as a zip.
@@ -17,7 +17,7 @@ The repository is named `tg-e621-favs`.
 | In the message | What happens |
 |---|---|
 | Image, photo or image file | Searched |
-| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Start check** also searches the videos and GIFs saved before videos were searched |
+| Video or GIF | Telegram's preview picture of it is searched; when that finds nothing, a frame from the middle of the video (needs `ffmpeg`; videos over 200 MB are skipped). A video Telegram made no preview for, such as a webm sent as a file, is searched by that frame alone, which also stands in for its picture on the card. Fewer matches than photos: an e621 animation is found only when the frame looks like its preview. **Start check** also searches the videos and GIFs saved before videos were searched |
 | e621 post link | Favorited directly, with no search |
 | Fur Affinity submission link | Shown as a Fur Affinity card, with no search |
 | Link to x.com, twitter.com, fxtwitter.com, fixupx.com, vxtwitter.com or fixvx.com | Every photo of the tweet is searched. Tweet IDs are sent to FxTwitter, which reads them without an X account. When X doesn't give the tweet's photos (it is private, age-restricted or deleted), Telegram's preview image is searched instead |
@@ -63,7 +63,7 @@ The first time, the page walks through three steps:
 2. **Telegram**: your phone number, the code Telegram sends to its app, and your two-step password if the account has one.
 3. **Chats**: pick one or several chats to check, Saved Messages included. Tick *Delete a message from Telegram after I favorite its picture* to turn on [deleting](#deleting-favorited-messages). *Also delete it when I skip the picture* is a second choice under it; leave it off to keep skipped pictures.
 
-Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
+Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The cards' small pictures are kept there too, in `thumbs/`, so after a restart they show at once instead of being asked of Telegram again. Deleting that folder is safe: the pictures come back from Telegram. The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
 
 The keys are saved in `config.json` and the login in `telegram.session`, both readable only by you. Someone who ran the program before goes straight to the board.
 
@@ -81,20 +81,22 @@ The page opens at http://127.0.0.1:8621.
 - Three lamps at the right of the toolbar show what runs: green while checking, teal while auto-favoriting (red while **Nuke all review** runs), yellow while checking again. The words beside them say the same; when the window is narrow, hover the lamps to read them.
 - The tabs above the cards: **To review**, **Favorited** (new favorites and pictures already in your favorites), **Manual review** (no match, and pictures only on Twitter or Bluesky), **Skipped**, **Downloaded**, **Failed** and **Undone**. A tab with no cards is hidden.
 - New cards join at the bottom. Each tab opens on its last 200 cards and grows while a check runs; **Show older** at the top brings back earlier ones. **Favorited** is the exception: your latest favorite comes first.
-- **Sort** changes the order of every tab: newest or oldest message, highest e621 score, most similar match, or the pictures saved most often in Telegram. Cards without that number go last. The page remembers your choice.
+- **Sort** changes the order of every tab: your latest choice first (Favorite, Skip, Undo or Did it on FA, yours or Auto-favorite's, older ones included; a card a check favorited, or found already favorited or skipped, counts from when it was checked; in **Favorited** that is the pictures you saved last, in **Skipped** the ones you skipped last), newest or oldest message, highest e621 score, most similar match, or the pictures saved most often in Telegram. Cards without that number go last. The page remembers your choice.
 - Each checked message hangs as a card with a sticker: red favorited, blue already in favorites, black Twitter & Bluesky only, yellow no match, grey failed. A dashed red ring means "to review": a match waiting for your choice.
 - On a card to review, **Favorite on e621** adds the post to your e621 favorites and **Skip e621** leaves it out. Each button names its site, and hovering it explains it. A skipped card keeps its **Favorite** button in case you change your mind. The card changes at once and e621 is updated in the background, so in **To review** the next card's buttons land under your pointer. If e621 refuses, the card comes back and a message at the bottom says why.
 - **Undo** removes a favorite you made from the page.
 - A post you skip or undo is never favorited by a later check or by Auto-favorite, even when a new message finds it. It shows up as skipped or undone. Press **Favorite** on it to change your mind.
 - The **To review** filter shows only the cards waiting for you. They stay on the page after a restart.
 - Click the pictures on a card to see your image and the e621 one side by side, full size. Esc closes them.
-- In that large view, double-click a picture to zoom both pictures 3× on the same spot, and double-click again to go back. Ctrl + mouse wheel or a touchpad pinch zooms between 1× and 8×; move the pointer to look around. The left and right arrow keys open the previous and next card.
+- In that large view, double-click a picture to zoom both pictures 3× on the same spot, and double-click again to go back. Ctrl + mouse wheel or a touchpad pinch zooms between 1× and 8×; move the pointer to look around. The ‹ and › buttons at the sides, or the left and right arrow keys, open the previous and next card.
+- The large view has the card's own buttons under the pictures: **Favorite**, **Skip**, **Undo**. After a Favorite or Skip it opens the next card by itself, so you can go through the cards without closing it. While a card is open there, the next card's large pictures already load, so it opens without waiting.
 - The buttons at the bottom of a card open the post on its site: e621, Fur Affinity, X or Bluesky, each with the site's icon.
 - Under each picture, a small line says where it comes from: Telegram, e621, Fur Affinity, Twitter or Bluesky, and "Fluffle preview" when the picture is Fluffle's copy of it. When a Fur Affinity picture can't load, the card shows the e621 post of the same picture and says so.
 - A spinner stands in for a picture while it loads. A picture that fails is asked for once more after 3 seconds. When no picture can be shown, the card says why: "Deleted from e621", "Fur Affinity isn't answering…", "Telegram didn't send this picture." After Fur Affinity fails one picture, the page's other Fur Affinity pictures say so at once for 5 minutes instead of each waiting to fail.
 - A card marked "Probable, check it" is a likely match that Fluffle is not sure about. Compare the two pictures before you press Favorite.
 - A card with no match names the closest e621 post and how far it was, and which other sites Fluffle found the picture on. "Found on Fur Affinity, not on e621" means nobody has uploaded it to e621.
-- Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N". A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
+- The small **Keep** button under any card still in Telegram, with or without a match, keeps its message there for good, whatever the delete options say. The card moves to the **Kept** tab and its matches stop waiting: nothing favorites them, and no button asks about them. **Put back** in that tab returns it where it was.
+- Messages that found the same post, or the same tweet, show as one card that says "Also saved in message #N", with "(same file)" when it holds the same Telegram file and "(looks alike)" when its picture only looks the same. A message whose picture an older message already holds says so; see [Duplicates](#duplicates). Favorite, Skip and Undo apply to all of them, and the totals count the post once. A check asks e621 or Fur Affinity about a post once, however many messages hold it.
 - A card whose picture is not on e621 but is on Fur Affinity shows the Fur Affinity submission instead, with **Favorite on FA**. See [Fur Affinity](#fur-affinity).
 - A card whose picture Fluffle or SauceNAO found only on Twitter or Bluesky goes to the **Manual review** tab, marked Twitter & Bluesky only. See [Twitter downloads](#twitter-downloads).
 - **Check again** searches every card without a match once more, for example after SauceNAO's daily limit resets.
@@ -112,7 +114,7 @@ The same picture is often saved in more than one message. A check keeps, for eac
 
 Two cards that look the same but found other posts on the same site are not duplicates: they are usually pages of one set, or a version with another face, uploaded one after the other. A card checked again that finds another post stops being a duplicate. A picture of almost one color, such as a black video frame, has nearly the same fingerprint as any other of that color, so it is compared only by its file.
 
-The card shows the older message's picture beside its number. Click the number to open that card. **Delete from Telegram** deletes the duplicate after asking, and keeps its picture in `kept/` like any deleted message. For a look-alike, the question says to compare the two pictures first. Nothing is deleted on its own.
+The card shows the older message's picture beside its number. Click the number to open that card. **Delete from Telegram** deletes the duplicate after asking, and keeps its picture in `kept/` like any deleted message. For a look-alike, the question says to compare the two pictures first. A video or GIF is offered only when it is the same file, and goes only while the older message is still in Telegram (or once it is in your favorites), since only a frame of it is kept. Nothing is deleted on its own.
 
 In the zip tabs, a duplicate of the same file is not downloaded again, and neither is a duplicate you deleted. A look-alike stays in the zip: **Leave out look-alikes** leaves them all out at once, and **Put back** picks again the ones that are another version.
 
@@ -120,7 +122,7 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, a tab the userscript watches, an automatic favorite, **Nuke all review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, a tab the userscript watches, an automatic favorite, **Nuke all review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A card you **Keep** always stays. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
 
 Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
 
@@ -133,7 +135,7 @@ What is kept of a deleted message:
 | In the message | Kept |
 |---|---|
 | Image | The file as it was sent, in `kept/originals/`, and a copy up to 1600 px in `kept/` for the card. If the original can't be saved, the message stays in Telegram. If the file can't be read as a picture, only the original is kept and the card shows no picture |
-| Video or GIF | Only its preview picture: the video itself is on e621 or Fur Affinity. If that picture can't be read, the message stays |
+| Video or GIF | Only its preview picture, or the frame from its middle when Telegram made no preview: the video itself is on e621 or Fur Affinity. If that picture can't be read, the message stays |
 | Image over 50 MB | Nothing: it is too large to be searched, so its message is deleted only when a link in it is in your favorites |
 
 ## Fur Affinity
@@ -181,7 +183,7 @@ Messages are handled from oldest to newest. The next check on the page, or the n
 - `position.txt` holds the message to continue after. It stops before a message that failed, so the next run retries it.
 - When Telegram stops answering for a while (about half a minute of retries), the check stops with the notice "Telegram stopped answering". Press **Start** again a moment later: it connects to Telegram again and continues from the same place, without restarting the program.
 - `seen.txt` lists finished messages, so nothing is searched twice.
-- `results.jsonl` records what happened to every message and every Favorite, Skip and Undo. The page reads it to show earlier runs. It only grows, and is read whole at each start: a few MB are read in a moment. Compacting it, with a backup first, is a possible future improvement for chats of tens of thousands of messages.
+- `results.jsonl` records what happened to every message and every Favorite, Skip, Keep and Undo. The page reads it to show earlier runs. It only grows, and is read whole at each start: a few MB are read in a moment. Compacting it, with a backup first, is a possible future improvement for chats of tens of thousands of messages.
 - `log.txt` keeps every notice the page or the terminal showed, with its time, so you can read later what happened during a long check. When a job stops on an unexpected error, the error's full details (its traceback) follow the notice, here and in the terminal, ready to report. Past 1 MB it becomes `log.old.txt`.
 - `--limit 5` means the next 5 messages after the position.
 - To start again from the oldest message, delete `position.txt`. To also search everything again, delete `seen.txt`.

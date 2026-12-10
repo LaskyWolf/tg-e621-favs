@@ -22,6 +22,7 @@ RESULTS = DATA / "results.jsonl"
 PREVIEWS = DATA / "previews.jsonl"  # e621 image links already asked for, so the page never asks twice
 SESSION = DATA / "telegram"
 KEPT = DATA / "kept"  # pictures of messages deleted from Telegram, so their cards still show them
+THUMBS = DATA / "thumbs"  # the cards' small pictures, so a restart doesn't ask Telegram for them again
 DEFAULT = object()  # "the current chat's file", for arguments where None means "no file"
 REQUIRED = ("telegram_api_id", "telegram_api_hash", "e621_username", "e621_api_key")
 LOG_LIMIT = 1024 * 1024  # past this size log.txt becomes log.old.txt, so the two never pass about 2 MB
@@ -97,6 +98,22 @@ def refused_posts(results_path=DEFAULT):
     return refused
 
 
+def kept_messages(results_path=DEFAULT):
+    """The messages you keep in Telegram, read from results_path, so a terminal --apply never deletes them."""
+    results_path = RESULTS if results_path is DEFAULT else results_path
+    kept = set()
+    if not results_path.exists():
+        return kept
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            if "kept" in row:
+                (kept.add if row["kept"] else kept.discard)(row["message"])
+        except (ValueError, KeyError, TypeError):
+            continue  # a damaged line; the page reports these
+    return kept
+
+
 def note_choice(refused, matches, choice):
     """Updates `refused` with one choice among a message's (site, post) matches."""
     for site, post in matches:
@@ -122,10 +139,11 @@ def read_position(path=None):
 
 def use_folder(folder):
     """Keeps the progress of a chat other than Saved Messages in its own folder: message numbers belong to one chat."""
-    global SEEN, POSITION, RESULTS, KEPT
+    global SEEN, POSITION, RESULTS, KEPT, THUMBS
     folder.mkdir(parents=True, exist_ok=True)
     SEEN, POSITION, RESULTS, KEPT = (folder / "seen.txt", folder / "position.txt", folder / "results.jsonl",
                                      folder / "kept")
+    THUMBS = folder / "thumbs"
 
 
 async def dialog_named(client, wanted):

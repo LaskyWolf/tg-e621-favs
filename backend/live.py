@@ -24,7 +24,7 @@ THUMB_CACHE = 3000
 FULL_CACHE = 20
 FA_TABS = 10  # Fur Affinity tabs open at once while the browser favorites the posts you picked
 FA_TAB_WAIT = 120  # seconds after which a tab that never reported gives its place to the next post
-COUNTED = ("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone", "twitter",
+COUNTED = ("favorited", "would_favorite", "already", "no_match", "failed", "skipped", "undone", "kept", "twitter",
            "downloaded", "gone")
 
 
@@ -69,6 +69,10 @@ class Live(DuplicateLinks, Jobs):
     asks for what changed since its last look."""
 
     fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
+    # Counts the choices made, in the order results.jsonl keeps them: a card's "chosen" is the count at its last one,
+    # so the page can put the latest choices first, the older ones too. A check that favorites a card, or finds it
+    # already favorited or skipped, counts as a choice too.
+    choices = 0
 
     chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
@@ -95,6 +99,11 @@ class Live(DuplicateLinks, Jobs):
         self.sauce = SauceNAO(config.get("saucenao_api_key"))
         self.thumbs = LimitedDict(THUMB_CACHE)
         self.full = LimitedDict(FULL_CACHE)
+        # e621's pictures already fetched, so showing one again doesn't wait for e621: many small, few large.
+        self.e621_small, self.e621_large = LimitedDict(THUMB_CACHE), LimitedDict(FULL_CACHE)
+        # The last pictures read from Telegram as they are, so a card's small and large copies come from one download,
+        # and the reads under way, so two requests for one picture share it.
+        self.sent_pictures, self.reading_pictures = LimitedDict(FULL_CACHE), {}
         self.notices = []  # before the files are read, since a damaged line in them is reported here
         self.previews = {}
         self.load_previews()
@@ -154,6 +163,7 @@ class Live(DuplicateLinks, Jobs):
         elif row.get("gifs_marked"):
             self.gifs_marked = True
         elif "matches" in row:  # a whole card, which can carry "deleted" and "gif" too
+            self.number_decided(row)
             self.put(row)
         else:
             self.load_mark(row)
@@ -166,10 +176,14 @@ class Live(DuplicateLinks, Jobs):
             self.set_gif(row["message"])
         elif "looks" in row:
             self.set_looks(row["message"], row.get("file"), row["looks"])
+        elif "kept" in row:
+            self.set_kept(row["message"], row["kept"])
         else:
             self.put(row)
 
     def put(self, row):
+        if (before := self.rows.get(row["message"])) and "chosen" in before:
+            row.setdefault("chosen", before["chosen"])  # a new check of the message keeps when it was chosen
         self.seq += 1
         row["seq"] = self.seq
         if any(found.get("site") == "furaffinity" and found["via"] == "link" for found in row.get("matches", ())):
@@ -179,11 +193,29 @@ class Live(DuplicateLinks, Jobs):
         settle_missed(row)
         if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
             row["outcome"] = outcome_of(row["matches"], row.get("tweets", ()))
+        before = self.rows.get(row["message"])
+        if before is not None and before is not row and "kept" not in row and before.get("kept"):
+            row["kept"] = True  # checked again: it stays kept
+        if row.get("kept"):  # shown in its own tab; its own outcome comes back when it is put back
+            if row["outcome"] != "kept":
+                row["kept_from"] = row["outcome"]
+            row["outcome"] = "kept"
         self.rows[row["message"]] = row
         self.link_duplicates(row)
 
     def report(self, row):
+        self.number_decided(row)
         self.put(row)
+
+    def number_decided(self, row):
+        """Gives a card the check decided, such as one it favorited, its place among the choices, unless the message
+        already has one. A number saved in results.jsonl counted another run, so it is never used."""
+        row.pop("chosen", None)
+        if "chosen" in self.rows.get(row["message"], {}):
+            return
+        if any(found.get("state", "would_favorite") != "would_favorite" for found in row.get("matches", ())):
+            self.choices += 1
+            row["chosen"] = self.choices
 
     def set_looks(self, message, file, looks):
         row = self.rows.get(message)
@@ -195,9 +227,13 @@ class Live(DuplicateLinks, Jobs):
         row = self.rows.get(message)
         if not row:
             return
-        for found in row["matches"]:
-            if found["post"] == post and (site is ANY_SITE or found.get("site") == site):
-                self.set_match_state(found, state, auto)
+        chosen = [found for found in row["matches"]
+                  if found["post"] == post and (site is ANY_SITE or found.get("site") == site)]
+        for found in chosen:
+            self.set_match_state(found, state, auto)
+        if chosen:
+            self.choices += 1
+            row["chosen"] = self.choices
         row["outcome"] = outcome_of(row["matches"], row.get("tweets", ()))
         self.put(row)
 
@@ -217,6 +253,24 @@ class Live(DuplicateLinks, Jobs):
         if row and row["outcome"] == "no_match":
             row["outcome"] = "downloaded"
             self.put(row)
+
+    def set_kept(self, message, kept):
+        row = self.rows.get(message)
+        if not row or bool(row.get("kept")) == kept:
+            return
+        row["kept"] = kept
+        if not kept:
+            row["outcome"] = row.pop("kept_from", row["outcome"])
+        self.put(row)
+
+    def record_kept(self, message, kept):
+        """Keeps a card in Telegram, or puts it back, with the other messages it shows as one card."""
+        row = self.rows[message]
+        messages = {message, *(other for found in row["matches"]
+                               for other in self.copies(message, found["post"], found.get("site")))}
+        storage.append_rows([{"message": number, "kept": kept} for number in sorted(messages)])
+        for number in messages:
+            self.set_kept(number, kept)
 
     def set_deleted(self, message):
         row = self.rows.get(message)
@@ -255,7 +309,9 @@ class Live(DuplicateLinks, Jobs):
         await AutoFavorite(self, everything).run()
 
     async def delete_message(self, message):
-        """Deletes a message from Telegram; its card keeps a copy of the picture."""
+        """Deletes a message from Telegram; its card keeps a copy of the picture. A kept card's message stays."""
+        if self.rows.get(message, {}).get("kept"):
+            return
         await pictures.clear_message(self.client, self.chat, message)
         storage.record_deleted(message)
         self.set_deleted(message)
@@ -267,7 +323,8 @@ class Live(DuplicateLinks, Jobs):
             return
         for message in messages:
             row = self.rows.get(message)
-            if not row or row.get("deleted") or not done_with(row["matches"], row.get("missed", 0), self.delete_skipped):
+            if (not row or row.get("deleted") or row.get("kept")
+                    or not done_with(row["matches"], row.get("missed", 0), self.delete_skipped)):
                 continue
             try:
                 await self.delete_message(message)
@@ -279,7 +336,8 @@ class Live(DuplicateLinks, Jobs):
         if not self.delete_after:
             return []
         return [message for message, row in self.rows.items()
-                if not row.get("deleted") and done_with(row["matches"], row.get("missed", 0), self.delete_skipped)]
+                if not row.get("deleted") and not row.get("kept")
+                and done_with(row["matches"], row.get("missed", 0), self.delete_skipped)]
 
     async def show_in_telegram(self, message):
         """Replies to a saved message in its own chat, so tapping the quote in Telegram jumps to it.
@@ -317,7 +375,7 @@ class Live(DuplicateLinks, Jobs):
     def favorite_on_fa(self, posts, suffix):
         """Queues the Fur Affinity posts you picked: the browser opens FA_TABS of them at a time, each address
         ending in `suffix`, and its script favorites them. Returns how many were added."""
-        waiting = {found["post"] for row in self.rows.values() for found in row["matches"]
+        waiting = {found["post"] for row in self.rows.values() if not row.get("kept") for found in row["matches"]
                    if found.get("site") == "furaffinity" and waits(found, row["matches"])}
         new = [post for post in dict.fromkeys(posts)
                if post in waiting and post not in self.fa_queue and post not in self.fa_tabs]
@@ -359,7 +417,8 @@ class Live(DuplicateLinks, Jobs):
     def open_on_fa(self, count, suffix=""):
         """Opens up to `count` waiting Fur Affinity posts, oldest first, in the browser, each address ending in
         `suffix`. Returns (opened, left)."""
-        posts = list(dict.fromkeys(found["post"] for row in self.rows.values() for found in row["matches"]
+        posts = list(dict.fromkeys(found["post"] for row in self.rows.values() if not row.get("kept")
+                                   for found in row["matches"]
                                    if found.get("site") == "furaffinity" and waits(found, row["matches"])
                                    and found["post"] not in self.opened))
         for post in posts[:count]:
@@ -375,12 +434,14 @@ class Live(DuplicateLinks, Jobs):
         counts = dict.fromkeys(COUNTED, 0)
         counted = set()  # a post saved in several messages is one card, so it counts once
         for row in self.rows.values():
-            if row["outcome"] == "twitter" and row["tweets"][0]["url"] not in counted:
+            if row.get("kept"):
+                counts["kept"] += 1
+            elif row["outcome"] == "twitter" and row["tweets"][0]["url"] not in counted:
                 counted.add(row["tweets"][0]["url"])
                 counts["twitter"] += 1
             elif row["outcome"] in ("failed", "no_match", "downloaded"):
                 counts[row["outcome"]] += 1
-            for key in listed_matches(row):
+            for key in () if row.get("kept") else listed_matches(row):
                 if key not in counted:
                     counted.add(key)
                     counts[key[2]] += 1
@@ -409,7 +470,7 @@ class Live(DuplicateLinks, Jobs):
         # Matches still waiting for a choice and the rows of the zip tabs always come along, however
         # old, so the page can review all of them and pick what goes into each download.
         waiting = [row for row in changed[:-FIRST_PAGE]
-                   if row["outcome"] in ("would_favorite", "twitter", "no_match", "downloaded")]
+                   if row["outcome"] in ("would_favorite", "twitter", "no_match", "downloaded", "kept")]
         return waiting + changed[-FIRST_PAGE:]
 
     def state(self, after):

@@ -1,6 +1,7 @@
 /** "gone": Fur Affinity no longer has the submission, so there is nothing to favorite. */
 export type MatchState = "favorited" | "would_favorite" | "already" | "skipped" | "undone" | "gone";
-export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded";
+/** "kept": a card you keep in Telegram; it shows in its own tab whatever its matches say. */
+export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "downloaded" | "kept";
 
 export interface Match {
   post: string;
@@ -35,10 +36,14 @@ export interface Tweet {
 
 export interface Row {
   seq: number;
+  /** Grows with each choice made: higher on the card chosen last. Missing on a card never chosen. */
+  chosen?: number;
   message: number;
   date: string | null;
   apply: boolean;
   outcome: Outcome;
+  /** Kept in Telegram: never deleted there, and its matches wait until it is put back. */
+  kept?: boolean;
   source: string | null;
   images: string[];
   matches: Match[];
@@ -162,6 +167,8 @@ export function faWaiting(row: Row): string[] {
 }
 /** Deletes from Telegram a message whose picture an older message holds; its card keeps a copy. */
 export const deleteDuplicate = (message: number) => send("/api/delete-duplicate", { message });
+/** Keeps a card's message in Telegram, or puts the card back where it was. */
+export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
@@ -226,6 +233,24 @@ export function copies(rows: Row[]): Map<number, number[]> {
   return others;
 }
 
+/** Another message on the same card, and how its picture relates to the card's: the same Telegram file, a
+ * look-alike, or null when nothing ties them (another picture that found the same post, such as a set's next page). */
+export interface Copy {
+  message: number;
+  note: "same file" | "looks alike" | null;
+}
+
+/** How `other`'s picture relates to `row`'s, from the duplicate links the program made. Two copies of one older
+ * message are the same file only when both are. */
+export function copyOf(row: Row, other: Row | undefined, message: number): Copy {
+  const mine = row.duplicate, theirs = other?.duplicate;
+  const same = theirs?.of === row.message ? theirs.same
+    : mine?.of === message ? mine.same
+    : mine && theirs && mine.of === theirs.of ? mine.same && theirs.same
+    : null;
+  return { message, note: same === null ? null : same ? "same file" : "looks alike" };
+}
+
 /** The cards one tab shows, one per find: every row, or the rows with one of `outcomes`. A tab with Favorited
  * puts the latest favorite first: a row's seq goes up each time it changes. */
 export function rowsFor(rows: Row[], outcomes: "all" | readonly Outcome[]): Row[] {
@@ -245,7 +270,7 @@ export function kindOf(row: Row): Exclude<Kind, "all"> {
 }
 
 /** "usual": a tab's own order. The others put the best first; cards without the number go last. */
-export type Sort = "usual" | "newest" | "oldest" | "score" | "similar" | "copies";
+export type Sort = "usual" | "chosen" | "newest" | "oldest" | "score" | "similar" | "copies";
 
 /** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
 const closeness = (match: Match) =>
@@ -262,6 +287,7 @@ export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]
       const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
       return sort === "newest" ? when : -when;
     }
+    if (sort === "chosen") return row.chosen ?? null;
     if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
     if (sort === "similar") return best(row.matches.map(closeness));
     return 1 + (copiesOf.get(row.message)?.length ?? 0);

@@ -145,7 +145,7 @@ A dark, neutral wall with paper sheets and four saturated sticker colours used o
 - **Pin Grey** (pin): the push-pin at the top of each sheet.
 
 ### Named Rules
-**The Sticker Code Rule.** Red is favorited, blue is already in favorites, ink black with a paper ring is Twitter only, yellow is no match, grey is failed. A dashed red ring is "to review": a match waiting for a Favorite or Skip choice. A grey ring is skipped or undone. These colours carry no other meaning on the wall.
+**The Sticker Code Rule.** Red is favorited, blue is already in favorites, ink black with a paper ring is Twitter only, yellow is no match, grey is failed. A dashed red ring is "to review": a match waiting for a Favorite or Skip choice. A grey ring is skipped, undone or kept in Telegram. These colours carry no other meaning on the wall.
 
 **The Text Beside the Dot Rule.** A sticker colour never stands alone. Every sticker or dot sits next to its outcome written in words: the counter label, or the bold outcome line on the sheet.
 
@@ -219,7 +219,7 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 
 ### Bid Sheet (signature)
 - **Paper:** Sheet Paper with 3px corners and the Paper shadow. A 10px Pin Grey push-pin sits centred on the top edge.
-- **Content:** your image, an arrow, the e621 match. Below, ruled lines carry the message number and date, source, outcome in bold, and how it matched. The choice buttons sit right under the pictures, so they keep the same place on every card in a column: Favorite (or "Favorite on FA" for a Fur Affinity match) and Skip on a card to review, Favorite on a skipped or undone card, Undo on a favorited one. The footer holds "Open on e621". Choice errors float at the bottom of the window and never push the sheets.
+- **Content:** your image, an arrow, the e621 match. Below, ruled lines carry the message number and date, source, outcome in bold, and how it matched. The choice buttons sit right under the pictures, so they keep the same place on every card in a column: Favorite (or "Favorite on FA" for a Fur Affinity match) and Skip on a card to review, Favorite on a skipped or undone card, Undo on a favorited one. The footer holds "Open on e621" and a small **Keep** pen button (22px tall, 12px text), or **Put back** on a kept card, which shows no choice buttons. Choice errors float at the bottom of the window and never push the sheets.
 - **Choice buttons** (`.pen`): 28px tall, hairline border, ink label on paper. Favorite is filled Sticker Red with a white label. Undo uses a Bid-Pen Red label.
 
 ### Twitter tab
@@ -230,14 +230,15 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 ### Duplicate line
 - On a sheet whose picture an older message holds, a line in Bid-Pen Red: a 44px square of the older picture (cover, 1px hairline #c8c2b4), then "Same file as #N" or "Looks like #N: compare them, it may be another version". It spans two ruled lines.
 - The number is a text button (`button.link`): no fill or border, weight 600, underlined 3px below, Ink on hover. It opens that message's sheet.
-- The footer gets a **Delete from Telegram** pen button with a Bid-Pen Red label, which turns its border red on hover, like Undo. It asks before deleting.
+- The footer gets a **Delete from Telegram** pen button with a Bid-Pen Red label, which turns its border red on hover, like Undo. It asks before deleting. A video or GIF that only looks like another gets no such button.
 
 ### Sticker (signature)
 - **Solid stickers** (favorited, already, Twitter only, no match, failed): 34px circles that overhang the sheet's top-right corner by 9px. The Twitter-only sticker is Ink with a 3px Sheet Paper ring, so its edge shows on the dark wall.
-- **Ring marks** (to review: 3px dashed red; skipped or undone: 3px solid grey): pen marks, so they stay inside the paper, 6px from the corner, with a 2px paper-coloured outline.
+- **Ring marks** (to review: 3px dashed red; skipped, kept or undone: 3px solid grey): pen marks, so they stay inside the paper, 6px from the corner, with a 2px paper-coloured outline.
 - **Press:** a sticker presses on (scale 1.5 and -14deg to rest, 380ms, overshoot easing `--ease-press`) only when an outcome arrives after page load. Each message and outcome pair presses once per tab, so filtering, "Show older" or "Show more" does not replay it.
 - **Peel:** on a fresh undo the mark turns from a red, rotated ring to the grey ring (380ms, `--ease-out`).
 - **Viewer zoom:** in the larger view, a double-click magnifies both pictures 3x around the pointer, and a second one resets them. Ctrl + wheel or a touchpad pinch zooms between 1x and 8x. Moving the pointer looks around the magnified pictures, and both always show the same spot.
+- **Viewer controls:** the card's choice buttons sit centred under the pictures, drawn light on the dark viewer, with Favorite still red. A favorite or skip there opens the next card; an undo stays. Narrow ‹ and › buttons sit at the middle of the left and right edges, each shown only when there is a card that way.
 - **Reduced motion:** press and peel are off, a hovered sheet straightens without moving, the progress bar does not animate, and a loading picture shows a still dot instead of the spinner.
 
 ### Loading picture

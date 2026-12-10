@@ -8,7 +8,7 @@ export const row = (message: number, outcome: Row["outcome"] = "no_match", extra
 });
 
 const noCounts = {
-  favorited: 0, would_favorite: 0, already: 0, skipped: 0, undone: 0, gone: 0, no_match: 0, failed: 0,
+  favorited: 0, would_favorite: 0, already: 0, skipped: 0, undone: 0, kept: 0, gone: 0, no_match: 0, failed: 0,
   twitter: 0, downloaded: 0,
 };
 
