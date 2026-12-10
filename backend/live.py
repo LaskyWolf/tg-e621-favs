@@ -69,6 +69,9 @@ class Live(DuplicateLinks, Jobs):
     asks for what changed since its last look."""
 
     fa_images_down_until = 0.0  # time.monotonic() before which /fa/ answers at once that Fur Affinity is down
+    # Counts the choices made, in the order results.jsonl keeps them: a card's "chosen" is the count at its last one,
+    # so the page can put the latest choices first, the older ones too.
+    choices = 0
 
     chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
@@ -170,6 +173,8 @@ class Live(DuplicateLinks, Jobs):
             self.put(row)
 
     def put(self, row):
+        if (before := self.rows.get(row["message"])) and "chosen" in before:
+            row.setdefault("chosen", before["chosen"])  # a new check of the message keeps when it was chosen
         self.seq += 1
         row["seq"] = self.seq
         if any(found.get("site") == "furaffinity" and found["via"] == "link" for found in row.get("matches", ())):
@@ -195,9 +200,13 @@ class Live(DuplicateLinks, Jobs):
         row = self.rows.get(message)
         if not row:
             return
-        for found in row["matches"]:
-            if found["post"] == post and (site is ANY_SITE or found.get("site") == site):
-                self.set_match_state(found, state, auto)
+        chosen = [found for found in row["matches"]
+                  if found["post"] == post and (site is ANY_SITE or found.get("site") == site)]
+        for found in chosen:
+            self.set_match_state(found, state, auto)
+        if chosen:
+            self.choices += 1
+            row["chosen"] = self.choices
         row["outcome"] = outcome_of(row["matches"], row.get("tweets", ()))
         self.put(row)
 
