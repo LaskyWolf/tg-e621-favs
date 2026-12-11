@@ -50,4 +50,13 @@ describe("usePaging", () => {
     expect(result.current.current).toBe(1);
     expect(first(result.current.page)).toBe(101);
   });
+
+  it("waits for a tab's own cards before it picks the page to open on", () => {
+    const { result, rerender } = renderHook(({ visible, ready }) => usePaging(visible, false, ready), {
+      initialProps: { visible: cards(30), ready: false },
+    });
+    rerender({ visible: cards(250), ready: true });
+    expect(result.current.current).toBe(2);
+    expect(first(result.current.page)).toBe(151);
+  });
 });

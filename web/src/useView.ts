@@ -90,7 +90,7 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
     [rows, filter, searched, sort, kind, copiesOf, faPick],
   );
   // Favorited has its latest at the top, so it opens on its first page, and so does a chosen order.
-  const paging = usePaging(visible, filter === "favorites" || sort !== "usual");
+  const paging = usePaging(visible, filter === "favorites" || sort !== "usual", !loading);
   const { reset } = paging;
 
   const search = useCallback(async (text: string) => {
