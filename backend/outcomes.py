@@ -7,6 +7,8 @@ AUTO_MIN_MATCH = 0.85
 AUTO_MIN_SCORE = 50
 AUTO_FA_MIN_RATIO = 0.02
 AUTO_FA_MIN_VIEWS = 100
+# Videos and GIFs are searched by one frame, which can match another video that starts or looks the same.
+MOVING = ("video", "gif")
 AUTO_RULE_LIMITS = {"match": (0.5, 1.0), "score": (0, 100000), "fa_ratio": (0.0, 1.0), "fa_views": (0, 10000000)}
 
 
@@ -29,13 +31,16 @@ def set_auto_rule(rule):
     AUTO_FA_MIN_RATIO, AUTO_FA_MIN_VIEWS = float(rule["fa_ratio"]), int(rule["fa_views"])
 
 
-def auto_match(found):
+def auto_match(found, source=None):
     """Whether a match is close enough to favorite without asking; how well liked its post is is checked after.
 
     Only the similarity counts, so Fluffle matches between AUTO_MIN_MATCH and MIN_FLUFFLE_SCORE qualify too.
+    A video or GIF (`source`) waits for you unless its message links the post: one frame can't tell two videos apart.
     """
     if found["via"] == "link":
         return True
+    if source in MOVING:
+        return False
     return found["score"] >= AUTO_MIN_MATCH * (100 if found["via"] == "saucenao" else 1)
 
 

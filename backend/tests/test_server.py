@@ -798,6 +798,17 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"auto": true', storage.RESULTS.read_text())
         self.assertIn("31", self.live.previews)  # the scores came with the picture links
 
+    async def test_auto_favoriting_leaves_videos_and_gifs_for_you_unless_their_message_links_the_post(self):
+        self.live.e621_posts = {post: {"favorited": False, "score": 900} for post in ("40", "41", "42")}
+        for message, source, via in ((40, "video", "fluffle"), (41, "gif", "fluffle"), (42, "video", "link")):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": source, "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": str(message), "via": via, "score": 0.99, "trusted": True,
+                                        "state": "would_favorite"}]})
+        await self.live.auto_favorite()
+        self.assertEqual({m: self.live.rows[m]["matches"][0]["state"] for m in (40, 41, 42)},
+                         {40: "would_favorite", 41: "would_favorite", 42: "favorited"})
+
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
         self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}
         for message, post in ((40, "40"), (41, "41"), (42, "42")):

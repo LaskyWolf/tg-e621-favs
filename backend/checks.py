@@ -88,7 +88,8 @@ class Decider:
         self.refused = {} if refused is None else refused
         self.asked = {}  # (site, post) → the task deciding it
 
-    async def settle(self, matches):
+    async def settle(self, matches, source=None):
+        """Decides the matches of one message; `source` is what it holds, such as "video"."""
         # e621 first: a Fur Affinity copy of a picture already in your e621 favorites is left alone
         for item in sorted(matches, key=lambda item: item.get("site") == "furaffinity"):
             if item.get("site") == "furaffinity" and in_e621_favorites(matches):
@@ -96,21 +97,21 @@ class Decider:
                 continue
             key = (item.get("site"), item["post"])
             if key not in self.asked:
-                self.asked[key] = asyncio.ensure_future(self.decide(item))
+                self.asked[key] = asyncio.ensure_future(self.decide(item, source))
                 await self.asked[key]
                 continue
             first = await self.asked[key]
             item.update({name: first[name] for name in ("post_score", "views", "faves") if name in first})
             item["state"] = decided_again(first["state"])
 
-    async def decide(self, item):
+    async def decide(self, item, source=None):
         if state := self.refused.get((item.get("site"), item["post"])):
             item["state"] = state
         elif item.get("site") == "furaffinity":
-            await self.decide_on_fa(item)
+            await self.decide_on_fa(item, source)
         elif self.apply and item["trusted"]:
             item["state"] = await self.favorite(item["post"])
-        elif self.auto and auto_match(item):
+        elif self.auto and auto_match(item, source):
             await self.decide_by_score(item)
         else:
             item["state"] = "already" if await self.e621.is_favorite(item["post"]) else "would_favorite"
@@ -119,9 +120,9 @@ class Decider:
     async def favorite(self, post):
         return "favorited" if await self.e621.favorite(post) else "already"
 
-    async def decide_on_fa(self, item):
+    async def decide_on_fa(self, item, source=None):
         item["state"] = "would_favorite"
-        if not (self.auto and self.fa and auto_match(item)):
+        if not (self.auto and self.fa and auto_match(item, source)):
             return
         try:
             item["state"], shown = await self.fa.favorite_if_liked(item["post"], fa_liked)
@@ -185,7 +186,7 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
             if found is None:
                 progress.finish(message.id)
                 return
-            await decider.settle(found["matches"])
+            await decider.settle(found["matches"], found.get("source"))
         except FAILURES as error:
             counts["failed"] += 1
             record(message, {"outcome": "failed", "error": str(error), "source": None, "images": [],

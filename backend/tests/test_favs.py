@@ -507,6 +507,18 @@ class Flow(unittest.TestCase):
         gaps = [later - earlier for earlier, later in pairwise(starts)]
         self.assertTrue(all(0.29 < gap < 0.4 for gap in gaps), gaps)
 
+    def test_auto_leaves_a_video_or_gif_for_you_however_close_and_liked(self):
+        # Only one frame of it is searched, and another video can start or look the same.
+        async def download_media(_, thumb=None):
+            return jpeg()
+
+        video = SimpleNamespace(id=1, date=None, media=None, download_media=download_media,
+                                get_entities_text=lambda: [],
+                                file=SimpleNamespace(mime_type="video/mp4", size=10, duration=4))
+        self.go(self.scored(500), [video], apply=False, auto=True)
+        self.assertEqual(self.outcomes(), ["would_favorite"])
+        self.assertEqual(self.favorites(), [])
+
     def test_auto_takes_a_match_exactly_at_the_limit(self):
         self.go(self.scored(outcomes.AUTO_MIN_SCORE, distance=outcomes.AUTO_MIN_MATCH), [message(1)], apply=False, auto=True)
         self.assertEqual(self.outcomes(), ["favorited"])
