@@ -47,9 +47,38 @@ describe("App", () => {
     expect(sheets()).toEqual(["Message 1: No match"]);
     board.seq = 9;
     board.rows = [row(2, "no_match", { seq: 9 })];
-    await act(() => vi.advanceTimersByTimeAsync(1500));
+    await act(() => vi.advanceTimersByTimeAsync(5000)); // nothing running: it asks every 5 seconds
     expect(sheets()).toEqual(["Message 1: No match", "Message 2: No match"]);
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["/api/state?after=0", "/api/state?after=5"]);
+  });
+
+  it("asks often while a check runs, rarely while it waits, and not at all while the page is hidden", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const board = state({ running: true });
+    const fetch = program(board);
+    const asked = () => fetch.mock.calls.filter(([url]) => String(url).startsWith("/api/state")).length;
+    render(<App />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(asked()).toBe(2);
+    board.running = false;
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(asked()).toBe(3);
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(asked()).toBe(3);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(asked()).toBe(4);
+    hidden = true;
+    await act(() => vi.advanceTimersByTimeAsync(30000));
+    expect(asked()).toBe(4);
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(asked()).toBe(5);
   });
 
   it("shows the totals, the progress, the latest notice and the older history", async () => {
