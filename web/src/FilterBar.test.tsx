@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Kind, Sort } from "./api";
 import FilterBar from "./FilterBar";
 import { state } from "./testing";
-import type { Filter } from "./view";
+import { number, type Filter } from "./view";
 
 function show(over: Partial<Parameters<typeof FilterBar>[0]> = {}) {
   const props = {
@@ -36,6 +36,12 @@ describe("FilterBar", () => {
   it("shows only All before the counts arrive", () => {
     show({ counts: undefined });
     expect(tabNames()).toEqual(["All"]);
+  });
+
+  it("puts the tabs that ask something of you first, each with how many cards it shows", () => {
+    show({ cards: { all: 1240, favorites: 1000, would_favorite: 3, manual: 200, not_mine: 2, failed: 35 } });
+    expect(tabNames()).toEqual([`All ${number.format(1240)}`, "To review 3", "Manual review 200", "Not my picture 2",
+                                "Failed 35", `Favorited ${number.format(1000)}`]);
   });
 
   it("marks no tab while a search is shown", () => {

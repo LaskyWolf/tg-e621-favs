@@ -181,7 +181,7 @@ At 720px and below:
 - Counters lose their boxes and become an inline wrapped list of label and number pairs.
 
 ### Named Rules
-**The One Tally Rule.** The counters are the only totals on the page. Filter chips carry no numbers.
+**The One Tally Rule.** The counters are the totals of matches. A filter chip carries only how many cards its tab shows, quieter than its name, so a tab's size is clear before opening it.
 
 ## Elevation & Depth
 
@@ -211,6 +211,8 @@ Paper has nearly square corners (3px). Images on a sheet have 2px corners. Contr
 ### Chips
 - **Style:** Bar Black pills, 30px tall, muted text, no border.
 - **State:** the selected chip is Wall Text with Ink text, weight 600. Chips for outcomes with zero results are hidden, except the selected one.
+- **Order:** All, then the tabs that ask something of you (To review, Manual review, Not my picture, Failed), then the finished ones (Favorited, Skipped, Kept, Downloaded, Undone).
+- **Count:** each chip ends with its tab's number of cards in tabular figures at 65% opacity, once the program has sent them.
 - **Sort:** a muted "Sort" label and a Bar Black pill select, 30px tall with a hairline border, pushed to the right of the chips beside the search.
 
 ### Counters

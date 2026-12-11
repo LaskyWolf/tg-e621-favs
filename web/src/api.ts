@@ -87,6 +87,8 @@ export interface State {
   position: number;
   sauce: { remaining: number | null; off: string | null };
   counts: Counts;
+  /** How many cards All and each tab show, by Filter; a tab with none isn't there. */
+  cards?: Record<string, number>;
   notices: string[];
   seq: number;
   rows: Row[];

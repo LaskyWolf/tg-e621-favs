@@ -655,6 +655,20 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(later["counts"]["no_match"], first["counts"]["no_match"] + 1)
         self.assertEqual([row["message"] for row in later["rows"]], [9])
 
+    def test_each_tab_counts_its_cards_once_and_a_miss_you_said_isnt_yours_has_its_own(self):
+        def row(message, outcome, matches=(), tweets=()):
+            return {"message": message, "outcome": outcome, "matches": list(matches), "tweets": list(tweets)}
+
+        mine = {"post": "7", "state": "would_favorite"}
+        tweet = {"url": "https://x.com/a/status/1"}
+        self.assertEqual(live.cards([
+            row(1, "would_favorite", [mine]), row(2, "would_favorite", [mine]),  # the same post: one card
+            row(3, "no_match"), row(4, "twitter", tweets=[tweet]), row(5, "twitter", tweets=[tweet]),
+            row(6, "no_match", [{"post": "8", "state": "would_favorite", "wrong": True}]),
+            row(7, "favorited", [{"post": "9", "site": "furaffinity", "state": "favorited"}]),
+            row(8, "already", [{"post": "9", "site": "furaffinity", "state": "already"}]),
+        ]), {"all": 5, "would_favorite": 1, "manual": 2, "not_mine": 1, "favorites": 1})
+
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
         self.assertEqual([row["message"] for row in found["rows"]], [1])

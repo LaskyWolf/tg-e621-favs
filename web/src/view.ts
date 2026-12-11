@@ -3,16 +3,23 @@ import { downloadedElsewhere, faWaiting, hasNumber, kindOf, rowsFor, sortRows, z
 export const number = new Intl.NumberFormat();
 
 export type Filter =
-  | "all" | "would_favorite" | "favorites" | "manual" | "skipped" | "kept" | "downloaded" | "failed" | "undone";
-// Each tab past All shows one or more outcomes. Manual review holds what the program could not favorite on e621.
-export const tabs: Record<Exclude<Filter, "all">, { label: string; outcomes: Outcome[] }> = {
+  | "all" | "would_favorite" | "manual" | "not_mine" | "failed" | "favorites" | "skipped" | "kept" | "downloaded"
+  | "undone";
+
+/** A card in Manual review because you said its match isn't your picture: it has its own tab. */
+export const notMine = (row: Row) => row.matches.some((match) => match.wrong);
+
+// Each tab past All shows one or more outcomes, and `only` the cards of those it keeps. The tabs that ask something
+// of you come first. Manual review holds what the program could not favorite on e621.
+export const tabs: Record<Exclude<Filter, "all">, { label: string; outcomes: Outcome[]; only?: (row: Row) => boolean }> = {
   would_favorite: { label: "To review", outcomes: ["would_favorite"] },
+  manual: { label: "Manual review", outcomes: ["no_match", "twitter"], only: (row) => !notMine(row) },
+  not_mine: { label: "Not my picture", outcomes: ["no_match", "twitter"], only: notMine },
+  failed: { label: "Failed", outcomes: ["failed"] },
   favorites: { label: "Favorited", outcomes: ["favorited", "already"] },
-  manual: { label: "Manual review", outcomes: ["no_match", "twitter"] },
   skipped: { label: "Skipped", outcomes: ["skipped"] },
   kept: { label: "Kept", outcomes: ["kept"] },
   downloaded: { label: "Downloaded", outcomes: ["downloaded"] },
-  failed: { label: "Failed", outcomes: ["failed"] },
   undone: { label: "Undone", outcomes: ["undone"] },
 };
 export const filters = ["all", ...Object.keys(tabs)] as Filter[];
@@ -96,7 +103,8 @@ export function visibleRows(rows: Row[], { filter, sort, kind, searched, faPick 
                             copiesOf: Map<number, number[]>): Row[] {
   if (searched) return sortRows(rows.filter((row) => hasNumber(row, searched)), sort, copiesOf);
   const ofKind = kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind);
-  const shown = rowsFor(ofKind, filter === "all" ? "all" : tabs[filter].outcomes);
+  const only = filter === "all" ? undefined : tabs[filter].only;
+  const shown = rowsFor(only ? ofKind.filter(only) : ofKind, filter === "all" ? "all" : tabs[filter].outcomes);
   return sortRows(faPick ? shown.filter((row) => faWaiting(row).length > 0) : shown, sort, copiesOf);
 }
 

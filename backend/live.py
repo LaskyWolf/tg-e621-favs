@@ -56,6 +56,32 @@ class LimitedDict(dict):
             del self[next(iter(self))]
 
 
+# The page's tab for each outcome (Filter in web/src/view.ts). A miss you said isn't your picture has its own.
+TAB_OF = {"would_favorite": "would_favorite", "no_match": "manual", "twitter": "manual", "failed": "failed",
+          "favorited": "favorites", "already": "favorites", "skipped": "skipped", "kept": "kept",
+          "downloaded": "downloaded", "undone": "undone"}
+
+
+def card_of(row):
+    """What the row found; rows that found the same post, or the same tweet, show as one card (findOf in api.ts)."""
+    if row["matches"]:
+        found = next((found for found in row["matches"] if found.get("site") != "furaffinity"), row["matches"][0])
+        return f"{found.get('site') or 'e621'}:{found['post']}"
+    return row["tweets"][0]["url"] if row.get("tweets") else f"message:{row['message']}"
+
+
+def cards(rows):
+    """How many cards All and each tab show."""
+    seen = {}
+    for row in rows:
+        tab = TAB_OF.get(row["outcome"])
+        if tab == "manual" and any(found.get("wrong") for found in row["matches"]):
+            tab = "not_mine"
+        for name in ("all", tab) if tab else ("all",):
+            seen.setdefault(name, set()).add(card_of(row))
+    return {name: len(found) for name, found in seen.items()}
+
+
 def listed_matches(row):
     """(site, post, state) of the row's matches the page lists. A card whose picture is already favorited through
     another match isn't listed in To review."""
@@ -533,13 +559,13 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
         storage.log_error(error)
 
     def totals_now(self):
-        """counts() and how many messages leftover() finds, counted again only when a row changed: every change
-        moves `seq`. The page asks every few seconds, and counting tens of thousands of rows each time was most of
-        its wait."""
+        """counts(), the cards in each tab and how many messages leftover() finds, counted again only when a row
+        changed: every change moves `seq`. The page asks every few seconds, and counting tens of thousands of rows
+        each time was most of its wait."""
         made_from = (self.seq, len(self.rows), self.delete_after, self.delete_skipped)
         if not self.totals or self.totals[0] != made_from:
-            self.totals = (made_from, self.counts(), len(self.leftover()))
-        return self.totals[1], self.totals[2]
+            self.totals = (made_from, self.counts(), cards(self.rows.values()), len(self.leftover()))
+        return self.totals[1:]
 
     def changed_rows(self, after):
         if after and after >= self.seq:  # nothing changed: the usual answer, so it skips going through every row
@@ -550,7 +576,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
         return changed if after != 0 else changed[-FIRST_PAGE:]
 
     def state(self, after):
-        counts, to_clear = self.totals_now()
+        counts, tabs, to_clear = self.totals_now()
         return {
             "chat": self.chat_name,
             "running": bool(self.task and not self.task.done()),
@@ -558,7 +584,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
             "workers": self.workers,
             "total": self.total, "done": self.done, "position": storage.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
-            "counts": counts, "notices": self.notices, "to_clear": to_clear,
+            "counts": counts, "cards": tabs, "notices": self.notices, "to_clear": to_clear,
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,
             "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),
             "seq": self.seq, "rows": self.changed_rows(after), "history": len(self.rows),

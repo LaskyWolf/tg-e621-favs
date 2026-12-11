@@ -353,6 +353,13 @@ select:disabled {
   gap: var(--space-2);
 }
 
+/* How many cards a tab shows, quieter than its name. */
+.tab-count {
+  margin-left: 0.15em;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
 .chips-tools {
   flex: 1 1 auto;
   justify-content: space-between;

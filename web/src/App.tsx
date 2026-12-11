@@ -70,7 +70,7 @@ export default function App() {
       <div className="board-head">
         <Totals state={state} />
         {latest && <p className="notice">{latest}</p>}
-        <FilterBar counts={state?.counts} {...view} />
+        <FilterBar counts={state?.counts} cards={state?.cards} {...view} />
       </div>
 
       <main>

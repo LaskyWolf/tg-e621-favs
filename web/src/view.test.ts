@@ -21,6 +21,12 @@ describe("visibleRows", () => {
     expect(visibleRows(rows, { ...view, filter: "manual", kind: "image" }, new Map()).map((r) => r.message)).toEqual([2]);
   });
 
+  it("shows a miss you said isn't your picture in its own tab, not in Manual review", () => {
+    const wrong = row(4, "no_match", { matches: [{ post: "8", via: "fluffle", score: 0.9, trusted: true, wrong: true }] });
+    expect(visibleRows([...rows, wrong], { ...view, filter: "manual" }, new Map()).map((r) => r.message)).toEqual([1, 2]);
+    expect(visibleRows([...rows, wrong], { ...view, filter: "not_mine" }, new Map()).map((r) => r.message)).toEqual([4]);
+  });
+
   it("finds a searched number in any tab and type", () => {
     const found = visibleRows(rows, { ...view, filter: "skipped", kind: "video", searched: "77" }, new Map());
     expect(found.map((r) => r.message)).toEqual([3]);
