@@ -75,6 +75,7 @@ class Live(DuplicateLinks, Jobs):
     choices = 0
 
     chat, chat_name, delete_after, delete_skipped = "me", "Saved Messages", False, False
+    totals = None  # (what they were counted from, counts, messages to clear): see totals_now()
     gifs_marked = False  # older checks saved GIFs as videos; True once those found in Telegram were marked
 
     def __init__(self, client, http, config, chat="me", chat_name="Saved Messages"):
@@ -488,7 +489,18 @@ class Live(DuplicateLinks, Jobs):
         self.notice(f"{text} with an error: {reason}")
         storage.log_error(error)
 
+    def totals_now(self):
+        """counts() and how many messages leftover() finds, counted again only when a row changed: every change
+        moves `seq`. The page asks every few seconds, and counting tens of thousands of rows each time was most of
+        its wait."""
+        made_from = (self.seq, len(self.rows), self.delete_after, self.delete_skipped)
+        if not self.totals or self.totals[0] != made_from:
+            self.totals = (made_from, self.counts(), len(self.leftover()))
+        return self.totals[1], self.totals[2]
+
     def changed_rows(self, after):
+        if after and after >= self.seq:  # nothing changed: the usual answer, so it skips going through every row
+            return []
         changed = sorted((row for row in self.rows.values() if row["seq"] > after), key=lambda row: row["seq"])
         if after != 0:
             return changed
@@ -499,6 +511,7 @@ class Live(DuplicateLinks, Jobs):
         return waiting + changed[-FIRST_PAGE:]
 
     def state(self, after):
+        counts, to_clear = self.totals_now()
         return {
             "chat": self.chat_name,
             "running": bool(self.task and not self.task.done()),
@@ -506,7 +519,7 @@ class Live(DuplicateLinks, Jobs):
             "workers": self.workers,
             "total": self.total, "done": self.done, "position": storage.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
-            "counts": self.counts(), "notices": self.notices, "to_clear": len(self.leftover()),
+            "counts": counts, "notices": self.notices, "to_clear": to_clear,
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,
             "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),
             "seq": self.seq, "rows": self.changed_rows(after), "history": len(self.rows),

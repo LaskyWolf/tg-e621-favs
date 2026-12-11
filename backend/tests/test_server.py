@@ -552,6 +552,22 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         none = await (await self.client.get("/api/rows?outcomes=", headers=HOST)).json()
         self.assertEqual(none["rows"], [])
 
+    async def test_the_totals_are_counted_again_only_after_a_change(self):
+        async def state(after=0):
+            return await (await self.client.get(f"/api/state?after={after}", headers=HOST)).json()
+
+        first = await state()
+        with mock.patch.object(self.live, "counts", wraps=self.live.counts) as counts:
+            again = await state(first["seq"])
+            self.assertEqual((again["counts"], again["rows"]), (first["counts"], []))
+            self.assertEqual(counts.call_count, 0)  # nothing changed since
+            self.live.put({"message": 9, "date": None, "apply": False, "outcome": "no_match", "source": "photo",
+                           "images": [], "closest": None, "missed": 0, "notes": [], "matches": []})
+            later = await state(first["seq"])
+            self.assertEqual(counts.call_count, 1)
+        self.assertEqual(later["counts"]["no_match"], first["counts"]["no_match"] + 1)
+        self.assertEqual([row["message"] for row in later["rows"]], [9])
+
     async def test_find_looks_up_a_message_or_post_number_among_every_card(self):
         found = await (await self.client.get("/api/find?q=%237", headers=HOST)).json()  # post 7 of message 1
         self.assertEqual([row["message"] for row in found["rows"]], [1])
