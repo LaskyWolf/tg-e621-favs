@@ -1138,12 +1138,12 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.choose("skip")).status, 400)
         self.assertEqual(self.live.calls, [])
 
-    async def test_matches_waiting_for_a_choice_and_misses_come_along_however_old(self):
+    async def test_the_page_opens_on_the_newest_rows_only_however_they_ended(self):
         with mock.patch.object(live, "FIRST_PAGE", 1):
             self.live.put({**self.live.rows[1], "message": 2, "outcome": "no_match", "matches": []})
             self.live.put({**self.live.rows[1], "message": 3, "outcome": "failed", "matches": []})
             first = await (await self.client.get("/api/state?after=0", headers=HOST)).json()
-        self.assertEqual([row["message"] for row in first["rows"]], [1, 2, 3])
+        self.assertEqual([row["message"] for row in first["rows"]], [3])  # the tabs ask for the others
 
     async def test_state_sends_only_rows_changed_since_the_last_look(self):
         first = await (await self.client.get("/api/state?after=0", headers=HOST)).json()

@@ -19,7 +19,7 @@ from services import FAILURES
 # A choice saved before choices named their site (None for e621): it applies to the post on any site.
 ANY_SITE = object()
 DELETED_NOTE = "Deleted from Telegram after favoriting or skipping"
-FIRST_PAGE = 500  # rows the page gets when it opens; older ones stay in results.jsonl
+FIRST_PAGE = 500  # rows the page gets when it opens; a tab asks for the rest of its own (see /api/rows)
 THUMB_CACHE = 3000
 FULL_CACHE = 20
 FA_TABS = 10  # Fur Affinity tabs open at once while the browser favorites the posts you picked
@@ -490,13 +490,9 @@ class Live(DuplicateLinks, Jobs):
 
     def changed_rows(self, after):
         changed = sorted((row for row in self.rows.values() if row["seq"] > after), key=lambda row: row["seq"])
-        if after != 0:
-            return changed
-        # Matches still waiting for a choice and the rows of the zip tabs always come along, however
-        # old, so the page can review all of them and pick what goes into each download.
-        waiting = [row for row in changed[:-FIRST_PAGE]
-                   if row["outcome"] in ("would_favorite", "twitter", "no_match", "downloaded", "kept")]
-        return waiting + changed[-FIRST_PAGE:]
+        # The page opens on the newest rows only: with tens of thousands of messages, every waiting match and miss
+        # made megabytes the page had to read before it showed anything.
+        return changed if after != 0 else changed[-FIRST_PAGE:]
 
     def state(self, after):
         return {
