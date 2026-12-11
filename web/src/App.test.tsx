@@ -314,16 +314,32 @@ describe("App", () => {
     expect(sent(fetch, "/api/start")).toHaveLength(1);
   });
 
-  it("opens a long tab on its newest page with older cards above, and a sorted one on its first page", async () => {
-    const rows: Row[] = Array.from({ length: 105 }, (_, i) => row(i + 1));
-    program(state({ rows }, { no_match: 105 }));
+  it("opens a long tab on its full newest page, and a sorted one on its first page", async () => {
+    const rows: Row[] = Array.from({ length: 250 }, (_, i) => row(i + 1));
+    program(state({ rows }, { no_match: 250 }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show 5 older of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(105);
+    await screen.findAllByRole("article");
+    const pagers = () => screen.getAllByRole("navigation", { name: "Pages" });
+    expect(pagers()).toHaveLength(2);
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("3");
+    expect(screen.getAllByRole("article")).toHaveLength(100);
+    expect(sheets()[0]).toBe("Message 151: No match");
+    fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 1" }));
+    expect(sheets()).toHaveLength(50);
+    expect(sheets()[0]).toBe("Message 1: No match");
+    expect((within(pagers()[0]).getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(pagers()[0]).getByRole("button", { name: "Next page" }));
+    expect(sheets()[0]).toBe("Message 51: No match");
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "oldest" } });
     expect(sheets()[0]).toBe("Message 1: No match");
-    expect(screen.getAllByRole("article")).toHaveLength(100);
-    fireEvent.click(screen.getByRole("button", { name: "Show 5 more of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(105);
+    expect(sheets()).toHaveLength(100);
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
+  });
+
+  it("shows no page buttons when the cards fit on one page", async () => {
+    program(state({ rows: [row(1), row(2)] }, { no_match: 2 }));
+    render(<App />);
+    await screen.findAllByRole("article");
+    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
   });
 });

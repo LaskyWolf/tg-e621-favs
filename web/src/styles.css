@@ -855,13 +855,33 @@ button.link:hover:not(:disabled) {
   margin-bottom: var(--space-2);
 }
 
-.more {
-  display: block;
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 auto var(--space-5);
+}
+
+.grid + .pager {
   margin: var(--space-6) auto 0;
 }
 
-.more-older {
-  margin: 0 auto var(--space-5);
+.pager button {
+  min-width: 2.4em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager button.on {
+  background: var(--chrome-select);
+  border-color: var(--chrome-select);
+  color: var(--chrome-select-text);
+  font-weight: 600;
+}
+
+.pager-gap {
+  color: var(--text-muted);
 }
 
 .history-note {
