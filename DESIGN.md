@@ -171,7 +171,7 @@ Single column at full width. Top bar, then counters, progress, notice, filter ch
 
 The grid uses auto-fill columns with a 280px minimum, 24px row gap and 18px column gap. That gives four sheets across at 1440px and one on a phone. Sheets have a 300px minimum height.
 
-The grid adds new sheets at the bottom. A tab opens on its last 200 sheets, with "Show older" above the grid; Favorited opens on its first 200, latest favorite first, with "Show more" below.
+The grid shows one page of at most 100 sheets, with page buttons (‹, numbers, ›) above and below it. New sheets join at the bottom, so a tab opens on its last page, which is full; the first page holds what is left over. Sheets a check adds later fill new pages without moving the one shown. Favorited opens on its first page, latest favorite first.
 
 Spacing uses a 4px-based scale (space-1 to space-6: 4, 8, 12, 16, 24, 32).
 

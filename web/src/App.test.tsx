@@ -7,9 +7,13 @@ import { json, row, serve, sent, state } from "./testing";
 const match = (post: string, extra: Partial<Match> = {}): Match =>
   ({ post, via: "fluffle", score: 0.95, trusted: true, state: "would_favorite", ...extra });
 
-/** Serves `board` as the program's state, and `routes` for the rest. */
+/** Serves `board` as the program's state, its cards to a tab that asks for them, and `routes` for the rest. */
 function program(board: State, routes: Parameters<typeof serve>[0] = {}) {
-  return serve({ ...routes, "/api/state": () => json(board) });
+  const tabRows = (_: unknown, url: string) => {
+    const wanted = new URL(url, "http://page").searchParams.get("outcomes")?.split(",") ?? [];
+    return json({ rows: board.rows.filter((card) => wanted.includes("all") || wanted.includes(card.outcome)) });
+  };
+  return serve({ ...routes, "/api/state": () => json(board), "/api/rows": routes["/api/rows"] ?? tabRows });
 }
 const sheets = () => screen.queryAllByRole("article").map((sheet) => sheet.getAttribute("aria-label"));
 const tab = (name: string) => screen.getByRole("button", { name });
@@ -188,7 +192,8 @@ describe("App", () => {
     await waitFor(() => expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]));
     fireEvent.click(tab("Skipped"));  // already in with every card
     const asked = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/rows"));
-    expect(asked).toEqual(["/api/rows?outcomes=favorited%2Calready", "/api/rows?outcomes=all"]);
+    expect(asked).toEqual(["/api/rows?outcomes=favorited%2Calready", "/api/rows?outcomes=would_favorite",
+                           "/api/rows?outcomes=all"]);
   });
 
   it("says so when the older cards don't come", async () => {
@@ -314,16 +319,32 @@ describe("App", () => {
     expect(sent(fetch, "/api/start")).toHaveLength(1);
   });
 
-  it("opens a long tab on its newest page with older cards above, and a sorted one on its first page", async () => {
-    const rows: Row[] = Array.from({ length: 205 }, (_, i) => row(i + 1));
-    program(state({ rows }, { no_match: 205 }));
+  it("opens a long tab on its full newest page, and a sorted one on its first page", async () => {
+    const rows: Row[] = Array.from({ length: 250 }, (_, i) => row(i + 1));
+    program(state({ rows }, { no_match: 250 }));
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show 5 older of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(205);
+    await screen.findAllByRole("article");
+    const pagers = () => screen.getAllByRole("navigation", { name: "Pages" });
+    expect(pagers()).toHaveLength(2);
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("3");
+    expect(screen.getAllByRole("article")).toHaveLength(100);
+    expect(sheets()[0]).toBe("Message 151: No match");
+    fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 1" }));
+    expect(sheets()).toHaveLength(50);
+    expect(sheets()[0]).toBe("Message 1: No match");
+    expect((within(pagers()[0]).getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(pagers()[0]).getByRole("button", { name: "Next page" }));
+    expect(sheets()[0]).toBe("Message 51: No match");
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "oldest" } });
     expect(sheets()[0]).toBe("Message 1: No match");
-    expect(screen.getAllByRole("article")).toHaveLength(200);
-    fireEvent.click(screen.getByRole("button", { name: "Show 5 more of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(205);
+    expect(sheets()).toHaveLength(100);
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
+  });
+
+  it("shows no page buttons when the cards fit on one page", async () => {
+    program(state({ rows: [row(1), row(2)] }, { no_match: 2 }));
+    render(<App />);
+    await screen.findAllByRole("article");
+    expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
   });
 });
