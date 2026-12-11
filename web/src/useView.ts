@@ -108,6 +108,13 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
     }
   }, [setError, setRows, reset]);
 
+  /** Searches for a message's number, as if it was typed in the find box. The same function each time, so the
+   * cards that get it aren't drawn again. */
+  const onFind = useCallback((message: number) => {
+    setQuery(`#${message}`);
+    void search(`#${message}`);
+  }, [search]);
+
   const handlers = {
     onFilter: (next: Filter) => {
       setSearched(null);
@@ -136,11 +143,7 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
       if (!next) setSearched(null);
     },
     onSearch: (text: string) => void search(text),
-    /** Searches for a message's number, as if it was typed in the find box. */
-    onFind: (message: number) => {
-      setQuery(`#${message}`);
-      void search(`#${message}`);
-    },
+    onFind,
   };
 
   return { filter, sort, kind, query, searched, faPick, copiesOf, visible, paging, loading, complete, ...handlers };

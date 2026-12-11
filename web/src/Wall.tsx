@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { Row } from "./api";
-import { PAGE, type usePaging } from "./usePaging";
+import { pageNumbers, type usePaging } from "./usePaging";
 import { number, tabs, type Filter } from "./view";
 
 function EmptyWall({ rows, filter, searched }: { rows: Row[]; filter: Filter; searched: string | null }) {
@@ -67,22 +67,40 @@ export function HistoryNote({ shown, history, loading = false, complete = false 
   );
 }
 
-/** The grid of `children`, one page of the cards, with buttons for the pages above and below it. */
+/** Buttons for the pages of the wall: the one before, some page numbers, and the one after. */
+function Pager({ paging, onPage }: { paging: ReturnType<typeof usePaging>; onPage: (page: number) => void }) {
+  const { current, pages } = paging;
+  return (
+    <nav className="pager" aria-label="Pages">
+      <button onClick={() => onPage(current - 1)} disabled={current === 0} aria-label="Previous page">‹</button>
+      {pageNumbers(current, pages).map((page, i) =>
+        page === null ? (
+          <span key={`gap-${i}`} className="pager-gap" aria-hidden="true">…</span>
+        ) : (
+          <button key={page} className={page === current ? "on" : ""} onClick={() => onPage(page)}
+                  aria-current={page === current ? "page" : undefined} aria-label={`Page ${page + 1}`}>
+            {page + 1}
+          </button>
+        ))}
+      <button onClick={() => onPage(current + 1)} disabled={current === pages - 1} aria-label="Next page">›</button>
+    </nav>
+  );
+}
+
+/** The grid of `children`, one page of the cards, with the page buttons above and below it. A page chosen from
+ * below starts at its top. */
 export function PagedGrid({ paging, children }: { paging: ReturnType<typeof usePaging>; children: ReactNode }) {
-  const { older, later } = paging;
+  const top = useRef<HTMLDivElement>(null);
+  if (paging.pages <= 1) return <div className="grid">{children}</div>;
+  const onPage = (page: number) => {
+    paging.goTo(page);
+    if ((top.current?.getBoundingClientRect().top ?? 0) < 0) top.current?.scrollIntoView?.({ block: "start" });
+  };
   return (
     <>
-      {older > 0 && (
-        <button className="more more-older" onClick={paging.showOlder}>
-          Show {Math.min(PAGE, older)} older of {number.format(older)}
-        </button>
-      )}
+      <div ref={top}><Pager paging={paging} onPage={onPage} /></div>
       <div className="grid">{children}</div>
-      {later > 0 && (
-        <button className="more" onClick={paging.showMore}>
-          Show {Math.min(PAGE, later)} more of {number.format(later)}
-        </button>
-      )}
+      <Pager paging={paging} onPage={onPage} />
     </>
   );
 }

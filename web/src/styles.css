@@ -431,6 +431,11 @@ main {
   color: var(--ink);
   border-radius: 3px;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  /* A sheet far from the screen isn't drawn until it comes near, so a long wall stays light. Its pin and sticker
+     stick out of the paper: the clip margin keeps them whole. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+  overflow-clip-margin: 20px;
 }
 
 .sheet::before {
@@ -850,13 +855,33 @@ button.link:hover:not(:disabled) {
   margin-bottom: var(--space-2);
 }
 
-.more {
-  display: block;
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 auto var(--space-5);
+}
+
+.grid + .pager {
   margin: var(--space-6) auto 0;
 }
 
-.more-older {
-  margin: 0 auto var(--space-5);
+.pager button {
+  min-width: 2.4em;
+  font-variant-numeric: tabular-nums;
+}
+
+.pager button.on {
+  background: var(--chrome-select);
+  border-color: var(--chrome-select);
+  color: var(--chrome-select-text);
+  font-weight: 600;
+}
+
+.pager-gap {
+  color: var(--text-muted);
 }
 
 .history-note {
