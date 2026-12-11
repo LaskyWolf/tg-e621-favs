@@ -166,7 +166,9 @@ class Lookup:
         self.closest = self.closest or near
         if elsewhere:
             sites = dict.fromkeys(PLATFORM_NAMES.get(row["platform"], row["platform"]) for row in elsewhere)
-            self.notes.append(f"Found on {', '.join(sites)}, not on e621")
+            note = f"Found on {', '.join(sites)}, not on e621"
+            if note not in self.notes:  # each picture of a message missed may say the same
+                self.notes.append(note)
         for row in elsewhere:
             if (post := tweet_id(row["url"]) or bsky_post(row["url"])) and post not in self.tweets_found:
                 self.tweets_found[post] = found_elsewhere(row)

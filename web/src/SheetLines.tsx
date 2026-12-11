@@ -167,7 +167,8 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
       {picking && !leftOut && <p>Picked to favorite on FA</p>}
       <OtherMatches row={row} matches={found.matches} />
       {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
-      {row.notes.map((note) => (
+      {/* Older checks wrote a note again for each picture of a message that said the same. */}
+      {[...new Set(row.notes)].map((note) => (
         <p key={note} className="muted">
           {note[0].toUpperCase() + note.slice(1)}
         </p>
