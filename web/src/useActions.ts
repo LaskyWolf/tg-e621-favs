@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { choose, deleteDuplicate, keepCard, markDifferent, markSame, messageOf, openOnFa, predict, zipOf, zipSelection, type Choice, type Match, type Row, type State } from "./api";
+import { choose, deleteDuplicate, keepCard, markDifferent, markSame, markWrong, messageOf, openOnFa, predict, zipOf, zipSelection, type Choice, type Match, type Row, type State } from "./api";
 import type { ZipTab } from "./view";
 
 /** A favorite, skip or undo on a card. `faPending` is true while the Fur Affinity window works on a favorite; no
@@ -87,7 +87,12 @@ export function useActions(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>
   const onDifferent = useCallback((message: number) => void act(() => markDifferent(message)), [act]);
   const onSame = useCallback((message: number) => void act(() => markSame(message)), [act]);
   const onKeep = useCallback((message: number, kept: boolean) => void act(() => keepCard(message, kept)), [act]);
+  const onWrong = useCallback(
+    (message: number, post: string, site: Match["site"], wrong: boolean) =>
+      void act(() => markWrong(message, post, site, wrong)),
+    [act],
+  );
 
   return { error, setError, faPending, act, onChoose, onDownload, onOpenOnFa, onDeleteDuplicate, onDifferent, onSame,
-           onKeep };
+           onKeep, onWrong };
 }

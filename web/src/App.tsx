@@ -92,6 +92,7 @@ export default function App() {
                 onDifferent={actions.onDifferent}
                 onSame={actions.onSame}
                 onKeep={actions.onKeep}
+                onWrong={actions.onWrong}
               />
             ))}
           </PagedGrid>

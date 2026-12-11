@@ -58,8 +58,10 @@ def settle_missed(row):
 
 def done_with(matches, missed, skips=True):
     """Whether every picture of a message is in your favorites (or skipped, when `skips`), so its Telegram copy is
-    no longer needed."""
+    no longer needed. A match you said isn't your picture never is: your picture isn't in your favorites then."""
     finished = ("favorited", "already", "skipped") if skips else ("favorited", "already")
+    if any(found.get("wrong") for found in matches):
+        return False
     return not missed and any(found["state"] in finished for found in matches) and all(
         found["state"] in (*finished, "gone")
         or (found["state"] == "would_favorite" and not waits(found, matches))
@@ -67,18 +69,22 @@ def done_with(matches, missed, skips=True):
 
 
 def in_e621_favorites(matches):
-    return any(not found.get("site") and found.get("state") in ("favorited", "already") for found in matches)
+    return any(not found.get("site") and not found.get("wrong") and found.get("state") in ("favorited", "already")
+               for found in matches)
 
 
 def waits(found, matches):
-    """Whether a match needs a choice. A Fur Affinity copy doesn't once the picture is in your e621 favorites."""
-    return found["state"] == "would_favorite" and not (found.get("site") == "furaffinity"
+    """Whether a match needs a choice. A Fur Affinity copy doesn't once the picture is in your e621 favorites, and
+    a match you said isn't your picture never does."""
+    return found["state"] == "would_favorite" and not found.get("wrong") and not (found.get("site") == "furaffinity"
                                                        and in_e621_favorites(matches))
 
 
 def outcome_of(matches, tweets=()):
-    """The row's outcome: its most important match state, or "twitter" when only X or Bluesky has the image."""
-    states = {found["state"] for found in matches if found["state"] != "would_favorite" or waits(found, matches)}
+    """The row's outcome: its most important match state, or "twitter" when only X or Bluesky has the image. A match
+    you said isn't your picture doesn't count, so a card with only such matches has none."""
+    states = {found["state"] for found in matches
+              if not found.get("wrong") and (found["state"] != "would_favorite" or waits(found, matches))}
     for state in ("favorited", "would_favorite", "already", "skipped", "undone"):
         if state in states:
             return state
