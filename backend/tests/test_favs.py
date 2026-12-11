@@ -985,6 +985,13 @@ class Flow(unittest.TestCase):
         self.go(self.only_on(tweet), [message(1)])
         self.assertIn("Found on Twitter, not on e621", self.rows[0]["notes"])
 
+    def test_pictures_missed_on_the_same_sites_say_so_once(self):
+        found = lookup.Lookup(message(1), None, None, None)
+        tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter"}
+        for _ in range(2):
+            found.miss(None, [tweet])
+        self.assertEqual((found.notes, found.missed), (["Found on Twitter, not on e621"], 2))
+
     def test_a_picture_only_on_twitter_goes_to_the_twitter_list(self):
         tweet = {"url": "https://twitter.com/a/status/1", "match": "exact", "distance": 0.97, "platform": "twitter",
                  "thumbnail": {"url": "https://example.com/t.jpg"}}
