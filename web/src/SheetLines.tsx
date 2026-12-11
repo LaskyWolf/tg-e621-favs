@@ -1,4 +1,4 @@
-import { downloadedElsewhere, zipped, type Copy, type Match, type Outcome, type Row } from "./api";
+import { downloadedElsewhere, unconfirmed, zipped, type Copy, type Match, type Outcome, type Row } from "./api";
 import { author, how, siteName, tweetHow, type Found } from "./sites";
 
 export const outcomeLabel: Record<Outcome, string> = {
@@ -108,6 +108,7 @@ function Summary({ row, found: { main, tweet } }: { row: Row; found: Found }) {
       </p>
       {main && <p className="muted">{how(main)}</p>}
       {main?.wrong && <p>Not your picture: the message stays in Telegram</p>}
+      {main && unconfirmed(main) && <p>In your favorites, but is it your picture? The message stays in Telegram until you say</p>}
       {main?.auto && <AutoLine match={main} />}
       {tweet && <p className="muted">{tweetHow(tweet)}</p>}
     </>
@@ -123,7 +124,7 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
           {m.state === "gone"
             ? `${siteName(m)} #${m.post} was deleted from the site`
             : `Also ${siteName(m)} #${m.post}: ${outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}${
-                m.wrong ? ", not your picture" : ""}`}
+                m.wrong ? ", not your picture" : unconfirmed(m) ? ", is it your picture?" : ""}`}
         </p>
       ))}
       {matches.length === 0 && row.closest && (

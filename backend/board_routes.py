@@ -211,7 +211,8 @@ def add_board_routes(app, live, token, port, hub=None):
         return web.json_response(live.state(live.seq - 1))
 
     async def wrong(request):
-        """Says a card's match isn't your picture ("wrong": true), or is after all ("wrong": false)."""
+        """Says a card's match isn't your picture ("wrong": true), or is ("wrong": false): then a match below the
+        automatic rule's similarity counts as saved once favorited, and its messages leave Telegram."""
         data = await body(request)
         message, wrong = data.get("message"), data.get("wrong")
         site = data.get("site")
@@ -220,6 +221,8 @@ def add_board_routes(app, live, token, port, hub=None):
             raise web.HTTPBadRequest(text="That match isn't on this card any more. Reload the page.")
         before = live.seq
         live.record_wrong(message, found["post"], site, wrong)
+        if not wrong:
+            await live.clear_done(live.copies(message, found["post"], site))
         return web.json_response(live.state(before))
 
     async def fa_posts(request):

@@ -39,6 +39,20 @@ def auto_match(found):
     return found["score"] >= AUTO_MIN_MATCH * (100 if found["via"] == "saucenao" else 1)
 
 
+def unconfirmed(found):
+    """Whether a match is in your favorites without counting as your picture: the program wouldn't have favorited it
+    by itself (it is below the automatic rule's similarity), and you haven't said it is your picture ("mine"). It may
+    be another version of the picture, so its message stays in Telegram and its card waits in To review for your yes."""
+    return found["state"] in ("favorited", "already") and not found.get("mine") and not auto_match(found)
+
+
+def mark_wrong(found, wrong):
+    """Flags a match as not your picture ("wrong"), or as your picture ("mine")."""
+    found.pop("wrong", None)
+    found.pop("mine", None)
+    found["wrong" if wrong else "mine"] = True
+
+
 def fa_liked(views, favorites):
     return views >= AUTO_FA_MIN_VIEWS and favorites >= AUTO_FA_MIN_RATIO * views
 
@@ -58,19 +72,24 @@ def settle_missed(row):
 
 def done_with(matches, missed, skips=True):
     """Whether every picture of a message is in your favorites (or skipped, when `skips`), so its Telegram copy is
-    no longer needed. A match you said isn't your picture never is: your picture isn't in your favorites then."""
+    no longer needed. A match you said isn't your picture never is: your picture isn't in your favorites then. Nor
+    is one unconfirmed() alone: you haven't said yet that it is your picture."""
     finished = ("favorited", "already", "skipped") if skips else ("favorited", "already")
     if any(found.get("wrong") for found in matches):
         return False
-    return not missed and any(found["state"] in finished for found in matches) and all(
+    return not missed and any(found["state"] in finished and not unconfirmed(found) for found in matches) and all(
         found["state"] in (*finished, "gone")
         or (found["state"] == "would_favorite" and not waits(found, matches))
         for found in matches)
 
 
 def in_e621_favorites(matches):
-    return any(not found.get("site") and not found.get("wrong") and found.get("state") in ("favorited", "already")
-               for found in matches)
+    return any(not found.get("site") and saved(found) for found in matches)
+
+
+def saved(found):
+    """Whether a match puts your picture in your favorites: it is there, and it is your picture as far as is known."""
+    return found.get("state") in ("favorited", "already") and not found.get("wrong") and not unconfirmed(found)
 
 
 def waits(found, matches):
@@ -82,8 +101,10 @@ def waits(found, matches):
 
 def outcome_of(matches, tweets=()):
     """The row's outcome: its most important match state, or "twitter" when only X or Bluesky has the image. A match
-    you said isn't your picture doesn't count, so a card with only such matches has none."""
-    states = {found["state"] for found in matches
+    you said isn't your picture doesn't count, so a card with only such matches has none. An unconfirmed() one waits
+    for your yes, unless another match already saved the picture."""
+    asking = not any(saved(found) for found in matches)
+    states = {"would_favorite" if asking and unconfirmed(found) else found["state"] for found in matches
               if not found.get("wrong") and (found["state"] != "would_favorite" or waits(found, matches))}
     for state in ("favorited", "would_favorite", "already", "skipped", "undone"):
         if state in states:
