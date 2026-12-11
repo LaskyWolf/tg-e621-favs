@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Choice, Match, Row } from "./api";
-import Sheet from "./Sheet";
+import Sheet, { sameProps } from "./Sheet";
 import { row } from "./testing";
 
 type OnChoose = (message: number, post: string, site: Match["site"], action: Choice) => void;
@@ -10,7 +11,7 @@ const e621 = (post: string, extra: Partial<Match> = {}): Match =>
   ({ post, via: "fluffle", score: 0.95, trusted: true, state: "would_favorite", ...extra });
 const fa = (post: string, extra: Partial<Match> = {}): Match => e621(post, { site: "furaffinity", ...extra });
 
-function show(card: Row, props: Partial<Parameters<typeof Sheet>[0]> = {}) {
+function show(card: Row, props: Partial<ComponentProps<typeof Sheet>> = {}) {
   const onChoose = vi.fn<OnChoose>();
   render(<Sheet row={card} baseline={0} onChoose={onChoose} {...props} />);
   return { onChoose, sheet: screen.getByRole("article") };
@@ -271,5 +272,19 @@ describe("Sheet", () => {
     fireEvent.click(button("Show the pictures of message 13 larger"));
     expect(screen.getByRole("img", { name: "A still of your video, larger" })).toBeTruthy();
     expect(screen.getByText("Video deleted from Telegram: only this still was kept")).toBeTruthy();
+  });
+});
+
+describe("sameProps", () => {
+  const onChoose = vi.fn<OnChoose>();
+  const card = row(1);
+
+  it("draws a card again only when what it shows changed", () => {
+    const before = { row: card, baseline: 0, onChoose, alsoIn: [{ message: 2, note: "same file" as const }] };
+    expect(sameProps(before, { ...before, alsoIn: [{ message: 2, note: "same file" }] })).toBe(true);
+    expect(sameProps(before, { ...before, alsoIn: [{ message: 2, note: "looks alike" }] })).toBe(false);
+    expect(sameProps(before, { ...before, alsoIn: [] })).toBe(false);
+    expect(sameProps(before, { ...before, row: { ...card } })).toBe(false);
+    expect(sameProps(before, { ...before, leftOut: true })).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { memo, useEffect, useState, type CSSProperties } from "react";
 import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
@@ -259,7 +259,7 @@ function ExtraImages({ count }: { count: number }) {
   return <p className="extra">+{count - 1} more image{count > 2 ? "s" : ""}</p>;
 }
 
-export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
+function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
                                 pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
@@ -297,3 +297,16 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
     </article>
   );
 }
+
+const sameCopies = (a: Copy[] = [], b: Copy[] = []) =>
+  a.length === b.length && a.every((copy, i) => copy.message === b[i].message && copy.note === b[i].note);
+
+/** Whether a card would look the same with `next`: the wall asks the program every second and a half, and only the
+ * cards that changed are drawn again. `alsoIn` is made anew each time, so it is compared by what it holds. */
+export function sameProps(previous: Props, next: Props) {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)] as (keyof Props)[]);
+  return [...keys].every((key) =>
+    key === "alsoIn" ? sameCopies(previous.alsoIn, next.alsoIn) : Object.is(previous[key], next[key]));
+}
+
+export default memo(Sheet, sameProps);
