@@ -109,6 +109,9 @@ function Summary({ row, found: { main, tweet } }: { row: Row; found: Found }) {
       {main && <p className="muted">{how(main)}</p>}
       {main?.auto && <AutoLine match={main} />}
       {tweet && <p className="muted">{tweetHow(tweet)}</p>}
+      {main?.in_favorites && (main.state ?? "would_favorite") === "would_favorite" && (
+        <p>Already in your favorites: check it's your picture</p>
+      )}
     </>
   );
 }

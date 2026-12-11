@@ -44,6 +44,19 @@ def auto_match(found, source=None):
     return found["score"] >= AUTO_MIN_MATCH * (100 if found["via"] == "saucenao" else 1)
 
 
+def sure(found, source=None):
+    """Whether a match is surely the message's picture: a link to the post, or a trusted match of a picture. A
+    probable match, or one found by a video's single frame, may be another picture."""
+    return found["via"] == "link" or (found["trusted"] and source not in MOVING)
+
+
+def check_already(found, source=None):
+    """A match not sure() to be your picture doesn't count as saved because its post is already in your favorites:
+    it waits for you with "in_favorites", so its message isn't deleted before you look."""
+    if found["state"] == "already" and not sure(found, source):
+        found["state"], found["in_favorites"] = "would_favorite", True
+
+
 def fa_liked(views, favorites):
     return views >= AUTO_FA_MIN_VIEWS and favorites >= AUTO_FA_MIN_RATIO * views
 
