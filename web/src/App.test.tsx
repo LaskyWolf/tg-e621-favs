@@ -315,15 +315,15 @@ describe("App", () => {
   });
 
   it("opens a long tab on its newest page with older cards above, and a sorted one on its first page", async () => {
-    const rows: Row[] = Array.from({ length: 205 }, (_, i) => row(i + 1));
-    program(state({ rows }, { no_match: 205 }));
+    const rows: Row[] = Array.from({ length: 105 }, (_, i) => row(i + 1));
+    program(state({ rows }, { no_match: 105 }));
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Show 5 older of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(205);
+    expect(screen.getAllByRole("article")).toHaveLength(105);
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "oldest" } });
     expect(sheets()[0]).toBe("Message 1: No match");
-    expect(screen.getAllByRole("article")).toHaveLength(200);
+    expect(screen.getAllByRole("article")).toHaveLength(100);
     fireEvent.click(screen.getByRole("button", { name: "Show 5 more of 5" }));
-    expect(screen.getAllByRole("article")).toHaveLength(205);
+    expect(screen.getAllByRole("article")).toHaveLength(105);
   });
 });
