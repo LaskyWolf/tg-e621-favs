@@ -114,6 +114,24 @@ def kept_messages(results_path=DEFAULT):
     return kept
 
 
+def wrong_matches(results_path=DEFAULT):
+    """(message, site, post) → True for the matches you said aren't your picture, False for the ones you said are,
+    read from results_path, so a terminal --apply doesn't favorite the first nor delete their message, and counts the
+    second as your picture."""
+    results_path = RESULTS if results_path is DEFAULT else results_path
+    wrong = {}
+    if not results_path.exists():
+        return wrong
+    for line in results_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            if "wrong" in row:
+                wrong[row["message"], row.get("site"), row["post"]] = bool(row["wrong"])
+        except (ValueError, KeyError, TypeError):
+            continue  # a damaged line; the page reports these
+    return wrong
+
+
 def note_choice(refused, matches, choice):
     """Updates `refused` with one choice among a message's (site, post) matches."""
     for site, post in matches:

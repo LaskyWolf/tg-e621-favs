@@ -238,7 +238,7 @@ class Log(unittest.TestCase):
 
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
-           refused=None, delete=None):
+           refused=None, delete=None, wrong=()):
         self.requests = []
         self.rows = []
 
@@ -254,7 +254,7 @@ class Flow(unittest.TestCase):
                                       sauce=self.sauce, report=self.rows.append,
                                       results_path=self.results, notice=lambda _: None, remember=remember,
                                       auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
-                                      refused=refused, delete=delete)
+                                      refused=refused, delete=delete, wrong=wrong)
 
         return asyncio.run(main())
 
@@ -326,15 +326,15 @@ class Flow(unittest.TestCase):
         self.assertEqual(deleted, [])
 
     def test_done_with_needs_every_picture_in_your_favorites(self):
-        e621 = {"post": "7", "state": "favorited"}
-        fa_copy = {"post": "9", "site": "furaffinity", "state": "would_favorite"}
+        e621 = {"post": "7", "via": "fluffle", "score": 0.99, "state": "favorited"}
+        fa_copy = {"post": "9", "via": "fluffle", "score": 0.99, "site": "furaffinity", "state": "would_favorite"}
         self.assertTrue(outcomes.done_with([e621, fa_copy], 0))  # a Fur Affinity copy isn't needed once on e621
         self.assertFalse(outcomes.done_with([fa_copy], 0))  # only on Fur Affinity, and not favorited there yet
         self.assertTrue(outcomes.done_with([e621, {**fa_copy, "state": "favorited"}], 0))
         self.assertFalse(outcomes.done_with([{**e621, "state": "skipped"}], 0, skips=False))  # skipped stay in Telegram
         self.assertTrue(outcomes.done_with([{**e621, "state": "skipped"}], 0))
         self.assertFalse(outcomes.done_with([e621], 1))  # another picture of the message found nothing
-        skipped = {"post": "8", "state": "skipped"}  # turned down: deleted just like a favorite
+        skipped = {"post": "8", "via": "fluffle", "score": 0.99, "state": "skipped"}  # turned down: deleted just like a favorite
         self.assertTrue(outcomes.done_with([e621, skipped], 0))
         self.assertTrue(outcomes.done_with([skipped], 0))
         self.assertFalse(outcomes.done_with([skipped], 1))  # another picture of the message found nothing
@@ -480,6 +480,46 @@ class Flow(unittest.TestCase):
                     refused={(None, "7"): state})
             self.assertEqual(self.outcomes(), [state])
             self.assertEqual(self.favorites(), [])
+
+    def test_a_match_you_said_is_not_your_picture_is_never_favorited_and_keeps_its_message(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.scored(500), [message(1)], apply=True, auto=True, remember=False, delete=delete,
+                wrong={(1, None, "7"): True})
+        self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["wrong"]), (["no_match"], True))
+        self.assertEqual((self.favorites(), deleted), ([], []))
+
+    def test_a_probable_match_already_in_your_favorites_keeps_its_message_until_you_call_it_your_picture(self):
+        for wrong, outcome, gone in (({}, "would_favorite", []), ({(1, None, "7"): False}, "already", [1])):
+            deleted = []
+
+            async def delete(number, deleted=deleted):
+                deleted.append(number)
+
+            def handler(request):
+                if request.url.host == "api.fluffle.xyz":
+                    return httpx.Response(200, json=fluffle(match="probable", distance=0.6))
+                return httpx.Response(200, json=[{"id": 7}])  # already in your favorites
+
+            self.go(handler, [message(1)], remember=False, delete=delete, wrong=wrong)
+            self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["state"], deleted), ([outcome], "already", gone))
+
+    def test_done_with_needs_your_yes_for_a_match_below_the_automatic_rule(self):
+        probable = {"post": "7", "via": "fluffle", "score": 0.56, "state": "favorited"}
+        sure = {"post": "8", "via": "fluffle", "score": 0.99, "state": "already"}
+        self.assertTrue(outcomes.unconfirmed(probable))
+        self.assertFalse(outcomes.done_with([probable], 0))  # it may be another version of the picture
+        self.assertEqual(outcomes.outcome_of([probable]), "would_favorite")  # it waits for your yes
+        self.assertTrue(outcomes.done_with([{**probable, "mine": True}], 0))  # you said it is your picture
+        self.assertEqual(outcomes.outcome_of([{**probable, "mine": True}]), "favorited")
+        self.assertTrue(outcomes.done_with([probable, sure], 0))  # another match saved the picture
+        self.assertEqual(outcomes.outcome_of([probable, sure]), "favorited")
+        self.assertTrue(outcomes.done_with([{**probable, "via": "link", "score": None}], 0))  # the message links it
+        self.assertFalse(outcomes.unconfirmed({**probable, "score": outcomes.AUTO_MIN_MATCH}))
+        self.assertTrue(outcomes.unconfirmed({**probable, "via": "saucenao", "score": 80}))
 
     def test_auto_leaves_low_scores_close_matches_and_dry_runs_for_you(self):
         for handler, auto in ((self.scored(outcomes.AUTO_MIN_SCORE - 1), True),

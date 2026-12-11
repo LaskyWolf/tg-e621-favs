@@ -3,7 +3,7 @@ import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import xIcon from "./icons/x.svg";
-import type { Choice, Copy, Match, Outcome, Row } from "./api";
+import { unconfirmed, type Choice, type Copy, type Match, type Outcome, type Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
@@ -64,6 +64,7 @@ function Pair({ row, found, onOpen }: { row: Row; found: Found; onOpen: () => vo
 }
 
 type OnChoose = (message: number, post: string, site: Match["site"], action: Choice) => void;
+type OnWrong = (message: number, post: string, site: Match["site"], wrong: boolean) => void;
 
 const choicesFor: Partial<Record<Outcome, Choice[]>> = {
   would_favorite: ["favorite", "skip"],
@@ -94,16 +95,59 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
   return texts[action];
 }
 
-function Choices({ message, matches, faPending, onChoose, inViewer = false }: {
+/** "Not my picture" on a match, or "My picture after all" on one you said isn't. A match in your favorites that may be
+ * another version asks both ways. */
+function WrongButton({ message, m, several, inViewer, small, onWrong }: {
+  message: number;
+  m: Match;
+  several: boolean;
+  inViewer: boolean;
+  /** In the card's footer, small like Keep. */
+  small: boolean;
+  onWrong: OnWrong;
+}) {
+  const which = several ? ` #${m.post}` : "";
+  const size = small ? " pen-keep" : "";
+  const notMine = (
+    <button className={`pen pen-wrong${size}`}
+            title="The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it"
+            data-next={inViewer ? "" : undefined} onClick={() => onWrong(message, m.post, m.site, true)}>
+      Not my picture{which}
+    </button>
+  );
+  if (unconfirmed(m)) return (
+    <>
+      <button className={`pen${size}`} title="The post is exactly your picture: it counts as saved, and the message is deleted from Telegram"
+              data-next={inViewer ? "" : undefined} onClick={() => onWrong(message, m.post, m.site, false)}>
+        My picture{which}
+      </button>
+      {notMine}
+    </>
+  );
+  return m.wrong ? (
+    <button className={`pen pen-wrong${size}`} title="It is your picture after all: the match counts again"
+            onClick={() => onWrong(message, m.post, m.site, false)}>
+      My picture after all{which}
+    </button>
+  ) : notMine;
+}
+
+function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = false }: {
   message: number;
   matches: Match[];
   faPending: boolean;
   onChoose: OnChoose;
+  onWrong?: OnWrong;
   /** In the large view, a favorite or skip also opens the next card there. */
   inViewer?: boolean;
 }) {
+  // On the card, only a match waiting for your yes asks here; the others' button is in the footer.
   return (
     <span className="choices">
+      {onWrong && matches.filter((m) => m.state !== "gone" && (inViewer || unconfirmed(m))).map((m) => (
+        <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m} several={matches.length > 1}
+                     inViewer={inViewer} small={false} onWrong={onWrong} />
+      ))}
       {matches.flatMap((m) =>
         choicesOf(m).map((action) => {
           const sameSite = matches.filter((other) => onFa(other) === onFa(m)).length > 1;
@@ -149,7 +193,7 @@ function deletable(row: Row) {
   return row.deleted || row.kept || (isMoving(row) && !row.duplicate?.same) ? undefined : row.duplicate;
 }
 
-function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete, onKeep }: {
+function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle, onDelete, onKeep, onWrong }: {
   row: Row;
   found: Found;
   leftOut: boolean;
@@ -157,6 +201,7 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
   onToggle?: (message: number) => void;
   onDelete?: (message: number, original: number, same: boolean) => void;
   onKeep?: (message: number, kept: boolean) => void;
+  onWrong?: OnWrong;
 }) {
   const duplicate = deletable(row);
   return (
@@ -174,6 +219,10 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
           Delete from Telegram
         </button>
       )}
+      {onWrong && !picking && !row.deleted && !row.kept && matches.filter((m) => m.state !== "gone" && !unconfirmed(m)).map((m) => (
+        <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={row.message} m={m}
+                     several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
+      ))}
       {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>
@@ -186,11 +235,12 @@ function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelet
 
 /** The viewer of a card, with the card's choices. A saved video plays, unless it was deleted from Telegram. A
  * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view. */
-function CardViewer({ row, matches, faPending, onChoose, onClose }: {
+function CardViewer({ row, matches, faPending, onChoose, onWrong, onClose }: {
   row: Row;
   matches: Match[];
   faPending: boolean;
   onChoose: OnChoose;
+  onWrong?: OnWrong;
   onClose: () => void;
 }) {
   const moving = isMoving(row);
@@ -203,7 +253,7 @@ function CardViewer({ row, matches, faPending, onChoose, onClose }: {
       gone={moving && row.deleted}
       message={row.message}
       actions={row.kept ? undefined : <Choices message={row.message} matches={matches} faPending={faPending}
-                                              onChoose={onChoose} inViewer />}
+                                              onChoose={onChoose} onWrong={onWrong} inViewer />}
       onClose={onClose}
     />
   );
@@ -232,6 +282,8 @@ interface Props {
   onSame?: (message: number) => void;
   /** Keeps the card's message in Telegram (true), or puts the card back (false). */
   onKeep?: (message: number, kept: boolean) => void;
+  /** Says a match isn't the message's picture (true), or is after all (false). */
+  onWrong?: OnWrong;
 }
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
@@ -260,7 +312,8 @@ function ExtraImages({ count }: { count: number }) {
 }
 
 export default function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
-                                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame }: Props) {
+                                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame,
+                                onWrong }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -272,9 +325,10 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
     <article {...paper(row, leftOut, picking, onToggle)}>
       <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
-      {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />}
+      {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose}
+                             onWrong={row.deleted || picking ? undefined : onWrong} />}
       {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
-                              onClose={() => setViewing(false)} />}
+                              onWrong={row.deleted ? undefined : onWrong} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
       {comparing && row.duplicate && (
         <Compare
@@ -293,7 +347,7 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
              onCompare={row.images.length ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
-            onKeep={onKeep} />
+            onKeep={onKeep} onWrong={onWrong} />
     </article>
   );
 }

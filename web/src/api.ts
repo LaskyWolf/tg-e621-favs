@@ -17,6 +17,14 @@ export interface Match {
   state?: MatchState;
   /** Favorited by the automatic rule, not by a click. */
   auto?: boolean;
+  /** You said the post isn't your picture: it never waits for a choice nor counts as saved, so the message stays
+   * in Telegram. It can still be favorited because you like it. */
+  wrong?: boolean;
+  /** You said the post is your picture, so once in your favorites it counts as saved even when `probable`. */
+  mine?: boolean;
+  /** Below the automatic rule's similarity: in your favorites it may still be another version of the picture, so it
+   * counts as saved only once you say it is yours. */
+  probable?: boolean;
   /** The e621 post's score, when the automatic rule asked for it. */
   post_score?: number;
   /** The Fur Affinity submission's views and favorites, when the automatic rule read them. */
@@ -195,6 +203,8 @@ export const markDifferent = (message: number) => send("/api/different", { messa
 export const markSame = (message: number) => send("/api/same", { message });
 /** Keeps a card's message in Telegram, or puts the card back where it was. */
 export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
+export const markWrong = (message: number, post: string, site: Match["site"], wrong: boolean) =>
+  send("/api/wrong", { message, post, site: site ?? null, wrong });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
@@ -326,13 +336,23 @@ export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]
 const outcomeOrder: MatchState[] = ["favorited", "would_favorite", "already", "skipped", "undone"];
 const stateAfter: Record<Choice, MatchState> = { favorite: "favorited", skip: "skipped", undo: "undone", done: "already" };
 
-/** The row as the server will return it after a successful choice; mirrors favs.outcome_of. */
+/** In your favorites, but maybe another version of the picture: the message stays in Telegram and the card waits in
+ * To review until you say it is your picture. Mirrors outcomes.unconfirmed. */
+export const unconfirmed = (m: Match): boolean =>
+  (m.state === "favorited" || m.state === "already") && !!m.probable && !m.mine && !m.wrong;
+
+/** Whether a match puts the picture in your favorites; mirrors outcomes.saved. */
+const saved = (m: Match): boolean => (m.state === "favorited" || m.state === "already") && !m.wrong && !unconfirmed(m);
+
+/** The row as the server will return it after a successful choice; mirrors outcomes.outcome_of. */
 export function predict(row: Row, post: string, site: Match["site"], action: Choice): Row {
   const matches = row.matches.map((m) =>
     m.post === post && (m.site ?? null) === (site ?? null) ? { ...m, state: stateAfter[action] } : m);
-  const inFavorites = matches.some((m) => !m.site && (m.state === "favorited" || m.state === "already"));
-  const counted = matches.filter((m) => !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites));
-  const outcome = outcomeOrder.find((state) => counted.some((m) => m.state === state)) ?? "no_match";
+  const inFavorites = matches.some((m) => !m.site && saved(m));
+  const asking = !matches.some(saved);
+  const counted = matches.filter((m) => !m.wrong && !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites))
+    .map((m) => (asking && unconfirmed(m) ? "would_favorite" : m.state));
+  const outcome = outcomeOrder.find((state) => counted.includes(state)) ?? "no_match";
   return { ...row, matches, outcome };
 }
 
