@@ -210,6 +210,18 @@ def add_board_routes(app, live, token, port, hub=None):
         live.record_kept(message, kept)
         return web.json_response(live.state(live.seq - 1))
 
+    async def wrong(request):
+        """Says a card's match isn't your picture ("wrong": true), or is after all ("wrong": false)."""
+        data = await body(request)
+        message, wrong = data.get("message"), data.get("wrong")
+        site = data.get("site")
+        found = match_in(live.rows.get(message) if whole(message) else None, data.get("post"), site)
+        if not found or not isinstance(wrong, bool) or site not in (None, "furaffinity") or found["state"] == "gone":
+            raise web.HTTPBadRequest(text="That match isn't on this card any more. Reload the page.")
+        before = live.seq
+        live.record_wrong(message, found["post"], site, wrong)
+        return web.json_response(live.state(before))
+
     async def fa_posts(request):
         """The Fur Affinity post numbers a request names: one as "post", or several as "posts"."""
         data = await body(request)
@@ -308,4 +320,5 @@ def add_board_routes(app, live, token, port, hub=None):
     app.router.add_post("/api/different", different)
     app.router.add_post("/api/same", same)
     app.router.add_post("/api/keep", keep)
+    app.router.add_post("/api/wrong", wrong)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)

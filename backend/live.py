@@ -58,8 +58,8 @@ def listed_matches(row):
     """(site, post, state) of the row's matches the page lists. A card whose picture is already favorited through
     another match isn't listed in To review."""
     for found in row["matches"]:
-        if found["state"] == "would_favorite" and (row["outcome"] != "would_favorite"
-                                                   or not waits(found, row["matches"])):
+        if found.get("wrong") or (found["state"] == "would_favorite" and (row["outcome"] != "would_favorite"
+                                                                          or not waits(found, row["matches"]))):
             continue
         yield found.get("site"), found["post"], found["state"]
 
@@ -115,6 +115,7 @@ class Live(DuplicateLinks, Jobs):
         self.fa_suffix = ""
         self.background = set()  # tasks the page doesn't wait for, kept so they aren't collected half-way
         self.refused = {}  # (site, post) → "skipped" or "undone", so a later find of it isn't favorited
+        self.wrong = set()  # (message, site, post) of the matches you said aren't your picture
         self.seq = 0
         self.task = None  # a check of messages or misses
         self.auto_task = None  # auto-favoriting the waiting matches; runs beside a check
@@ -183,6 +184,8 @@ class Live(DuplicateLinks, Jobs):
             self.set_same(row["message"], row["same_as"])
         elif "kept" in row:
             self.set_kept(row["message"], row["kept"])
+        elif "wrong" in row:
+            self.set_wrong(row["message"], row["post"], row.get("site"), row["wrong"])
         else:
             self.put(row)
 
@@ -196,6 +199,9 @@ class Live(DuplicateLinks, Jobs):
             row["matches"] = [found for found in row["matches"]
                               if found.get("site") != "furaffinity" or found["via"] == "link"]
         settle_missed(row)
+        for found in row.get("matches", ()):  # a new check of the message finds the match again
+            if (row["message"], found.get("site"), found["post"]) in self.wrong:
+                found["wrong"] = True
         if row.get("matches"):  # recomputed, so saved rows follow the current outcome rules
             row["outcome"] = outcome_of(row["matches"], row.get("tweets", ()))
         before = self.rows.get(row["message"])
@@ -295,6 +301,28 @@ class Live(DuplicateLinks, Jobs):
         storage.append_rows([{"message": number, "kept": kept} for number in sorted(messages)])
         for number in messages:
             self.set_kept(number, kept)
+
+    def set_wrong(self, message, post, site, wrong):
+        """Marks the message's match for the post on the site as not your picture, or as yours after all."""
+        key = (message, site, post)
+        (self.wrong.add if wrong else self.wrong.discard)(key)
+        row = self.rows.get(message)
+        if not row:
+            return
+        for found in row["matches"]:
+            if found["post"] == post and found.get("site") == site:
+                found.pop("wrong", None)
+                if wrong:
+                    found["wrong"] = True
+        self.put(row)
+
+    def record_wrong(self, message, post, site, wrong):
+        """Says the match isn't your picture (or is), for every message the card stands for, so it never counts as
+        in your favorites: it isn't favorited by itself and its message stays in Telegram."""
+        messages = self.copies(message, post, site)
+        storage.append_rows([{"message": number, "post": post, "site": site, "wrong": wrong} for number in messages])
+        for number in messages:
+            self.set_wrong(number, post, site, wrong)
 
     def set_deleted(self, message):
         row = self.rows.get(message)

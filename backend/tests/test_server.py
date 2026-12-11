@@ -33,6 +33,7 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
+        self.wrong = set()
         self.e621_small, self.e621_large = {}, {}
         self.sent_pictures, self.reading_pictures = {}, {}
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
@@ -479,6 +480,57 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         lines = [json.loads(line) for line in storage.RESULTS.read_text().splitlines()]
         self.assertIn({"message": 1, "kept": True}, lines)
         self.assertEqual(lines[-1], {"message": 2, "kept": False})
+
+    async def test_a_match_that_is_not_your_picture_leaves_review_and_keeps_its_message(self):
+        deleted = []
+
+        class Client:
+            async def get_messages(self, chat, ids):
+                return SimpleNamespace(id=ids, media=None, file=None)
+
+            async def delete_messages(self, chat, ids):
+                deleted.append(ids)
+
+        self.live.client, self.live.chat, self.live.delete_after = Client(), "channel", True
+        self.live.delete_skipped = True
+        self.live.e621_posts = {"7": {"score": 900}}
+        self.live.put({**{key: value for key, value in self.live.rows[1].items() if key != "seq"}, "message": 2,
+                       "matches": [{"post": "7", "via": "fluffle", "score": 0.99, "trusted": True,
+                                    "state": "would_favorite"}]})  # another message found the same post
+        state = await (await self.post("/api/wrong", {"message": 1, "post": "7", "site": None, "wrong": True})).json()
+        self.assertEqual(sorted((row["message"], row["outcome"]) for row in state["rows"]),
+                         [(1, "no_match"), (2, "no_match")])  # the card stands for both messages
+        self.assertEqual((state["counts"]["would_favorite"], state["counts"]["no_match"]), (0, 2))
+        await self.live.auto_favorite()
+        self.assertEqual(self.live.calls, [])  # never favorited by itself
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(storage, "KEPT", Path(folder)):
+            response = await self.post("/api/choose", {"message": 1, "post": "7", "action": "favorite"})
+        self.assertEqual(response.status, 200)  # you may still like the post...
+        self.assertEqual((self.live.rows[1]["matches"][0]["state"], self.live.rows[1]["outcome"]),
+                         ("favorited", "no_match"))
+        self.assertEqual((deleted, self.live.leftover()), ([], []))  # ...but your own picture isn't saved
+        state = await (await self.post("/api/wrong", {"message": 1, "post": "7", "site": None, "wrong": False})).json()
+        self.assertEqual(self.live.rows[1]["outcome"], "favorited")  # your picture after all
+        self.assertEqual(sorted(self.live.leftover()), [1, 2])
+
+    async def test_not_your_picture_checks_its_input(self):
+        for data in ({"message": 1, "post": "8", "site": None, "wrong": True},
+                     {"message": 1, "post": "7", "site": None, "wrong": "yes"},
+                     {"message": 1, "post": "7", "site": "x", "wrong": True},
+                     {"message": 99, "post": "7", "site": None, "wrong": True}):
+            self.assertEqual((await self.post("/api/wrong", data)).status, 400, data)
+
+    async def test_not_your_picture_lasts_after_a_restart_and_a_new_check(self):
+        storage.append_rows([{key: value for key, value in self.live.rows[1].items() if key != "seq"}])
+        self.live.record_wrong(1, "7", None, True)
+        restarted = FakeLive()
+        restarted.rows.clear()
+        restarted.load_history()
+        self.assertEqual((restarted.rows[1]["outcome"], restarted.rows[1]["matches"][0]["wrong"]), ("no_match", True))
+        restarted.put({**restarted.rows[1], "matches": [{"post": "7", "via": "fluffle", "score": 0.99,
+                                                        "trusted": True, "state": "would_favorite"}]})
+        self.assertEqual(restarted.rows[1]["outcome"], "no_match")  # checked again, it found the post again
+        self.assertEqual(storage.wrong_matches(), {(1, None, "7")})
 
     async def test_a_kept_card_comes_back_kept_after_a_restart_and_a_new_check(self):
         self.put_miss(5)

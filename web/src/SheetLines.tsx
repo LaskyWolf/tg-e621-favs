@@ -107,6 +107,7 @@ function Summary({ row, found: { main, tweet } }: { row: Row; found: Found }) {
         {account && <> · @{account}</>}
       </p>
       {main && <p className="muted">{how(main)}</p>}
+      {main?.wrong && <p>Not your picture: the message stays in Telegram</p>}
       {main?.auto && <AutoLine match={main} />}
       {tweet && <p className="muted">{tweetHow(tweet)}</p>}
     </>
@@ -121,7 +122,8 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
         <p key={m.post} className="muted">
           {m.state === "gone"
             ? `${siteName(m)} #${m.post} was deleted from the site`
-            : `Also ${siteName(m)} #${m.post}: ${outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}`}
+            : `Also ${siteName(m)} #${m.post}: ${outcomeLabel[m.state ?? "would_favorite"].toLowerCase()}${
+                m.wrong ? ", not your picture" : ""}`}
         </p>
       ))}
       {matches.length === 0 && row.closest && (

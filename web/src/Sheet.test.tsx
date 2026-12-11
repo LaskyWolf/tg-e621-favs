@@ -51,6 +51,23 @@ describe("Sheet", () => {
     expect(choices()).toEqual([]);
   });
 
+  it("lets you say a match isn't your picture, and take it back, from the card's footer", () => {
+    const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
+    show(row(12, "would_favorite", { matches: [e621("7")] }), { onWrong });
+    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);  // the choices keep their place
+    fireEvent.click(button("Not my picture"));
+    expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
+    cleanup();
+    show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
+    expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
+    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);  // you may still like the post
+    fireEvent.click(button("My picture after all"));
+    expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
+    cleanup();
+    show(row(12, "favorited", { matches: [e621("7", { state: "favorited" })], deleted: true }), { onWrong });
+    expect(screen.queryByRole("button", { name: /Not my picture/ })).toBeNull();  // its message is gone already
+  });
+
   it("names the post number when two matches share a site", () => {
     show(row(1, "would_favorite", { matches: [e621("7"), e621("8")] }));
     expect(choices()).toEqual(["Favorite on e621 #7", "Skip e621 #7", "Favorite on e621 #8", "Skip e621 #8"]);

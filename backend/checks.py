@@ -106,6 +106,9 @@ class Decider:
     async def decide(self, item):
         if state := self.refused.get((item.get("site"), item["post"])):
             item["state"] = state
+        elif item.get("wrong"):  # not your picture: only whether the post is in your favorites already
+            on_fa = item.get("site") == "furaffinity"
+            item["state"] = "would_favorite" if on_fa or not await self.e621.is_favorite(item["post"]) else "already"
         elif item.get("site") == "furaffinity":
             await self.decide_on_fa(item)
         elif self.apply and item["trusted"]:
@@ -150,7 +153,7 @@ class Decider:
 async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DEFAULT,
               workers=DEFAULT_WORKERS, e621=None, sauce=None, report=print_result,
               results_path=DEFAULT, thumbs=None, notice=storage.tell,
-              remember=None, auto=False, fa=None, refused=None, delete=None, delete_skipped=True):
+              remember=None, auto=False, fa=None, refused=None, delete=None, delete_skipped=True, wrong=()):
     """Handles messages given oldest first and returns (matched, unmatched, failed).
 
     Without `apply`, matches are only marked "would_favorite" for someone to decide on later, except
@@ -161,6 +164,8 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
     it; seen_path keeps later finished messages from being searched again. With seen_path None,
     every message given is searched. `refused` maps (site, post) to "skipped" or "undone" for posts
     turned down in another message; a new find of one of them takes that state instead of being decided.
+    `wrong` holds the (message, site, post) of matches you said aren't your picture: never favorited, and they keep
+    their message.
     Every finished message is passed to `report` and appended to results_path. `delete(message number)`, when
     given, is awaited for each message whose pictures are all in your favorites, newly or from before.
     """
@@ -182,6 +187,9 @@ async def run(messages, http, config, apply, seen_path=DEFAULT, position_path=DE
     async def handle(message):
         try:
             found = await look_up(message, http, sauce, thumbs)
+            for item in found["matches"] if found else ():
+                if (message.id, item.get("site"), item["post"]) in wrong:
+                    item["wrong"] = True
             if found is None:
                 progress.finish(message.id)
                 return

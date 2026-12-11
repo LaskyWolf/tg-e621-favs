@@ -44,6 +44,11 @@ describe("predict", () => {
     expect(predict(card, "6", undefined, "skip").outcome).toBe("already");
   });
 
+  it("leaves out a match that isn't your picture, also once you favorite it", () => {
+    const card = { ...row(1, 1, "no_match"), matches: [{ ...match("7", "would_favorite"), wrong: true }] };
+    expect(predict(card, "7", undefined, "favorite").outcome).toBe("no_match");
+  });
+
   it("keeps a row in review while another of its matches still waits", () => {
     const two = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite"), match("8", "would_favorite")] };
     expect(predict(two, "7", undefined, "skip").outcome).toBe("would_favorite");
