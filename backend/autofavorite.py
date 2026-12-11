@@ -3,7 +3,7 @@ import asyncio
 
 import outcomes
 from furaffinity import Unavailable
-from outcomes import auto_match, decided_again, fa_liked, waits
+from outcomes import auto_match, decided_again, fa_liked, sure, waits
 
 BATCH = 100  # posts e621 gives the scores of in one request
 
@@ -32,10 +32,18 @@ class AutoFavorite:
     def waiting(self):
         """(message, post) of the waiting e621 matches and of the waiting Fur Affinity ones."""
         allowed = [(message, found) for message, row in self.live.rows.items() if not row.get("kept")
-                   for found in row["matches"] if waits(found, row["matches"]) and (self.everything or auto_match(found))]
+                   for found in row["matches"] if waits(found, row["matches"])
+                   and (self.everything or (auto_match(found, row.get("source")) and not found.get("in_favorites")))]
         on_fa = [(message, found["post"]) for message, found in allowed if found.get("site") == "furaffinity"]
         on_e621 = [(message, found["post"]) for message, found in allowed if found.get("site") != "furaffinity"]
         return on_e621, on_fa
+
+    def unsure_already(self, message, post, state, site=None):
+        """Whether the post turned out to be in your favorites already while the match may be another picture: it
+        then keeps waiting for you, unless you asked to favorite everything."""
+        row = self.live.rows[message]
+        found = next(found for found in row["matches"] if found["post"] == post and found.get("site") == site)
+        return state == "already" and not self.everything and not sure(found, row.get("source"))
 
     async def chosen(self, message, post, state, site=None):
         self.live.record_choice(message, post, state, auto=state == "favorited", site=site)
@@ -53,7 +61,8 @@ class AutoFavorite:
         if not found:
             return
         if found["favorited"]:
-            await self.chosen(message, post, "already")
+            if not self.unsure_already(message, post, "already"):
+                await self.chosen(message, post, "already")
         elif self.everything or found["score"] >= outcomes.AUTO_MIN_SCORE:
             new = await self.live.e621.favorite(post)
             found["favorited"] = True  # the same post can wait in two messages
@@ -73,6 +82,8 @@ class AutoFavorite:
             except Unavailable as error:
                 self.live.notice(f"Fur Affinity matches wait for you: {error}")
                 break
+            if self.unsure_already(message, post, state, "furaffinity"):
+                continue
             if state != "would_favorite" and self.live.match_state(message, post, "furaffinity") == "would_favorite":
                 self.added += state == "favorited"
                 await self.chosen(message, post, state, "furaffinity")

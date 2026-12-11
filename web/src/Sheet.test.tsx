@@ -40,6 +40,15 @@ describe("Sheet", () => {
     expect(onChoose).toHaveBeenCalledWith(12, "7", undefined, "skip");
   });
 
+  it("asks you to check a match whose post is already in your favorites but may be another picture", () => {
+    show(row(12, "would_favorite", { matches: [e621("7", { trusted: false, in_favorites: true })] }));
+    expect(screen.getByText("Already in your favorites: check it's your picture")).toBeTruthy();
+    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);
+    cleanup();
+    show(row(12, "already", { matches: [e621("7", { state: "already", in_favorites: true })] }));
+    expect(screen.queryByText("Already in your favorites: check it's your picture")).toBeNull();  // you checked
+  });
+
   it("offers Undo on a favorite, and Favorite again after a skip or an undo", () => {
     show(row(1, "favorited", { matches: [e621("7", { state: "favorited" })] }));
     expect(choices()).toEqual(["Undo e621 favorite"]);

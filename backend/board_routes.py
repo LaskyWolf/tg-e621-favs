@@ -7,6 +7,7 @@ import furaffinity
 import outcomes
 from checks import DEFAULT_WORKERS
 from live import ANY_SITE, FA_TABS
+from outcomes import MOVING
 from page_input import body, whole
 from services import FAILURES, LimitReached
 
@@ -14,8 +15,6 @@ FLAGS = ("misses", "auto", "nuke", "videos", "clear")
 # action: the match states it is allowed from
 ALLOWED = {"favorite": ("would_favorite", "skipped", "undone"), "skip": ("would_favorite",),
            "undo": ("favorited",), "done": ("would_favorite",)}
-# Only a frame of a video or GIF is kept when its message is deleted.
-MOVING = ("video", "gif")
 
 
 def workers_of(data):
