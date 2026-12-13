@@ -72,6 +72,7 @@ class Hub:
         self.make_live = make_live
         self.config = {}
         self.client = None
+        self.photos = {}  # chat id -> profile picture bytes, or None
         self.account = None
         self.pending = None  # "code" or "password" while a login is half done
         self.phone = None
@@ -295,6 +296,15 @@ class Hub:
                 continue
             found.append({"id": dialog.id, "name": dialog.name or "(no name)", "kind": kind_of(dialog)})
         return sorted(found, key=lambda chat: KIND_ORDER[chat["kind"]])  # a stable sort: Telegram's order stays
+
+    async def chat_photo(self, chat_id):
+        """The Telegram profile picture of one of the chosen chats as JPEG bytes, or None when it has none (Saved
+        Messages never does). Kept for the session: a picture rarely changes."""
+        if chat_id not in [chat["id"] for chat in self.config.get("chats", [])] or chat_id == "me":
+            return None
+        if chat_id not in self.photos:
+            self.photos[chat_id] = await self.client.download_profile_photo(chat_id, file=bytes)
+        return self.photos[chat_id]
 
     async def choose(self, ids, delete_after, delete_skipped=False):
         """Keeps these chats as the ones to check and opens the first (or the one already open)."""

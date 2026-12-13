@@ -63,6 +63,16 @@ def add_hub_routes(app, hub):
         except (AttributeError, OSError) as error:  # not signed in, or Telegram out of reach
             raise web.HTTPConflict(text="Sign in to Telegram first.") from error
 
+    async def chat_photo(request):
+        try:
+            chat_id = int(request.match_info["id"])
+            photo = await hub.chat_photo(chat_id)
+        except (ValueError, AttributeError, OSError):  # not a chat id, not signed in, or Telegram out of reach
+            photo = None
+        if photo is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=photo, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
     async def start_over(_):
         hub.start_over()
         return web.json_response(hub.state())
@@ -81,6 +91,7 @@ def add_hub_routes(app, hub):
     app.router.add_get("/api/hub", hub_state)
     app.router.add_get("/api/hub/chats", hub_chats)
     app.router.add_get("/api/hub/colors", colors)
+    app.router.add_get("/api/hub/chat/{id}/photo", chat_photo)
     app.router.add_post("/api/hub/keys", step(lambda d: hub.save_keys(
         d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""),
         d.get("saucenao_key", ""))))

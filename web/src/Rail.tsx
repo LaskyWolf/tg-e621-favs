@@ -1,4 +1,5 @@
-import type { ChatId, Hub } from "./api";
+import { useState } from "react";
+import type { ChatId, ChatInfo, Hub } from "./api";
 
 interface Props {
   hub: Hub;
@@ -26,6 +27,49 @@ interface Account {
   signedIn: boolean;
   onClick: () => void;
   disabled?: boolean;
+}
+
+/** The chat's Telegram profile picture; its first letter when it has none, a bookmark for Saved Messages. */
+function ChatIcon({ chat }: { chat: ChatInfo }) {
+  const [missing, setMissing] = useState(false);
+  if (chat.kind === "saved") {
+    return (
+      <svg className="chat-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M4 2.5h8v11l-4-3-4 3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (missing) return <span className="chat-icon" aria-hidden="true">{[...chat.name][0]?.toUpperCase()}</span>;
+  return <img className="chat-icon" alt="" src={`/api/hub/chat/${chat.id}/photo`} onError={() => setMissing(true)} />;
+}
+
+const ACCOUNT_TILES = [
+  { key: "bluesky", name: "Bluesky", tile: "B" },
+  { key: "fa", name: "Fur Affinity", tile: "FA" },
+  { key: "x", name: "X", tile: "X" },
+] as const;
+
+/** What stays when the side column is closed: one icon per chat and per account, each opening what its full button does. */
+function Icons({ hub, onActivate, onChooseChats, onBluesky, onX, onFa, connecting }: Omit<Props, "open" | "onOpen" | "error" | "onSignOut">) {
+  const open = { bluesky: onBluesky, fa: onFa, x: onX };
+  return (
+    <div className="rail-icons">
+      {hub.chats.map((chat) => (
+        <button key={String(chat.id)} title={chat.name} aria-label={chat.name} aria-current={chat.id === hub.active}
+                onClick={() => chat.id !== hub.active && onActivate(chat.id)}>
+          <ChatIcon chat={chat} />
+        </button>
+      ))}
+      <button title="Choose chats" aria-label="Choose chats" onClick={onChooseChats}>+</button>
+      <hr />
+      {ACCOUNT_TILES.map(({ key, name, tile }) => (
+        <button key={key} title={name} aria-label={name} onClick={open[key]} disabled={connecting === key}>
+          <span className={`tile tile-${key}`} aria-hidden="true">{tile}</span>
+          {Boolean(hub[key]) && <i className="dot" aria-hidden="true" />}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 function Accounts({ hub, onBluesky, onX, onFa, connecting }: Pick<Props, "hub" | "onBluesky" | "onX" | "onFa" | "connecting">) {
@@ -104,6 +148,8 @@ export default function Rail({ hub, open, onOpen, error, onActivate, onChooseCha
           </svg>
         </button>
       </div>
+      {!open && <Icons hub={hub} onActivate={onActivate} onChooseChats={onChooseChats} onBluesky={onBluesky}
+                       onX={onX} onFa={onFa} connecting={connecting} />}
       {open && <Chats hub={hub} error={error} onActivate={onActivate} onChooseChats={onChooseChats}
                       onSignOut={onSignOut} onBluesky={onBluesky} onX={onX} onFa={onFa}
                       connecting={connecting} />}

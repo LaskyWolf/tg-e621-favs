@@ -1782,3 +1782,39 @@ option:checked {
   color: #5fd37a;
 }
 [data-platform="windows"] .rail .pill { border-radius: 999px; }
+
+.rail-icons { display: grid; justify-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.rail-icons hr { width: 24px; border: 0; border-top: 1px solid var(--chrome-line); margin: var(--space-1) 0; }
+.rail .rail-icons button {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  background: none;
+  border-color: transparent;
+}
+.rail .rail-icons button:hover:not(:disabled) { background: var(--chrome-hover); }
+.rail .rail-icons button[aria-current="true"] { background: var(--chrome-select); color: var(--chrome-select-text); }
+.rail .chat-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--chrome-hover);
+  font-size: 13px;
+  font-weight: 600;
+}
+svg.chat-icon { padding: 6px; }
+.rail .rail-icons .dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #3fb950;
+  box-shadow: 0 0 0 2px var(--chrome-bg);
+}

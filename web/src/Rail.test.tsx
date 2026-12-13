@@ -18,6 +18,21 @@ function show(open: boolean, error: string | null = null, extra: Partial<Hub> = 
 afterEach(cleanup);
 
 describe("Rail", () => {
+  it("keeps an icon per chat and per account when closed, each doing what its full button does", () => {
+    const props = show(false, null, { bluesky: "ann.bsky.social", x: true });
+    expect(screen.queryByRole("heading", { name: "Accounts" })).toBeNull();
+    expect(document.querySelector('img[src="/api/hub/chat/-10/photo"]')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Saved Messages" }));
+    expect(props.onActivate).toHaveBeenCalledWith("me");
+    fireEvent.click(screen.getByRole("button", { name: "Bluesky" }));
+    fireEvent.click(screen.getByRole("button", { name: "X" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fur Affinity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose chats" }));
+    expect([props.onBluesky, props.onX, props.onFa, props.onChooseChats].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    fireEvent.error(document.querySelector("img.chat-icon")!);
+    expect(screen.getByRole("button", { name: "Art" }).textContent).toBe("A");  // no picture: its first letter
+  });
+
   it("lists the chats, marks the active one and switches to another", () => {
     const { onActivate } = show(true);
     expect(screen.getByRole("button", { name: "Art" }).getAttribute("aria-current")).toBe("true");
@@ -52,9 +67,9 @@ describe("Rail", () => {
     expect(screen.getByRole("button", { name: /^X.*Sign in$/ })).toBeTruthy();
   });
 
-  it("keeps only its toggle when closed", () => {
+  it("shows no names or sign-out when closed, and its toggle opens it", () => {
     const { onOpen } = show(false);
-    expect(screen.queryByRole("button", { name: "Art" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sign out/ })).toBeNull();
     const toggle = screen.getByRole("button", { name: "Show the chats" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);

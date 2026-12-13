@@ -59,6 +59,10 @@ class FakeClient:
     async def log_out(self):
         self.logged_out, self.authorized = True, False
 
+    async def download_profile_photo(self, entity, file=None):
+        self.photo_requests = getattr(self, "photo_requests", []) + [entity]
+        return b"jpeg" if entity == -10 else None
+
     async def iter_dialogs(self, limit=None):
         for dialog in (
             SimpleNamespace(id=5, name="Ann", entity=SimpleNamespace(is_self=False), is_channel=False, is_group=False),
@@ -230,6 +234,16 @@ class Chats(HubCase):
         found = await hub.chats()
         self.assertEqual([chat["kind"] for chat in found], ["saved", "channel", "group", "user"])
         self.assertEqual([chat["name"] for chat in found], ["Saved Messages", "Art", "Friends", "Ann"])
+
+    async def test_a_chosen_chats_profile_picture_is_fetched_once_and_others_have_none(self):
+        hub = await self.signed_in()
+        await hub.choose([-10, -20], False)
+        self.assertEqual(await hub.chat_photo(-10), b"jpeg")
+        await hub.chat_photo(-10)
+        self.assertEqual(hub.client.photo_requests, [-10])
+        self.assertIsNone(await hub.chat_photo(-20))  # a chat without a picture
+        self.assertIsNone(await hub.chat_photo(5))  # not one of the chosen chats
+        self.assertIsNone(await hub.chat_photo("me"))
 
     async def test_choosing_keeps_the_chats_and_opens_the_first(self):
         hub = await self.signed_in()
