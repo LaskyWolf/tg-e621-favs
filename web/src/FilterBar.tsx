@@ -20,9 +20,9 @@ interface Props {
 const countOf = (counts: Counts | undefined, f: Filter) =>
   counts ? (f === "all" ? Object.values(counts) : tabs[f].outcomes.map((o) => counts[o])).reduce((a, b) => a + b, 0) : null;
 
-/** The first row: the main tabs, and under Manual review its Downloaded part, which shows only once that is open. The
+/** The All card stands on the left, as tall as both rows. The first row: the main tabs, and under Manual review its Downloaded part, which shows only once that is open. The
  * second row: what was left out or went wrong. */
-const rows: Filter[][] = [["all", "would_favorite", "favorites", "manual", "downloaded", "kept"], ["skipped", "undone", "failed"]];
+const rows: Filter[][] = [["would_favorite", "favorites", "manual", "downloaded", "kept"], ["skipped", "undone", "failed"]];
 const manualGroup: Filter[] = ["manual", "downloaded"];
 
 /** The tabs with cards in them, plus the open one. Each one shows how many cards it holds. */
@@ -32,24 +32,26 @@ function Tabs({ counts, filter, searched, onFilter }: Pick<Props, "counts" | "fi
     if (f === "downloaded" && !manualGroup.includes(filter)) return false;
     return tabs[f].outcomes.some((o) => (counts?.[o] ?? 0) > 0);
   };
+  const tab = (f: Filter) => (
+    <button
+      key={f}
+      className={`${f === "all" ? "tab-all " : ""}${filter === f && !searched ? "on" : ""}`.trim()}
+      aria-pressed={filter === f && !searched}
+      onClick={() => onFilter(f)}
+    >
+      {f !== "all" && <i className={`dot dot-${tabs[f].outcomes[0]}`} aria-hidden="true" />}
+      {f === "all" ? "All" : tabs[f].label}
+      <strong>{counts ? number.format(countOf(counts, f) ?? 0) : "–"}</strong>
+    </button>
+  );
   return (
     <div className="chips-tabs">
-      {rows.map((row) => (
-        <div className="tab-row" key={row[0]}>
-          {row.filter(shows).map((f) => (
-            <button
-              key={f}
-              className={`${f === "all" ? "tab-all " : ""}${filter === f && !searched ? "on" : ""}`.trim()}
-              aria-pressed={filter === f && !searched}
-              onClick={() => onFilter(f)}
-            >
-              {f !== "all" && <i className={`dot dot-${tabs[f].outcomes[0]}`} aria-hidden="true" />}
-              {f === "all" ? "All" : tabs[f].label}
-              <strong>{counts ? number.format(countOf(counts, f) ?? 0) : "–"}</strong>
-            </button>
-          ))}
-        </div>
-      ))}
+      {tab("all")}
+      <div className="tab-rows">
+        {rows.map((row) => (
+          <div className="tab-row" key={row[0]}>{row.filter(shows).map(tab)}</div>
+        ))}
+      </div>
     </div>
   );
 }
