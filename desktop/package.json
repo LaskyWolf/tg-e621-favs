@@ -1,9 +1,9 @@
 {
   "name": "telegram-like-bot",
-  "productName": "Merge all like",
+  "productName": "Yiff 'Em All",
   "version": "1.2.0",
   "private": true,
-  "description": "Merge all like",
+  "description": "Yiff 'Em All",
   "author": "LaskyWolf",
   "main": "main.cjs",
   "scripts": {

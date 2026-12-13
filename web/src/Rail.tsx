@@ -143,7 +143,7 @@ export default function Rail({ hub, open, onOpen, error, onActivate, onChooseCha
   return (
     <aside className="rail" aria-label="Chats">
       <div className="rail-head">
-        {open && <h1>Merge all like</h1>}
+        {open && <h1>Yiff 'Em All</h1>}
         <button
           className="rail-toggle"
           onClick={() => onOpen(!open)}

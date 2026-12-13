@@ -58,7 +58,7 @@ async function offerUpdate() {
     const { response } = await dialog.showMessageBox({
       type: "info", title: "Update available", buttons: [windows ? "Update now" : "Open the download page", "Later"],
       defaultId: 0, cancelId: 1,
-      message: `Merge all like ${update.version} is available.`,
+      message: `Yiff 'Em All ${update.version} is available.`,
       detail: windows ? "It downloads, then the app restarts to install it. Your data stays."
         : "Download the new file there and install it over this one. Your data stays.",
     });
@@ -91,7 +91,7 @@ async function run() {
   const fail = (message) => {
     if (quitting) return;
     quitting = true;
-    dialog.showErrorBox("Merge all like could not start", message);
+    dialog.showErrorBox("Yiff 'Em All could not start", message);
     app.quit();
   };
   let backend;
@@ -124,6 +124,6 @@ async function run() {
 }
 
 run().catch((error) => {
-  dialog.showErrorBox("Merge all like could not start", error.stack ?? String(error));
+  dialog.showErrorBox("Yiff 'Em All could not start", error.stack ?? String(error));
   app.exit(1);
 });

@@ -1,4 +1,6 @@
-# Merge all like
+# Yiff 'Em All
+
+Gotta fav 'em all.
 
 Reads the images and links in your Telegram Saved Messages, or in another chat of yours, and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
 
@@ -10,7 +12,7 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 - Downloads the pictures only on Twitter or Bluesky, or found nowhere, as a zip.
 - Works with several chats, each with its own progress.
 
-The repository is named `tg-e621-favs`.
+The repository is still named `tg-e621-favs`.
 
 ## What it understands
 
@@ -31,7 +33,7 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 Download the installer from the [latest release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
 
 - **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Merge all like* from the menu.
+- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Yiff 'Em All* from the menu.
 
 The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [desktop/README.md](desktop/README.md#where-your-data-lives), together with how to build the packages yourself.
 
