@@ -92,8 +92,7 @@ describe("App", () => {
     }, { no_match: 1, favorited: 1234 }));
     render(<App />);
     expect(await screen.findByText("Fluffle is slow")).toBeTruthy();
-    const totals = screen.getByRole("region", { name: "Totals" });
-    expect(within(totals).getByText("No key")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Search services" })).getByText("No key")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Favorited/ }).textContent).toContain((1234).toLocaleString());
     expect(screen.getByRole("progressbar", { name: "Messages checked" }).getAttribute("aria-valuenow")).toBe("25");
     expect(screen.getByText(`Showing the newest 1 of ${(3000).toLocaleString()} checked messages`, { exact: false }))

@@ -14,7 +14,7 @@ const noCounts = {
 
 export const state = (extra: Partial<State> = {}, counts: Partial<State["counts"]> = {}): State => ({
   running: false, auto_running: false, workers: 4, total: null, done: null, position: 0,
-  sauce: { remaining: 80, off: null }, counts: { ...noCounts, ...counts }, notices: [], seq: 1, rows: [],
+  sauce: { remaining: 80, off: null }, fluffle: null, counts: { ...noCounts, ...counts }, notices: [], seq: 1, rows: [],
   history: 0, to_clear: 0, chat: "Art", auto_rule: { match: 0.95, score: 20, fa_ratio: 0.05, fa_views: 100 },
   job: null, nuking: false, ...extra,
 });

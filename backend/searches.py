@@ -140,14 +140,23 @@ class SauceNAO:
             await asyncio.sleep(self.short_wait)
 
 
+fluffle_status = {"state": None}  # "online", "limited" or "offline" after Fluffle's last answer; None before any
+
+
 async def fluffle(http, png):
     for wait in LIMIT_WAITS:
-        response = await patiently(
-            http.post, FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
-        )
+        try:
+            response = await patiently(
+                http.post, FLUFFLE, files={"File": ("image.png", png, "image/png")}, data={"Limit": str(FLUFFLE_LIMIT)}
+            )
+        except Exception:  # reason: any failure to reach Fluffle shows on the page, then goes on to the caller
+            fluffle_status["state"] = "offline"
+            raise
         if response.status_code != 429:
+            fluffle_status["state"] = "online" if response.is_success else "offline"
             response.raise_for_status()
             return fluffle_result(response.json())
+        fluffle_status["state"] = "limited"
         print(f"Fluffle reports its limit, waiting {wait} seconds", file=sys.stderr)
         await asyncio.sleep(wait)
     raise LimitReached("Fluffle keeps reporting its request limit")

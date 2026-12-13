@@ -7,6 +7,7 @@ import webbrowser
 import bluesky
 import furaffinity
 import pictures
+import searches
 import storage
 from autofavorite import AutoFavorite
 from checks import DEFAULT_WORKERS
@@ -563,6 +564,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
             "workers": self.workers,
             "total": self.sum_of(0), "done": self.sum_of(1), "position": storage.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
+            "fluffle": searches.fluffle_status["state"],
             "counts": counts, "notices": self.notices, "to_clear": to_clear,
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,
             "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),

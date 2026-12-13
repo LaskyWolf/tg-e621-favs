@@ -1,16 +1,6 @@
 import type { State } from "./api";
 import { number } from "./view";
 
-function Sauce({ state }: { state: State | null }) {
-  return (
-    <section className="sauce" aria-label="Totals">
-      SauceNAO today:{" "}
-      {state?.sauce.off ? <strong>{state.sauce.off}</strong>
-        : <strong>{state?.sauce.remaining ?? "–"} <small>of 100 left</small></strong>}
-    </section>
-  );
-}
-
 function Progress({ total, done }: { total: number | null; done: number | null }) {
   const percent = total && done !== null ? Math.min(100, (done / total) * 100) : 0;
   return (
@@ -40,11 +30,10 @@ function Progress({ total, done }: { total: number | null; done: number | null }
   );
 }
 
-/** How far the check got, and what is left of the SauceNAO searches. */
+/** How far the check got. */
 export default function Totals({ state }: { state: State | null }) {
   return (
     <>
-      <Sauce state={state} />
       <Progress total={state?.total ?? null} done={state?.done ?? null} />
     </>
   );

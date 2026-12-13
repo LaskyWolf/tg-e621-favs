@@ -88,6 +88,8 @@ export interface State {
   done: number | null;
   position: number;
   sauce: { remaining: number | null; off: string | null };
+  /** Fluffle's answer to the last search: reachable, at its request limit, or down; null before any search. */
+  fluffle: "online" | "limited" | "offline" | null;
   counts: Counts;
   notices: string[];
   seq: number;

@@ -1,8 +1,9 @@
-import type { Counts, Kind, Sort } from "./api";
-import { filters, kinds, number, sorts, tabs, type Filter } from "./view";
+import type { Counts, Kind, Sort, State } from "./api";
+import { kinds, number, sorts, tabs, type Filter } from "./view";
 
 interface Props {
   counts: Counts | undefined;
+  services: Pick<State, "sauce" | "fluffle"> | undefined;
   filter: Filter;
   searched: string | null;
   sort: Sort;
@@ -19,26 +20,59 @@ interface Props {
 const countOf = (counts: Counts | undefined, f: Filter) =>
   counts ? (f === "all" ? Object.values(counts) : tabs[f].outcomes.map((o) => counts[o])).reduce((a, b) => a + b, 0) : null;
 
+/** The first row: the main tabs, and under Manual review its Downloaded part, which shows only once that is open. The
+ * second row: what was left out or went wrong. */
+const rows: Filter[][] = [["all", "would_favorite", "favorites", "manual", "downloaded", "kept"], ["skipped", "undone", "failed"]];
+const manualGroup: Filter[] = ["manual", "downloaded"];
+
 /** The tabs with cards in them, plus the open one. Each one shows how many cards it holds. */
 function Tabs({ counts, filter, searched, onFilter }: Pick<Props, "counts" | "filter" | "searched" | "onFilter">) {
-  const shown = filters.filter(
-    (f) => f === "all" || f === filter || tabs[f].outcomes.some((o) => (counts?.[o] ?? 0) > 0),
-  );
+  const shows = (f: Filter) => {
+    if (f === "all" || f === filter) return true;
+    if (f === "downloaded" && !manualGroup.includes(filter)) return false;
+    return tabs[f].outcomes.some((o) => (counts?.[o] ?? 0) > 0);
+  };
   return (
     <div className="chips-tabs">
-      {shown.map((f) => (
-        <button
-          key={f}
-          className={filter === f && !searched ? "on" : ""}
-          aria-pressed={filter === f && !searched}
-          onClick={() => onFilter(f)}
-        >
-          {f !== "all" && <i className={`dot dot-${tabs[f].outcomes[0]}`} aria-hidden="true" />}
-          {f === "all" ? "All" : tabs[f].label}
-          <strong>{counts ? number.format(countOf(counts, f) ?? 0) : "–"}</strong>
-        </button>
+      {rows.map((row) => (
+        <div className="tab-row" key={row[0]}>
+          {row.filter(shows).map((f) => (
+            <button
+              key={f}
+              className={filter === f && !searched ? "on" : ""}
+              aria-pressed={filter === f && !searched}
+              onClick={() => onFilter(f)}
+            >
+              {f !== "all" && <i className={`dot dot-${tabs[f].outcomes[0]}`} aria-hidden="true" />}
+              {f === "all" ? "All" : tabs[f].label}
+              <strong>{counts ? number.format(countOf(counts, f) ?? 0) : "–"}</strong>
+            </button>
+          ))}
+        </div>
       ))}
     </div>
+  );
+}
+
+const fluffleText = {
+  online: "Online", limited: "At its limit, waiting", offline: "Offline", unknown: "Not used yet",
+} as const;
+
+/** Whether the two search services answer: SauceNAO's searches left today, and Fluffle's state at its last search. */
+function Services({ services }: { services: Props["services"] }) {
+  const fluffle = services?.fluffle ?? "unknown";
+  return (
+    <section className="services" aria-label="Search services">
+      <div>
+        <span>SauceNAO</span>
+        {services?.sauce.off ? <strong className="off">{services.sauce.off}</strong>
+          : <strong>{services?.sauce.remaining ?? "–"} <small>of 100 left</small></strong>}
+      </div>
+      <div>
+        <span>Fluffle</span>
+        <strong className={`fluffle-${fluffle}`}><i className="dot" aria-hidden="true" /> {fluffleText[fluffle]}</strong>
+      </div>
+    </section>
   );
 }
 
@@ -63,11 +97,14 @@ function Choose<T extends string>({ label, value, options, onChange }: {
 }
 
 /** The row above the cards: which tab, in what order, of which type, or a search by number. */
-export default function FilterBar({ counts, filter, searched, sort, kind, query, onFilter, onSort, onKind, onQuery,
+export default function FilterBar({ counts, services, filter, searched, sort, kind, query, onFilter, onSort, onKind, onQuery,
                                     onSearch }: Props) {
   return (
     <nav className="chips" aria-label="Show">
-      <Tabs counts={counts} filter={filter} searched={searched} onFilter={onFilter} />
+      <div className="chips-top">
+        <Tabs counts={counts} filter={filter} searched={searched} onFilter={onFilter} />
+        <Services services={services} />
+      </div>
       <div className="chips-tools">
         <Choose label="Sort" value={sort} options={sorts} onChange={onSort} />
         <div className="chips-right">
