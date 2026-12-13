@@ -3,7 +3,7 @@ import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import xIcon from "./icons/x.svg";
-import type { Choice, Copy, Match, Outcome, Row } from "./api";
+import { unconfirmed, type Choice, type Copy, type Match, type Outcome, type Row } from "./api";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
@@ -95,28 +95,41 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
   return texts[action];
 }
 
-/** "Not my picture" on a match, or "My picture after all" on one you said isn't. */
-function WrongButton({ message, m, several, inViewer, onWrong }: {
+/** "Not my picture" on a match, or "My picture after all" on one you said isn't. A match in your favorites that may be
+ * another version asks both ways. */
+function WrongButton({ message, m, several, inViewer, small, onWrong }: {
   message: number;
   m: Match;
   several: boolean;
   inViewer: boolean;
+  /** In the card's footer, small like Keep. */
+  small: boolean;
   onWrong: OnWrong;
 }) {
   const which = several ? ` #${m.post}` : "";
-  const small = inViewer ? "" : " pen-keep";  // on the card it sits in the footer, small like Keep
-  return m.wrong ? (
-    <button className={`pen pen-wrong${small}`} title="It is your picture after all: the match counts again"
-            onClick={() => onWrong(message, m.post, m.site, false)}>
-      My picture after all{which}
-    </button>
-  ) : (
-    <button className={`pen pen-wrong${small}`}
+  const size = small ? " pen-keep" : "";
+  const notMine = (
+    <button className={`pen pen-wrong${size}`}
             title="The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it"
             data-next={inViewer ? "" : undefined} onClick={() => onWrong(message, m.post, m.site, true)}>
       Not my picture{which}
     </button>
   );
+  if (unconfirmed(m)) return (
+    <>
+      <button className={`pen${size}`} title="The post is exactly your picture: it counts as saved, and the message is deleted from Telegram"
+              data-next={inViewer ? "" : undefined} onClick={() => onWrong(message, m.post, m.site, false)}>
+        My picture{which}
+      </button>
+      {notMine}
+    </>
+  );
+  return m.wrong ? (
+    <button className={`pen pen-wrong${size}`} title="It is your picture after all: the match counts again"
+            onClick={() => onWrong(message, m.post, m.site, false)}>
+      My picture after all{which}
+    </button>
+  ) : notMine;
 }
 
 function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = false }: {
@@ -128,11 +141,12 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
   /** In the large view, a favorite or skip also opens the next card there. */
   inViewer?: boolean;
 }) {
+  // On the card, only a match waiting for your yes asks here; the others' button is in the footer.
   return (
     <span className="choices">
-      {onWrong && matches.filter((m) => m.state !== "gone").map((m) => (
+      {onWrong && matches.filter((m) => m.state !== "gone" && (inViewer || unconfirmed(m))).map((m) => (
         <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m} several={matches.length > 1}
-                     inViewer={inViewer} onWrong={onWrong} />
+                     inViewer={inViewer} small={false} onWrong={onWrong} />
       ))}
       {matches.flatMap((m) =>
         choicesOf(m).map((action) => {
@@ -205,9 +219,9 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
           Delete from Telegram
         </button>
       )}
-      {onWrong && !picking && !row.deleted && !row.kept && matches.filter((m) => m.state !== "gone").map((m) => (
+      {onWrong && !picking && !row.deleted && !row.kept && matches.filter((m) => m.state !== "gone" && !unconfirmed(m)).map((m) => (
         <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={row.message} m={m}
-                     several={matches.length > 1} inViewer={false} onWrong={onWrong} />
+                     several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
       ))}
       {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
@@ -311,7 +325,8 @@ export default function Sheet({ row, baseline, onChoose, faPending = false, onTo
     <article {...paper(row, leftOut, picking, onToggle)}>
       <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
-      {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose} />}
+      {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose}
+                             onWrong={row.deleted || picking ? undefined : onWrong} />}
       {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
                               onWrong={row.deleted ? undefined : onWrong} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />

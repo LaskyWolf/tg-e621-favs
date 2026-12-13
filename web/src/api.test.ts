@@ -49,6 +49,15 @@ describe("predict", () => {
     expect(predict(card, "7", undefined, "favorite").outcome).toBe("no_match");
   });
 
+  it("keeps a probable match in review once favorited, until you say it is your picture", () => {
+    const card = { ...row(1, 1, "would_favorite"), matches: [{ ...match("7", "would_favorite"), probable: true }] };
+    expect(predict(card, "7", undefined, "favorite").outcome).toBe("would_favorite");
+    expect(predict({ ...card, matches: [{ ...card.matches[0], mine: true }] }, "7", undefined, "favorite").outcome)
+      .toBe("favorited");
+    const saved = { ...card, matches: [...card.matches, match("8", "favorited")] };  // another match saved it
+    expect(predict(saved, "7", undefined, "favorite").outcome).toBe("favorited");
+  });
+
   it("keeps a row in review while another of its matches still waits", () => {
     const two = { ...row(1, 1, "would_favorite"), matches: [match("7", "would_favorite"), match("8", "would_favorite")] };
     expect(predict(two, "7", undefined, "skip").outcome).toBe("would_favorite");

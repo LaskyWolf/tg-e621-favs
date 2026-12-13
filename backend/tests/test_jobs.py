@@ -53,7 +53,7 @@ def miss(message, notes=()):
 def favorited(message):
     return {"message": message, "date": None, "apply": False, "outcome": "already", "source": "photo",
             "images": [], "closest": None, "missed": 0, "notes": [],
-            "matches": [{"post": str(message), "via": "fluffle", "score": 0.01, "trusted": True, "state": "already"}]}
+            "matches": [{"post": str(message), "via": "fluffle", "score": 0.99, "trusted": True, "state": "already"}]}
 
 
 class Jobs(unittest.IsolatedAsyncioTestCase):
