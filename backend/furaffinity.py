@@ -168,13 +168,18 @@ def read_window_cookies(path):
     return {"a": found["a"], "b": found["b"], "used": max(used for *_, used in rows) - CHROMIUM_EPOCH}
 
 
+def chromium_cookie_file(folder):
+    """The cookie file of an Electron window's profile folder, or None. Newer Chromium keeps it in Network/, the
+    Electron the program ships with beside the profile's other files."""
+    return next((path for name in ("Network/Cookies", "Cookies") if (path := Path(folder).expanduser() / name).exists()), None)
+
+
 def browser_login(folders=BROWSER_FOLDERS, windows=WINDOW_FOLDERS):
     """The Fur Affinity login cookies used most recently in any Firefox-family profile or the program's own
     Fur Affinity window."""
     sources = [(read_cookie_file, path) for folder in folders
                for path in Path(folder).expanduser().glob("*/cookies.sqlite")]
-    sources += [(read_window_cookies, path) for folder in windows
-                if (path := Path(folder).expanduser() / "Network" / "Cookies").exists()]
+    sources += [(read_window_cookies, path) for folder in windows if (path := chromium_cookie_file(folder))]
     logins = []
     for read, path in sources:
         try:

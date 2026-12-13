@@ -4,6 +4,7 @@ const { join } = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const { nextStep, sitePage } = require("./like.cjs");
 
+
 app.setName("tg-e621-favs X");
 // The desktop app starts this window as `<program> --x-window <tweet> <like|unlike>`, or with `0 login` to sign in.
 const [tweet, action] = process.argv.slice(2).filter((arg) => arg !== "--x-window");
@@ -14,7 +15,8 @@ const title = "X · Sign in if asked, then wait";
 function lockedWindow() {
   const window = new BrowserWindow({
     title, width: 960, height: 740, autoHideMenuBar: true,
-    webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true },
+    // contextIsolation is off only so preload.cjs can hide passkeys from the page; the preload has no Node access.
+    webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: false, preload: join(__dirname, "preload.cjs") },
   });
   const contents = window.webContents;
   window.on("page-title-updated", (event) => event.preventDefault());

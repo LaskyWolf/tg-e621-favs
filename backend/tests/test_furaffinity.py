@@ -56,6 +56,15 @@ class Login(unittest.TestCase):
                            [(".furaffinity.net", name, f"window-{name}", fa.CHROMIUM_EPOCH + 5) for name in "ab"])
         self.assertEqual(fa.browser_login([self.folder], [window]), {"a": "window-a", "b": "window-b"})
 
+    def test_a_window_profile_with_its_cookie_file_beside_the_other_files_counts_too(self):
+        window = Path(self.folder) / "flat"
+        window.mkdir()
+        with closing(sqlite3.connect(window / "Cookies")) as db, db:
+            db.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, value TEXT, last_access_utc INTEGER)")
+            db.executemany("INSERT INTO cookies VALUES (?, ?, ?, ?)",
+                           [(".furaffinity.net", name, f"flat-{name}", fa.CHROMIUM_EPOCH + 5) for name in "ab"])
+        self.assertEqual(fa.browser_login([], [window]), {"a": "flat-a", "b": "flat-b"})
+
     def test_a_half_login_or_none_explains_what_to_do(self):
         browser(self.folder, "half", [(".furaffinity.net", "a", "only-a", 5)])
         with self.assertRaises(fa.Unavailable) as missing:

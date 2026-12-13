@@ -9,7 +9,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from furaffinity import BROWSER_APP, Unavailable, window_output
+from furaffinity import BROWSER_APP, Unavailable, chromium_cookie_file, window_output
 
 X_APP = BROWSER_APP.parent / "x-browser"
 # The X window keeps its login here, beside the Fur Affinity one: on Linux, then Windows.
@@ -31,8 +31,8 @@ def window_command():
 def signed_in(folders=None):
     """Whether the X window kept a login: its cookie file holds X's `auth_token`. Only the names are looked at."""
     for folder in folders or WINDOW_FOLDERS:
-        path = Path(folder).expanduser() / "Network" / "Cookies"
-        if not path.exists():
+        path = chromium_cookie_file(folder)
+        if not path:
             continue
         with tempfile.TemporaryDirectory() as copy_folder:
             copy = Path(copy_folder) / "Cookies"
