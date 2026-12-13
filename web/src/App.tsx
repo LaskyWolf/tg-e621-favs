@@ -43,7 +43,7 @@ function Banners({ offline, error, onDismiss, faPending }: {
 
 /** The board of one chat: the toolbar, the totals, and the cards of the chosen tab. */
 export default function App() {
-  const { state, rows, setRows, offline, workers, setWorkers, baseline, take } = useBoard();
+  const { state, rows, setRows, offline, workers, setWorkers, take } = useBoard();
   const actions = useActions(rows, setRows, take);
   const view = useView(rows, setRows, actions.setError);
   const { leftOut, keepLeftOut, onToggle } = useLeftOut();
@@ -89,7 +89,6 @@ export default function App() {
               <Sheet
                 key={row.message}
                 row={row}
-                baseline={baseline ?? Infinity}
                 onChoose={actions.onChoose}
                 faPending={actions.faPending}
                 onToggle={view.faPick ? onFaToggle : zip.length > 0 && !downloadedElsewhere(row) ? onToggle : undefined}

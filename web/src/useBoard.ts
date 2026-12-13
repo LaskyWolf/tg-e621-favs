@@ -11,14 +11,12 @@ const busy = (state: State) =>
   state.running || state.auto_running || state.nuking || Boolean(state.job) || (state.fa_left ?? 0) > 0;
 
 /** The board as the program reports it, asked again every POLL_MS, or IDLE_POLL_MS while it waits. `take` adds a state an action answered with.
- * `baseline` is the seq of the first state, so cards changed after the page opened can tell; `workers` starts at
- * the program's own setting. */
+ * `workers` starts at the program's own setting. */
 export function useBoard() {
   const [state, setState] = useState<State | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [offline, setOffline] = useState(false);
   const [workers, setWorkers] = useState(4);
-  const [baseline, setBaseline] = useState<number | null>(null);
   const seq = useRef(0);
   const synced = useRef(false);
 
@@ -36,7 +34,6 @@ export function useBoard() {
     if (working.current && !was) askNow.current();
     if (!synced.current) {
       synced.current = true;
-      setBaseline(next.seq);
       setWorkers(next.workers);
     }
   }, []);
@@ -77,5 +74,5 @@ export function useBoard() {
     };
   }, [take]);
 
-  return { state, rows, setRows, offline, workers, setWorkers, baseline, take };
+  return { state, rows, setRows, offline, workers, setWorkers, take };
 }

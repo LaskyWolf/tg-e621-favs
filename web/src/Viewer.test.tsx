@@ -122,9 +122,9 @@ describe("Viewer", () => {
     const pic = (message: number) => row(message, "no_match", { images: [`/thumb/${message}`] });
     render(
       <>
-        <Sheet row={pic(1)} baseline={0} onChoose={vi.fn<OnChoose>()} />
-        <Sheet row={row(2)} baseline={0} onChoose={vi.fn<OnChoose>()} />
-        <Sheet row={pic(3)} baseline={0} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={pic(1)} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={row(2)} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={pic(3)} onChoose={vi.fn<OnChoose>()} />
       </>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
@@ -166,8 +166,8 @@ describe("Viewer", () => {
     const pic = (message: number) => row(message, "no_match", { images: [`/thumb/${message}`] });
     render(
       <>
-        <Sheet row={pic(1)} baseline={0} onChoose={vi.fn<OnChoose>()} />
-        <Sheet row={pic(2)} baseline={0} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={pic(1)} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={pic(2)} onChoose={vi.fn<OnChoose>()} />
       </>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
@@ -189,8 +189,8 @@ describe("Viewer", () => {
     });
     render(
       <>
-        <Sheet row={row(1, "no_match", { images: ["/thumb/1"] })} baseline={0} onChoose={vi.fn<OnChoose>()} />
-        <Sheet row={row(2, "would_favorite", { images: ["/thumb/2"], matches: [match] })} baseline={0}
+        <Sheet row={row(1, "no_match", { images: ["/thumb/1"] })} onChoose={vi.fn<OnChoose>()} />
+        <Sheet row={row(2, "would_favorite", { images: ["/thumb/2"], matches: [match] })}
                onChoose={vi.fn<OnChoose>()} />
       </>,
     );
@@ -206,11 +206,11 @@ describe("Viewer", () => {
     render(
       <>
         <Sheet row={row(1, "would_favorite", { images: ["/thumb/1"], matches: [e621("7", "would_favorite")] })}
-               baseline={0} onChoose={onChoose} />
+               onChoose={onChoose} />
         <Sheet row={row(2, "favorited", { images: ["/thumb/2"], matches: [e621("8", "favorited")] })}
-               baseline={0} onChoose={onChoose} />
+               onChoose={onChoose} />
         <Sheet row={row(3, "would_favorite", { images: ["/thumb/3"], matches: [e621("9", "would_favorite")] })}
-               baseline={0} onChoose={onChoose} />
+               onChoose={onChoose} />
       </>,
     );
     const viewer = () => within(screen.getByRole("dialog"));

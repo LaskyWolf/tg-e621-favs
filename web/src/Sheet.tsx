@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties } from "react";
+import { memo, useState, type CSSProperties } from "react";
 import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
@@ -20,17 +20,6 @@ function SiteLink({ href, site }: { href: string; site: string }) {
       Open on {site}
     </a>
   );
-}
-
-// Stickers already pressed in this tab, so a filter switch or "Show more" does not replay them.
-const pressed = new Set<string>();
-
-function Sticker({ stamp, kind, fresh }: { stamp: string; kind: Outcome; fresh: boolean }) {
-  const [press] = useState(() => fresh && !pressed.has(stamp));
-  useEffect(() => {
-    pressed.add(stamp);
-  }, [stamp]);
-  return <span className={`sticker sticker-${kind}${press ? " sticker-press" : ""}`} aria-hidden="true" />;
 }
 
 /** The right half of the picture pair: what the card found, or why there is nothing. */
@@ -319,7 +308,6 @@ function CardViewer({ row, matches, faPending, onChoose, onWrong, onClose }: {
 
 interface Props {
   row: Row;
-  baseline: number;
   onChoose: OnChoose;
   faPending?: boolean;
   /** Given in the tabs that download as a zip: clicking the sheet's paper, or its footer button, leaves it out of the download. */
@@ -371,18 +359,16 @@ function ExtraImages({ count }: { count: number }) {
   return <p className="extra">+{count - 1} more image{count > 2 ? "s" : ""}</p>;
 }
 
-function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
+function Sheet({ row, onChoose, faPending = false, onToggle, leftOut = false,
                 pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame, onWrong, onLike }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const [comparing, setComparing] = useState(false);
   const found = foundOf(row);
   const duplicate = deletable(row);
-  const sticker = row.outcome;
 
   return (
     <article {...paper(row, leftOut, picking, onToggle)}>
-      <Sticker key={sticker} stamp={`${row.message}-${sticker}`} kind={sticker} fresh={row.seq > baseline} />
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
       {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose}
                              onWrong={row.deleted || picking ? undefined : onWrong} />}

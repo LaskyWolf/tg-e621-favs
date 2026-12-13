@@ -13,7 +13,7 @@ const fa = (post: string, extra: Partial<Match> = {}): Match => e621(post, { sit
 
 function show(card: Row, props: Partial<ComponentProps<typeof Sheet>> = {}) {
   const onChoose = vi.fn<OnChoose>();
-  render(<Sheet row={card} baseline={0} onChoose={onChoose} {...props} />);
+  render(<Sheet row={card} onChoose={onChoose} {...props} />);
   return { onChoose, sheet: screen.getByRole("article") };
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -312,14 +312,6 @@ describe("Sheet", () => {
     expect(screen.getByText("Favorited automatically · 30 favorites in 300 views")).toBeTruthy();
   });
 
-  it("presses its sticker only for a change made after the page opened", () => {
-    show(row(20, "favorited"), { baseline: 30 });
-    expect(document.querySelector(".sticker")?.className).toBe("sticker sticker-favorited");
-    cleanup();
-    show(row(21, "favorited", { seq: 40 }), { baseline: 30 });
-    expect(document.querySelector(".sticker")?.className).toBe("sticker sticker-favorited sticker-press");
-  });
-
   it("opens both pictures larger and closes them", () => {
     show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7")] }));
     fireEvent.click(button("Show the pictures of message 12 larger"));
@@ -347,7 +339,7 @@ describe("sameProps", () => {
   const card = row(1);
 
   it("draws a card again only when what it shows changed", () => {
-    const before = { row: card, baseline: 0, onChoose, alsoIn: [{ message: 2, note: "same file" as const }] };
+    const before = { row: card, onChoose, alsoIn: [{ message: 2, note: "same file" as const }] };
     expect(sameProps(before, { ...before, alsoIn: [{ message: 2, note: "same file" }] })).toBe(true);
     expect(sameProps(before, { ...before, alsoIn: [{ message: 2, note: "looks alike" }] })).toBe(false);
     expect(sameProps(before, { ...before, alsoIn: [] })).toBe(false);

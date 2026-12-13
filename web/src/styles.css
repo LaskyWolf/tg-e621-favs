@@ -479,70 +479,6 @@ a.primary:hover {
   opacity: 0.12;
 }
 
-.sticker {
-  position: absolute;
-  z-index: 1;
-  top: -9px;
-  right: -9px;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-.sticker-press {
-  animation: press 380ms var(--ease-press);
-}
-
-.sticker-favorited { background: var(--red); }
-.sticker-already { background: var(--blue); }
-.sticker-no_match { background: var(--yellow); }
-.sticker-downloaded { background: var(--sheet); box-shadow: inset 0 0 0 3px var(--yellow); }
-.sticker-failed { background: var(--grey); }
-.sticker-twitter { background: var(--ink); box-shadow: inset 0 0 0 3px var(--sheet), 0 1px 3px rgba(0, 0, 0, 0.35); }
-
-/* Rings are pen marks, so they stay on the paper; solid stickers may overhang. */
-.sticker-would_favorite,
-.sticker-skipped,
-.sticker-kept,
-.sticker-undone {
-  top: 6px;
-  right: 6px;
-  outline: 2px solid var(--sheet);
-}
-
-.sticker-would_favorite {
-  background: transparent;
-  box-shadow: none;
-  border: 3px dashed var(--red);
-}
-
-.sticker-skipped,
-.sticker-kept,
-.sticker-undone {
-  background: transparent;
-  box-shadow: none;
-  border: 3px solid var(--grey);
-}
-
-.sticker-undone.sticker-press {
-  animation: peel 380ms var(--ease-out);
-}
-
-@keyframes press {
-  from {
-    transform: scale(1.5) rotate(-14deg);
-    opacity: 0;
-  }
-}
-
-@keyframes peel {
-  from {
-    transform: rotate(18deg) scale(1.1);
-    border-color: var(--red);
-  }
-}
-
 .pics {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -913,10 +849,6 @@ button.link:hover:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sticker-press {
-    animation: none;
-  }
-
   .track i {
     transition: none;
   }
@@ -1536,12 +1468,16 @@ option:checked {
     border-bottom: 6px solid #5d3b1d;
   }
 }
-.sheet-favorited { --edge: var(--red); }
-.sheet-would_favorite { --edge: var(--red); }
-.sheet-already { --edge: var(--blue); }
+.sheet-favorited,
+.sheet-would_favorite { --edge: #eda9a2; }
+.sheet-already { --edge: #a8c4ee; }
 .sheet-no_match,
-.sheet-downloaded { --edge: var(--yellow); }
-.sheet-twitter { --edge: var(--ink); }
+.sheet-downloaded { --edge: #f5e0a2; }
+.sheet-twitter { --edge: #a5a6aa; --pin-image: var(--pin-ink); }
+.sheet-failed,
+.sheet-skipped,
+.sheet-kept,
+.sheet-undone { --edge: #c0c2c6; }
 .find button {
   min-height: 30px;
   border-radius: var(--chrome-radius);
