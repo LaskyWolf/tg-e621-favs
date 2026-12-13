@@ -30,7 +30,7 @@ class Jobs:
                          e621=self.e621, sauce=self.sauce, report=self.report,
                          thumbs=self.thumbs, notice=self.notice, auto=True, fa=self.fa,
                          refused=self.refused, delete=self.delete_message if self.delete_after else None,
-                         delete_skipped=self.delete_skipped, **progress)
+                         delete_skipped=self.delete_skipped, wrong=self.wrong, **progress)
 
     async def check_all(self):
         """A check of the new messages, then of the videos and GIFs saved before videos were searched."""
@@ -74,7 +74,9 @@ class Jobs:
     async def recheck(self):
         """Searches the misses again, for example after the matching rules changed. The position
         and seen.txt stay as they are, since these messages were already finished once."""
-        misses = [message for message, row in self.rows.items() if row["outcome"] == "no_match"]
+        # A card whose match you said isn't your picture would only find it again.
+        misses = [message for message, row in self.rows.items() if row["outcome"] == "no_match"
+                  and not any(found.get("wrong") for found in row["matches"])]
         # Misses another site has are the likeliest to move, for example to the Twitter & Bluesky list.
         misses.sort(key=lambda message: not any("not on e621" in note for note in self.rows[message]["notes"]))
 

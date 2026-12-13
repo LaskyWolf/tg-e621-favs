@@ -62,7 +62,7 @@ async def check_here(args):
             # Oldest first, so messages saved later simply come at the end.
             messages = client.iter_messages(chat, limit=args.limit, reverse=True, min_id=position)
             matched, unmatched, failed = await run(
-                messages, http, config, args.apply, workers=args.workers, refused=storage.refused_posts(),
+                messages, http, config, args.apply, workers=args.workers, refused=storage.refused_posts(), wrong=storage.wrong_matches(),
                 delete=delete if args.apply and config.get("delete_after_favorite") else None,
                 delete_skipped=bool(config.get("delete_after_skip", True)))
     print(f"{matched} matched, {unmatched} without a match, {failed} failed")

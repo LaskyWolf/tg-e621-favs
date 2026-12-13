@@ -238,7 +238,7 @@ class Log(unittest.TestCase):
 
 class Flow(unittest.TestCase):
     def go(self, handler, messages, apply=True, workers=4, sauce_key=None, remember=None, auto=False, fa=False,
-           refused=None, delete=None):
+           refused=None, delete=None, wrong=()):
         self.requests = []
         self.rows = []
 
@@ -254,7 +254,7 @@ class Flow(unittest.TestCase):
                                       sauce=self.sauce, report=self.rows.append,
                                       results_path=self.results, notice=lambda _: None, remember=remember,
                                       auto=auto, fa=furaffinity.Account(http, {"a": "x", "b": "y"}, pause=0) if fa else None,
-                                      refused=refused, delete=delete)
+                                      refused=refused, delete=delete, wrong=wrong)
 
         return asyncio.run(main())
 
@@ -480,6 +480,17 @@ class Flow(unittest.TestCase):
                     refused={(None, "7"): state})
             self.assertEqual(self.outcomes(), [state])
             self.assertEqual(self.favorites(), [])
+
+    def test_a_match_you_said_is_not_your_picture_is_never_favorited_and_keeps_its_message(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        self.go(self.scored(500), [message(1)], apply=True, auto=True, remember=False, delete=delete,
+                wrong={(1, None, "7")})
+        self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["wrong"]), (["no_match"], True))
+        self.assertEqual((self.favorites(), deleted), ([], []))
 
     def test_auto_leaves_low_scores_close_matches_and_dry_runs_for_you(self):
         for handler, auto in ((self.scored(outcomes.AUTO_MIN_SCORE - 1), True),
