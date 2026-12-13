@@ -113,14 +113,15 @@ function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, on
     <>
       <section>
         <h2>Telegram chats:</h2>
-        <ul>
+        <ul className="chat-list">
           {hub.chats.map((chat) => (
             <li key={String(chat.id)}>
               <button
                 aria-current={chat.id === hub.active}
                 onClick={() => chat.id !== hub.active && onActivate(chat.id)}
               >
-                {chat.name}
+                <ChatIcon chat={chat} />
+                <span className="account-text">{chat.name}</span>
               </button>
             </li>
           ))}
