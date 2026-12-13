@@ -13,6 +13,9 @@ files:
   - from: ../fa-browser
     to: fa-browser
     filter: [main.cjs, submission.cjs]
+  - from: ../x-browser
+    to: x-browser
+    filter: [main.cjs, like.cjs]
 # The PyInstaller folder: build it first (see README.md).
 extraResources:
   - from: build/backend/favs

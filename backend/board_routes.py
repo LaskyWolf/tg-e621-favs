@@ -234,7 +234,7 @@ def add_board_routes(app, live, token, port, hub=None):
         before = live.seq
         try:
             await live.like_tweet(message, url, liked)
-        except bluesky.Unavailable as error:
+        except (bluesky.Unavailable, furaffinity.Unavailable) as error:
             raise web.HTTPConflict(text=str(error)) from error
         return web.json_response(live.state(before))
 

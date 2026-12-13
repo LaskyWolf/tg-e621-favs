@@ -43,8 +43,8 @@ export interface Tweet {
   score: number;
   trusted: boolean;
   thumb: string | null;
-  /** Bluesky posts only: how many people liked it, and whether you did. */
-  like?: { count: number; liked: boolean };
+  /** How many people liked the post (null when unknown), and whether you did. */
+  like?: { count: number | null; liked: boolean };
 }
 
 export interface Row {

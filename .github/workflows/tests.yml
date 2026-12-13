@@ -42,7 +42,7 @@ jobs:
       - name: Build (also checks the types)
         run: npm run build
         working-directory: web
-      - name: Fur Affinity window
-        run: node --test fa-browser/submission.test.cjs
+      - name: Fur Affinity and X windows
+        run: node --test fa-browser/submission.test.cjs x-browser/like.test.cjs
       - name: Desktop app starting the backend
         run: node --test desktop/backend.test.cjs

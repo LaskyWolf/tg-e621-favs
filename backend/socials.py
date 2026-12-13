@@ -36,6 +36,15 @@ async def tweet_media(http, tweet):
     return (body["tweet"].get("media") or {}).get("photos") or []
 
 
+async def tweet_like_count(http, tweet):
+    """How many likes a tweet has, from FxTwitter; None when it is gone or X won't show it."""
+    response = await patiently(http.get, f"{FXTWITTER}/status/{tweet}")
+    if response.status_code != 200:
+        return None
+    body = response.json()
+    return body["tweet"].get("likes") if body.get("code") == 200 else None
+
+
 async def tweet_photo(http, tweet, photo, size):
     """(URL, content) of one photo FxTwitter listed."""
     parts = urlsplit(photo["url"])

@@ -71,7 +71,7 @@ async def browser_choice(post, action):
     return chosen_state(output if process.returncode == 0 else None, action)
 
 
-async def window_output(process):
+async def window_output(process, site="Fur Affinity"):
     """What the Fur Affinity window printed once it closed. A window still open after BROWSER_TIMEOUT, or
     when the request is cancelled, is closed first."""
     try:
@@ -83,7 +83,7 @@ async def window_output(process):
         await process.communicate()
         if asyncio.current_task().cancelling():
             raise
-        raise Unavailable("Fur Affinity timed out. Check the submission before trying again.")
+        raise Unavailable(f"{site} timed out. Check the post before trying again.")
     return output
 
 

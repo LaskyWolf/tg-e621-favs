@@ -347,8 +347,10 @@ describe("likes on Bluesky posts", () => {
     expect(onLike).toHaveBeenCalledWith(60, bsky, false);
   });
 
-  it("has no like button on a tweet", () => {
-    show(tweet("https://x.com/artist/status/1"), { onLike: vi.fn<(message: number, url: string, liked: boolean) => void>() });
-    expect(screen.queryByRole("button", { name: /^Like/ })).toBeNull();
+  it("offers the like of a tweet too, without a count before it is known", () => {
+    const onLike = vi.fn<(message: number, url: string, liked: boolean) => void>();
+    show(tweet("https://x.com/artist/status/1"), { onLike });
+    fireEvent.click(button(/^Like$/));
+    expect(onLike).toHaveBeenCalledWith(60, "https://x.com/artist/status/1", true);
   });
 });

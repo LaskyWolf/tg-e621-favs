@@ -225,7 +225,7 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
         <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={row.message} m={m}
                      several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
       ))}
-      {onLike && tweet && place(tweet) === "Bluesky" && !picking && <LikeButton message={row.message} tweet={tweet} onLike={onLike} />}
+      {onLike && tweet && !picking && <LikeButton message={row.message} tweet={tweet} onLike={onLike} />}
       {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>

@@ -158,6 +158,13 @@ What is kept of a deleted message:
 - To choose from the tabs themselves, open [fa-autofav.user.js](https://github.com/LaskyWolf/tg-e621-favs/raw/main/fa-autofav.user.js) and confirm the install in Violentmonkey or Tampermonkey. The tabs the program opens tell the script where to find it, so it works with the installed app and from source. In Chrome, Edge or Brave, also turn on *Allow User Scripts* in the extension's details. The script acts only on the tabs the program opened, and never presses +Fav itself in those that button opened. A bar at the bottom of the tab tells you what to do: press **+Fav** on a picture you like, and the program moves its card to **Favorited**; press **Skip** in the bar on one you don't, and the card is skipped. A post already in your favorites is recorded as soon as its tab opens; press **-Fav** there if you don't want it, and it is skipped. Pressing +Fav after Skip still counts as a favorite. A submission Fur Affinity no longer has is recorded as deleted from the site.
 - To choose many at once, press **Pick Fur Affinity cards** on the **To review** tab: it shows only the Fur Affinity cards. Click the sheets you want, or **Pick all on this page**, then **Favorite on FA**. With the script installed, your browser opens the picked posts 10 at a time; in each tab the script checks that fewer than 15,000 users are online, presses +Fav after a few seconds, tells the program and closes the tab. A tab stuck on a Cloudflare check or a login waits for you, and after two minutes the next post takes its place. **Stop** opens no more. **Skip the … not picked** skips the cards on the page you left unpicked. The script runs in your own logged-in browser, and Fur Affinity's rules on automation still apply to you.
 
+## Likes on Twitter and Bluesky
+
+A card in **Manual review** that is only on Twitter or Bluesky has a **Like** button.
+
+- **Bluesky:** the first press asks for your handle and an [app password](https://bsky.app/settings/app-passwords). The program checks them with Bluesky and keeps them in `config.json`. After that the button shows how many people liked the post and likes it as you. Each automatic favorites run also likes the Bluesky posts that are a trusted match of at least the automatic rule's similarity and have 10 or more likes.
+- **Twitter (X):** the button opens the program's own X window on the tweet. Sign in there once; it keeps the login in its own folder and presses X's heart for you. The count comes from FxTwitter. Nothing is liked automatically: X can restrict accounts that automate likes, so each tweet needs your press.
+
 ## Twitter downloads
 
 The **Manual review** tab lists, among others, the pictures that are on Twitter or Bluesky but not on e621 or Fur Affinity.
@@ -250,6 +257,7 @@ This repository is public. Everyone who changes this program must check what the
 | `web/` | The live page (React). |
 | `desktop/` | The installable app: the Electron window, the Windows installer and the Flatpak. |
 | `fa-browser/` | The window that favorites posts on Fur Affinity. |
+| `x-browser/` | The window that likes posts on X, signed in as you. |
 
 ## Tests
 
@@ -258,7 +266,7 @@ This repository is public. Everyone who changes this program must check what the
 .venv/bin/python -m ruff check .
 .venv/bin/python -m unittest discover -s backend
 cd web && npm test && npm run lint
-node --test fa-browser/submission.test.cjs desktop/backend.test.cjs
+node --test fa-browser/submission.test.cjs x-browser/like.test.cjs desktop/backend.test.cjs
 ```
 
 `cd web && npm run coverage` also shows which lines of the page the tests run.

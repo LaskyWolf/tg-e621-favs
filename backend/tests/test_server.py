@@ -24,6 +24,7 @@ import pictures
 import searches
 import server
 import storage
+import tweet_likes
 from tests import test_favs
 
 TOKEN = "test-token"
@@ -33,7 +34,7 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
-        self.wrong, self.bluesky = {}, None
+        self.wrong, self.bluesky, self.http = {}, None, None
         self.forget_likes()
         self.e621_small, self.e621_large = {}, {}
         self.sent_pictures, self.reading_pictures = {}, {}
@@ -977,6 +978,28 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["tweets"][0]["like"] for r in state["rows"] if r["message"] == 60], [{"count": 50, "liked": True}])
         elsewhere = await self.post("/api/like", {"message": 60, "url": "https://example.com/x", "liked": True})
         self.assertEqual(elsewhere.status, 400)
+
+    async def test_the_page_can_like_a_tweet_through_the_x_window(self):
+        self.live.put({"message": 70, "date": None, "apply": False, "outcome": "twitter", "source": "photo",
+                       "images": [], "closest": None, "missed": 1, "notes": [], "matches": [],
+                       "tweets": [{"url": "https://x.com/artist/status/555", "via": "fluffle", "score": 0.9,
+                                   "trusted": True, "thumb": None}]})
+        opened = []
+
+        async def window(tweet, action="like"):
+            opened.append((tweet, action))
+            return "liked"
+
+        async def count(http, tweet):
+            return 321
+
+        with mock.patch.object(tweet_likes.x_window, "like_in_window", window), \
+                mock.patch.object(tweet_likes, "tweet_like_count", count):
+            state = await (await self.post("/api/like", {"message": 70, "url": "https://x.com/artist/status/555",
+                                                         "liked": True})).json()
+        self.assertEqual(opened, [("555", "like")])
+        self.assertEqual([r["tweets"][0]["like"] for r in state["rows"] if r["message"] == 70],
+                         [{"count": 321, "liked": True}])
 
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
         self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}

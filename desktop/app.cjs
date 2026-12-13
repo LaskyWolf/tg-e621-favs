@@ -18,10 +18,10 @@ function backendCommand() {
   return [join(process.resourcesPath, "backend", process.platform === "win32" ? "favs.exe" : "favs")];
 }
 
-function faWindowCommand() {
+function windowCommand(flag) {
   const command = app.isPackaged
-    ? [process.execPath, "--fa-window"]
-    : [process.execPath, app.getAppPath(), "--fa-window"];
+    ? [process.execPath, flag]
+    : [process.execPath, app.getAppPath(), flag];
   // Inside Flatpak, Chromium's own sandbox can't start: zypak makes it work.
   return process.env.FLATPAK_ID ? ["zypak-wrapper", ...command] : command;
 }
@@ -100,7 +100,10 @@ async function run() {
     mkdirSync(data, { recursive: true });
     backend = await startBackend({
       command: backendCommand(),
-      env: { TLB_DATA: data, TLB_FA_COMMAND: JSON.stringify(faWindowCommand()) },
+      env: {
+        TLB_DATA: data, TLB_FA_COMMAND: JSON.stringify(windowCommand("--fa-window")),
+        TLB_X_COMMAND: JSON.stringify(windowCommand("--x-window")),
+      },
     });
   } catch (error) {
     fail(error.message);
