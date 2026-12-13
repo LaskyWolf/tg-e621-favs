@@ -17,13 +17,14 @@ function show(card: Row, props: Partial<ComponentProps<typeof Sheet>> = {}) {
   return { onChoose, sheet: screen.getByRole("article") };
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-const openOther = () => {
-  const other = screen.queryByRole("button", { name: "Other" });
-  if (other?.getAttribute("aria-expanded") === "false") fireEvent.click(other);
+const openMenus = () => {
+  for (const menu of screen.queryAllByRole("button", { expanded: false })) {
+    if (menu.getAttribute("aria-haspopup")) fireEvent.click(menu);
+  }
 };
-/** The card's choice buttons, with the Other menu opened. */
+/** The card's choice buttons, with its menus opened. */
 const choices = () => {
-  openOther();
+  openMenus();
   return [...document.querySelectorAll(".choices button")].map((b) => b.textContent);
 };
 
@@ -60,7 +61,7 @@ describe("Sheet", () => {
 
   it("offers Undo on a favorite, and Favorite again after a skip or an undo", () => {
     show(row(1, "favorited", { matches: [e621("7", { state: "favorited" })] }));
-    expect(choices()).toEqual(["Other", "Undo e621 favorite"]);
+    expect(choices()).toEqual(["…", "Undo e621 favorite"]);
     cleanup();
     show(row(1, "skipped", { matches: [e621("7", { state: "skipped" })] }));
     expect(choices()).toEqual(["Add"]);
@@ -90,7 +91,7 @@ describe("Sheet", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });
     expect(screen.getByText("In your favorites, but is it your picture? The message stays in Telegram until you say")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "Other", "Undo e621 favorite"]);
+    expect(choices()).toEqual(["Add", "Skip", "…", "Undo e621 favorite"]);
     fireEvent.click(button("Add"));  // my picture
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, false);
     fireEvent.click(button("Skip"));  // not my picture
@@ -102,20 +103,37 @@ describe("Sheet", () => {
 
   it("names the post number when two matches share a site", () => {
     show(row(1, "would_favorite", { matches: [e621("7"), e621("8")] }));
-    expect(choices()).toEqual(["Add #7", "Skip #7", "Other", "Favorite on e621 #8", "Skip e621 #8"]);
+    expect(choices()).toEqual(["Add", "Skip", "Other", "Add e621 #8 · 95% similar", "…", "Skip e621 #7", "Skip e621 #8"]);
   });
 
   it("lets a Fur Affinity favorite done by hand be recorded, and blocks FA while the FA window works", () => {
     const card = row(3, "would_favorite", { matches: [fa("70"), e621("8")] });
     show(card, { faPending: true });
-    expect(choices()).toEqual(["Add", "Skip", "Other", "Favorite on FA ↗", "Skip FA", "Did it on FA"]);
-    expect(button("Favorite on FA ↗").disabled).toBe(true);
+    expect(choices()).toEqual(["Add", "Skip", "…", "Skip e621 #8", "Did it on FA", "Skip FA #70"]);
     expect(button("Add").disabled).toBe(false);
+  });
+
+  it("adds the likeliest match on every site at once, and only e621 while the FA window works", () => {
+    const card = row(3, "would_favorite", { matches: [fa("70"), e621("8")] });
+    const { onChoose } = show(card);
+    fireEvent.click(button("Add"));
+    expect(onChoose.mock.calls.map(([, post, site, action]) => [post, site, action]))
+      .toEqual([["8", undefined, "favorite"], ["70", "furaffinity", "favorite"]]);
+    cleanup();
+    const waiting = show(card, { faPending: true });
+    fireEvent.click(button("Add"));
+    expect(waiting.onChoose.mock.calls.map(([, post]) => post)).toEqual(["8"]);
+  });
+
+  it("skips every match of the picture with Skip", () => {
+    const { onChoose } = show(row(3, "would_favorite", { matches: [fa("70"), e621("8")] }));
+    fireEvent.click(button("Skip"));
+    expect(onChoose.mock.calls.map(([, post, , action]) => [post, action])).toEqual([["8", "skip"], ["70", "skip"]]);
   });
 
   it("records Did it on FA with the site", () => {
     const { onChoose } = show(row(3, "would_favorite", { matches: [fa("70")] }));
-    openOther();
+    openMenus();
     fireEvent.click(button("Did it on FA"));
     expect(onChoose).toHaveBeenCalledWith(3, "70", "furaffinity", "done");
     expect(screen.getByRole("link", { name: "Open on Fur Affinity" }).getAttribute("href"))

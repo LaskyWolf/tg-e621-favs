@@ -124,22 +124,46 @@ function WrongButton({ message, m, several, inViewer, small, onWrong }: {
   ) : notMine;
 }
 
-/** One button of a card's choices: `role` says where it goes (Add, Skip or the Other menu). */
+/** One line of a menu on a card. */
 interface Entry {
-  role: "add" | "skip" | "other";
   key: string;
-  /** On the Add and Skip buttons; in the Other menu the longer `full` says which one it is. */
   label: string;
-  full: string;
   title: string;
   disabled?: boolean;
+  /** In the large view, choosing it also opens the next card. */
   next: boolean;
   run: () => void;
 }
 
-/** What a card asks, in three places: Add, Skip, and Other, which holds the rest (undo, a second site's choices).
- * On a match in your favorites that may be another version, Add says "my picture" and Skip "not my picture". With
- * several matches, Add and Skip act on the first one that offers them. */
+/** A button that opens a small list of entries above it; choosing one, Escape or clicking elsewhere closes it. */
+function Menu({ name, label, entries }: { name: string; label?: string; entries: Entry[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="other" role="presentation"
+          onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
+          onKeyDown={(event) => event.key === "Escape" && setOpen(false)}>
+      <button className="pen pen-other" aria-label={label} aria-expanded={open} aria-haspopup="true"
+              onClick={() => setOpen(!open)}>
+        {name}
+      </button>
+      {open && (
+        <span className="other-menu" role="presentation" onClick={() => setOpen(false)}>
+          {entries.map((entry) => (
+            <button key={entry.key} className="pen" disabled={entry.disabled} title={entry.title}
+                    data-next={entry.next ? "" : undefined} onClick={entry.run}>
+              {entry.label}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What a card asks. Add favorites the likeliest match on each site (e621 and Fur Affinity); Skip leaves the picture
+ * out; Other lists the near-identical variants, to add one of them instead; "…" holds the rest (undo, "did it on FA"
+ * when the Fur Affinity window fails, one site's skip, "not my picture"). On a match already in your favorites that may
+ * be another version, Add says "my picture" and Skip "not my picture". */
 function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = false }: {
   message: number;
   matches: Match[];
@@ -149,67 +173,66 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
   /** In the large view, a favorite or skip also opens the next card there. */
   inViewer?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const several = (m: Match) => matches.filter((other) => onFa(other) === onFa(m)).length > 1;
-  const entries: Entry[] = matches.flatMap((m) => {
-    const which = matches.length > 1 ? ` #${m.post}` : "";
-    const asking = Boolean(onWrong) && unconfirmed(m);
-    const found: Entry[] = [];
-    if (onWrong && m.state !== "gone" && asking) {
-      found.push(
-        { role: "add", key: `${m.post}-mine`, label: `Add${which}`, full: `My picture${which}`, next: inViewer,
-          title: "The post is exactly your picture: it counts as saved, and the message is deleted from Telegram",
-          run: () => onWrong(message, m.post, m.site, false) },
-        { role: "skip", key: `${m.post}-notmine`, label: `Skip${which}`, full: `Not my picture${which}`, next: inViewer,
-          title: "The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it",
-          run: () => onWrong(message, m.post, m.site, true) },
-      );
-    } else if (onWrong && inViewer && m.state !== "gone") {
-      found.push({
-        role: "other", key: `${m.post}-wrong`, next: true,
-        label: m.wrong ? `My picture after all${which}` : `Not my picture${which}`,
-        full: m.wrong ? `My picture after all${which}` : `Not my picture${which}`,
+  const asks = (m: Match) => Boolean(onWrong) && unconfirmed(m);
+  const offers = (m: Match, action: Choice) => choicesOf(m).includes(action);
+  const blocked = (m: Match) => faPending && onFa(m);
+  const targets = matches.filter((m, index) => (asks(m) || offers(m, "favorite"))
+    && matches.findIndex((other) => (asks(other) || offers(other, "favorite")) && onFa(other) === onFa(m)) === index);
+  const skippable = matches.filter((m) => asks(m) || offers(m, "skip"));
+  const variants = matches.filter((m) => offers(m, "favorite") && !asks(m) && !targets.includes(m));
+  const site = (m: Match) => (onFa(m) ? "FA" : "e621");
+
+  const add = () => targets.filter((m) => !blocked(m)).forEach((m) => {
+    if (asks(m)) onWrong!(message, m.post, m.site, false);
+    else onChoose(message, m.post, m.site, "favorite");
+  });
+  const skipOne = (m: Match) => (asks(m) ? onWrong!(message, m.post, m.site, true) : onChoose(message, m.post, m.site, "skip"));
+
+  const others: Entry[] = variants.map((m) => ({
+    key: `${m.site ?? "e621"}-${m.post}-variant`, next: inViewer, disabled: blocked(m),
+    label: `Add ${site(m)} #${m.post}${m.score == null ? "" : ` · ${Math.round(m.score * 100)}% similar`}`,
+    title: `Another post that looks like it: adds it to your ${site(m)} favorites instead`,
+    run: () => onChoose(message, m.post, m.site, "favorite"),
+  }));
+  const more: Entry[] = matches.flatMap((m) => {
+    const entries: Entry[] = choicesOf(m).filter((action) => action === "undo" || action === "done").map((action) => {
+      const { label, title } = choiceText(action, m, matches.filter((other) => onFa(other) === onFa(m)).length > 1);
+      return { key: `${m.post}-${action}`, label, title, next: inViewer && action !== "undo",
+               run: () => onChoose(message, m.post, m.site, action) };
+    });
+    if (skippable.length > 1 && skippable.includes(m) && !asks(m)) {
+      entries.push({ key: `${m.post}-skip`, label: `Skip ${site(m)} #${m.post}`, next: inViewer,
+                     title: `Leaves only this ${site(m)} match out`, run: () => skipOne(m) });
+    }
+    if (onWrong && inViewer && m.state !== "gone" && !asks(m)) {
+      entries.push({
+        key: `${m.post}-wrong`, next: true, label: m.wrong ? `My picture after all #${m.post}` : `Not my picture #${m.post}`,
         title: m.wrong ? "It is your picture after all: the match counts again"
           : "The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it",
         run: () => onWrong(message, m.post, m.site, Boolean(!m.wrong)),
       });
     }
-    return found.concat(choicesOf(m).map((action) => {
-      const { label, title } = choiceText(action, m, several(m));
-      const role = asking ? "other" : action === "favorite" ? "add" : action === "skip" ? "skip" : "other";
-      const short = role === "other" ? label : `${role === "add" ? "Add" : "Skip"}${several(m) ? ` #${m.post}` : ""}`;
-      return { role, key: `${m.post}-${action}`, label: short, full: label, title, disabled: faPending && onFa(m),
-               next: inViewer && action !== "undo", run: () => onChoose(message, m.post, m.site, action) };
-    }));
+    return entries;
   });
-  const add = entries.find((entry) => entry.role === "add");
-  const skip = entries.find((entry) => entry.role === "skip");
-  const rest = entries.filter((entry) => entry !== add && entry !== skip);
-  const pen = (entry: Entry, role = "") => (
-    <button key={entry.key} className={`pen ${role}`} disabled={entry.disabled} title={entry.title}
-            data-next={entry.next ? "" : undefined} onClick={entry.run}>
-      {entry.label}
-    </button>
-  );
+  const names = targets.map((m) => `${asks(m) ? "keeps" : "favorites"} ${site(m)} #${m.post}`).join(", ");
 
   return (
     <span className="choices">
-      {add && pen(add, "pen-favorite")}
-      {skip && pen(skip, "pen-skip")}
-      {rest.length > 0 && (
-        <span className="other" role="presentation"
-              onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
-              onKeyDown={(event) => event.key === "Escape" && setOpen(false)}>
-          <button className="pen pen-other" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}>
-            Other
-          </button>
-          {open && (
-            <span className="other-menu" role="presentation" onClick={() => setOpen(false)}>
-              {rest.map((entry) => pen({ ...entry, label: entry.full }))}
-            </span>
-          )}
-        </span>
+      {targets.length > 0 && (
+        <button className="pen pen-favorite" disabled={targets.every(blocked)} data-next={inViewer ? "" : undefined}
+                title={`The likeliest match on each site: ${names}`} onClick={add}>
+          Add
+        </button>
       )}
+      {skippable.length > 0 && (
+        <button className="pen pen-skip" data-next={inViewer ? "" : undefined}
+                title="Leaves this picture out: nothing is favorited and the message is handled like a favorited one"
+                onClick={() => skippable.forEach(skipOne)}>
+          Skip
+        </button>
+      )}
+      {others.length > 0 && <Menu name="Other" entries={others} />}
+      {more.length > 0 && <Menu name="…" label="More options" entries={more} />}
     </span>
   );
 }

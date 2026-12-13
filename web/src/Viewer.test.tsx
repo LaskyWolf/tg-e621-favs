@@ -219,7 +219,7 @@ describe("Viewer", () => {
     fireEvent.click(viewer().getByRole("button", { name: "Add" }));
     expect(onChoose).toHaveBeenLastCalledWith(1, "7", undefined, "favorite");
     expect(mine()).toBe("/full/2");
-    fireEvent.click(viewer().getByRole("button", { name: "Other" }));
+    fireEvent.click(viewer().getByRole("button", { name: "More options" }));
     fireEvent.click(viewer().getByRole("button", { name: "Undo e621 favorite" }));
     expect(onChoose).toHaveBeenLastCalledWith(2, "8", undefined, "undo");
     expect(mine()).toBe("/full/2");
