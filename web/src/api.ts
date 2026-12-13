@@ -188,11 +188,11 @@ export type LikesSite = "bluesky" | "x";
 
 export const start = (
   workers: number,
-  job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" | LikesSite = "messages",
+  job: "everything" | "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" | LikesSite = "messages",
   rule?: AutoRule,
 ) =>
   send("/api/start", {
-    workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
+    workers, everything: job === "everything", misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
     clear: job === "clear", ...(job === "bluesky" || job === "x" ? { likes: job } : {}), ...(rule ? { rule } : {}),
   });
 export const stop = (auto = false) => send("/api/stop", { auto });

@@ -82,6 +82,10 @@ def add_board_routes(app, live, token, port, hub=None):
         """The job /api/start asked for, announced on the page."""
         if data.get("clear") is True:
             return clearing(data.get("limit"))
+        if data.get("everything") is True:
+            live.job = "check"
+            live.notice(f"Started checking the chat and your likes with {workers} at once.")
+            return live.check_everything()
         if data.get("likes") in likes.SITES:
             live.job = "check"
             live.notice(f"Checking your {data['likes']} likes with {workers} at once.")

@@ -26,7 +26,7 @@ describe("Toolbar", () => {
     const fetch = serve({ "/api/": json(state()) });
     show(state(), { workers: 8 });
     fireEvent.click(button("Start check"));
-    expect(sent(fetch, "/api/start")).toEqual([expect.objectContaining({ workers: 8, misses: false })]);
+    expect(sent(fetch, "/api/start")).toEqual([expect.objectContaining({ workers: 8, everything: true, misses: false })]);
     cleanup();
     show(state({ running: true }));
     fireEvent.click(button("Stop"));
@@ -60,16 +60,19 @@ describe("Toolbar", () => {
     expect(button("Check again").disabled).toBe(true);
   });
 
-  it("imports the likes of each site", () => {
+  it("checks each source on its own: the chat, X and Bluesky", () => {
     const fetch = serve({ "/api/": json(state()) });
     show(state());
-    fireEvent.click(button("Import Bluesky likes"));
-    fireEvent.click(button("Import X likes"));
+    fireEvent.click(button("Telegram"));
+    fireEvent.click(button("X"));
+    fireEvent.click(button("Bluesky"));
     expect(sent(fetch, "/api/start")).toEqual([
-      expect.objectContaining({ likes: "bluesky" }), expect.objectContaining({ likes: "x" })]);
+      expect.objectContaining({ everything: false, misses: false }), expect.objectContaining({ likes: "x" }),
+      expect.objectContaining({ likes: "bluesky" })]);
     cleanup();
     show(state({ running: true }));
-    expect(button("Import X likes").disabled).toBe(true);
+    expect(button("X").disabled).toBe(true);
+    expect(button("Telegram").disabled).toBe(true);
   });
 
   it("deletes the finished messages only after asking", () => {

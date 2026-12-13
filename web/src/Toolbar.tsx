@@ -92,9 +92,27 @@ function StartStop({ state, offline, workers, act }: ButtonProps) {
     );
   }
   return (
-    <button className="primary" onClick={() => act(() => start(workers))} disabled={!state || offline}>
+    <button className="primary" onClick={() => act(() => start(workers, "everything"))} disabled={!state || offline}
+            title="Checks the Telegram chat, then your X and Bluesky likes">
       Start check
     </button>
+  );
+}
+
+/** One source on its own: the Telegram chat, then your X and Bluesky likes; their cards join this board under that Type. */
+function Sources({ state, offline, workers, act }: ButtonProps) {
+  const idle = Boolean(state) && !state?.running && !offline;
+  return (
+    <>
+      <button onClick={() => act(() => start(workers))} disabled={!idle}>
+        Telegram
+      </button>
+      {(["x", "bluesky"] as const).map((site) => (
+        <button key={site} onClick={() => act(() => start(workers, site))} disabled={!idle}>
+          {site === "x" ? "X" : "Bluesky"}
+        </button>
+      ))}
+    </>
   );
 }
 
@@ -105,19 +123,6 @@ function CheckAgain({ state, offline, workers, act }: ButtonProps) {
     <button onClick={() => act(() => start(workers, "misses"))} disabled={!state || state.running || offline || misses === 0}>
       Check again{misses > 0 ? ` (${number.format(misses)})` : ""}
     </button>
-  );
-}
-
-/** Checks the posts you liked on Bluesky or X; their cards join this board under that Type. */
-function ImportLikes({ state, offline, workers, act }: ButtonProps) {
-  return (
-    <>
-      {(["bluesky", "x"] as const).map((site) => (
-        <button key={site} onClick={() => act(() => start(workers, site))} disabled={!state || state.running || offline}>
-          Import {site === "x" ? "X" : "Bluesky"} likes
-        </button>
-      ))}
-    </>
   );
 }
 
@@ -175,8 +180,8 @@ export default function Toolbar({ state, offline, workers, onWorkers, act }: Pro
               ))}
             </select>
           </label>
+          <Sources state={state} offline={offline} workers={workers} act={act} />
           <CheckAgain state={state} offline={offline} workers={workers} act={act} />
-          <ImportLikes state={state} offline={offline} workers={workers} act={act} />
           {state && state.to_clear > 0 && <ClearButton state={state} offline={offline} workers={workers} act={act} />}
           <AutoButton state={state} offline={offline} workers={workers} act={act} onAsk={() => setAskingRule(true)} />
         </div>

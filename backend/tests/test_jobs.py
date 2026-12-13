@@ -113,6 +113,33 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
         self.assertIsInstance(log_error.call_args.args[0], KeyError)  # its traceback goes to the log
 
+    async def test_check_everything_checks_the_chat_then_each_site_and_a_stop_ends_it_all(self):
+        order = []
+
+        async def chat():
+            order.append("chat")
+
+        async def site(name):
+            order.append(name)
+
+        self.live.check_all, self.live.import_likes = chat, site
+        await jobs.Jobs.check_everything(self.live)
+        self.assertEqual(order, ["chat", "bluesky", "x"])
+
+        order.clear()
+
+        async def stopped_chat():
+            order.append("chat")
+            asyncio.current_task().cancel()
+            try:
+                await asyncio.sleep(0)
+            except asyncio.CancelledError:
+                pass  # check_all reports a Stop itself and returns
+
+        self.live.check_all = stopped_chat
+        await jobs.Jobs.check_everything(self.live)
+        self.assertEqual(order, ["chat"])
+
     async def test_check_all_checks_the_videos_after_the_new_messages_but_not_after_a_stop(self):
         order = []
 

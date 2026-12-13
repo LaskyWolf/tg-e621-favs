@@ -42,6 +42,15 @@ class Jobs:
         if not asyncio.current_task().cancelling():  # run() reports a Stop itself and returns
             await self.check_videos()
 
+    async def check_everything(self):
+        """The Telegram chat, then your Bluesky and X likes. A Stop ends the whole run; a site that can't be read says
+        why on the page and the next one still runs."""
+        await self.check_all()
+        for site in likes.SITES:
+            if asyncio.current_task().cancelling():
+                return
+            await self.import_likes(site)
+
     async def run(self):
         try:
             await self.reconnect()
