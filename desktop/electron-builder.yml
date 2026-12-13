@@ -8,6 +8,7 @@ files:
   - main.cjs
   - app.cjs
   - backend.cjs
+  - updater.cjs
   - build-resources/icon.png
   - from: ../fa-browser
     to: fa-browser

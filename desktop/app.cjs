@@ -1,7 +1,9 @@
 const { app, BrowserWindow, dialog, shell } = require("electron");
+const { spawn } = require("node:child_process");
 const { mkdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { startBackend, stopBackend } = require("./backend.cjs");
+const { download, findUpdate } = require("./updater.cjs");
 
 app.setName("TelegramLikeBot");
 
@@ -44,6 +46,31 @@ function openWindow(url) {
     external(target);
   });
   void window.loadURL(url);
+}
+
+// Asks once at start whether a newer release exists; TLB_NO_UPDATE_CHECK=1 turns it off.
+async function offerUpdate() {
+  if (!app.isPackaged || process.env.TLB_NO_UPDATE_CHECK) return;
+  try {
+    const update = await findUpdate(app.getVersion());
+    if (!update) return;
+    const windows = process.platform === "win32" && update.installer;
+    const { response } = await dialog.showMessageBox({
+      type: "info", title: "Update available", buttons: [windows ? "Update now" : "Open the download page", "Later"],
+      defaultId: 0, cancelId: 1,
+      message: `Telegram Like bot ${update.version} is available.`,
+      detail: windows ? "It downloads, then the app restarts to install it. Your data stays."
+        : "Download the new file there and install it over this one. Your data stays.",
+    });
+    if (response !== 0) return;
+    if (!windows) return void shell.openExternal(update.page);
+    const installer = await download(update.installer, app.getPath("temp"));
+    spawn(installer, [], { detached: true, stdio: "ignore" }).unref();
+    app.quit();
+  } catch (error) {
+    console.error(`[developer] Update check failed: ${error.message}`);
+    if (error.message.includes("checksum") || error.message.includes("download")) dialog.showErrorBox("Update failed", error.message);
+  }
 }
 
 async function run() {
@@ -90,6 +117,7 @@ async function run() {
   });
   app.on("window-all-closed", () => app.quit());
   openWindow(backend.url);
+  void offerUpdate();
 }
 
 run().catch((error) => {

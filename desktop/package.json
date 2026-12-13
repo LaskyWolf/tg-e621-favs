@@ -9,7 +9,7 @@
   "scripts": {
     "postinstall": "install-electron",
     "start": "electron .",
-    "test": "node --test backend.test.cjs",
+    "test": "node --test backend.test.cjs updater.test.cjs",
     "dist:win": "electron-builder --win",
     "dist:linux": "electron-builder --linux"
   },

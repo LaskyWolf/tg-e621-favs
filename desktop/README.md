@@ -13,6 +13,13 @@ and stops the backend when the window closes. The backend also starts this same 
 
 Both files are attached to each [release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest). The **Desktop** workflow builds them.
 
+## Updates
+
+At start the installed app asks GitHub once for the latest release (nothing about you is sent). When a newer one exists it
+shows a dialog. On Windows, **Update now** downloads the installer, checks its SHA-256 against the release, runs it and
+restarts the app. On Linux the dialog opens the release page, because a Flatpak can't install over itself.
+Set `TLB_NO_UPDATE_CHECK=1` to turn the check off.
+
 `ffmpeg` is optional and is not bundled. Without it, videos are searched by Telegram's preview picture only.
 Install it with your package manager or `winget install Gyan.FFmpeg` to also search a frame of each video.
 
