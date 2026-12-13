@@ -90,11 +90,10 @@ describe("Sheet", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });
     expect(screen.getByText("In your favorites, but is it your picture? The message stays in Telegram until you say")).toBeTruthy();
-    openOther();
-    fireEvent.click(button("My picture"));
+    expect(choices()).toEqual(["Add", "Skip", "Other", "Undo e621 favorite"]);
+    fireEvent.click(button("Add"));  // my picture
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, false);
-    openOther();
-    fireEvent.click(button("Not my picture"));
+    fireEvent.click(button("Skip"));  // not my picture
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited", probable: true, mine: true })] }), { onWrong });
