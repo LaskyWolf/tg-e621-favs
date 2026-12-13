@@ -22,6 +22,9 @@ export interface Match {
   /** The Fur Affinity submission's views and favorites, when the automatic rule read them. */
   views?: number;
   faves?: number;
+  /** The post was already in your favorites when checked, but the match may be another picture (a probable match,
+   * or a video's frame), so it waits for you instead of counting as saved. */
+  in_favorites?: boolean;
 }
 
 /** Where an image found nowhere but X is on X. */

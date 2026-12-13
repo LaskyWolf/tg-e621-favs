@@ -543,6 +543,61 @@ class Flow(unittest.TestCase):
         self.go(handler, [message(1)], apply=False)
         self.assertEqual(self.outcomes(), ["already"])
 
+    def already_favorited(self, match="exact", distance=0.95):
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                return httpx.Response(200, json=fluffle(match=match, distance=distance))
+            if request.url.path == "/posts.json":
+                return httpx.Response(200, json=[e621_post(7, favorited=True, score=900)])
+            return self.found(request)
+        return handler
+
+    def test_a_probable_match_already_in_favorites_waits_for_you_and_keeps_its_message(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        for auto in (False, True):
+            self.go(self.already_favorited(match="probable", distance=0.88), [message(1)], apply=False, auto=auto,
+                    remember=False, delete=delete)
+            self.assertEqual(self.outcomes(), ["would_favorite"])
+            self.assertTrue(self.rows[0]["matches"][0]["in_favorites"])
+        self.assertEqual((deleted, self.favorites()), ([], []))
+
+    def test_a_video_already_in_favorites_waits_for_you(self):
+        async def download_media(_, thumb=None):
+            return jpeg()
+
+        video = SimpleNamespace(id=1, date=None, media=None, download_media=download_media,
+                                get_entities_text=lambda: [],
+                                file=SimpleNamespace(mime_type="video/mp4", size=10, duration=4))
+        self.go(self.already_favorited(), [video], apply=False, auto=True)
+        self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["in_favorites"]), (["would_favorite"], True))
+
+    def test_a_sure_copy_of_a_post_is_already_saved_even_when_a_probable_one_came_first(self):
+        deleted = []
+
+        async def delete(number):
+            deleted.append(number)
+
+        searched = []
+
+        def handler(request):
+            if request.url.host == "api.fluffle.xyz":
+                searched.append(request)
+                first = len(searched) == 1  # message 1 finds the post only probably, message 2 surely
+                return httpx.Response(200, json=fluffle(match="probable" if first else "exact",
+                                                        distance=0.88 if first else 0.97))
+            if request.url.path == "/posts.json":
+                return httpx.Response(200, json=[e621_post(7, favorited=True)])
+            return self.found(request)
+
+        self.go(handler, [message(1), message(2)], apply=False, workers=1, remember=False, delete=delete)
+        states = {row["message"]: row["matches"][0]["state"] for row in self.rows}
+        self.assertEqual(states, {1: "would_favorite", 2: "already"})
+        self.assertEqual(deleted, [2])
+
     def test_every_result_is_written_to_the_results_file(self):
         self.go(self.found, [message(1)])
         row = json.loads(self.results.read_text())

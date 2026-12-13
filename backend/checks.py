@@ -10,7 +10,7 @@ from e621 import E621, E621Account
 from furaffinity import SITE as FA_SITE
 from furaffinity import Unavailable
 from lookup import look_up
-from outcomes import auto_match, decided_again, done_with, fa_liked, in_e621_favorites, outcome_of
+from outcomes import auto_match, check_already, decided_again, done_with, fa_liked, in_e621_favorites, outcome_of
 from searches import SauceNAO
 from services import FAILURES, LimitReached
 from storage import DEFAULT
@@ -99,10 +99,13 @@ class Decider:
             if key not in self.asked:
                 self.asked[key] = asyncio.ensure_future(self.decide(item, source))
                 await self.asked[key]
+                check_already(item, source)
                 continue
             first = await self.asked[key]
             item.update({name: first[name] for name in ("post_score", "views", "faves") if name in first})
-            item["state"] = decided_again(first["state"])
+            # The first message's match may wait for you while this one is sure to be the picture.
+            item["state"] = decided_again("already" if first.get("in_favorites") else first["state"])
+            check_already(item, source)
 
     async def decide(self, item, source=None):
         if state := self.refused.get((item.get("site"), item["post"])):

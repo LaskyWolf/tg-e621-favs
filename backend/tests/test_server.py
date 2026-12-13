@@ -809,6 +809,18 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({m: self.live.rows[m]["matches"][0]["state"] for m in (40, 41, 42)},
                          {40: "would_favorite", 41: "would_favorite", 42: "favorited"})
 
+    async def test_auto_favoriting_leaves_a_match_that_may_be_another_picture_waiting_when_its_post_is_saved(self):
+        self.live.e621_posts = {post: {"favorited": True, "score": 900} for post in ("50", "51", "52")}
+        for message, trusted, in_favorites in ((50, False, False), (51, False, True), (52, True, False)):
+            self.live.put({"message": message, "date": None, "apply": False, "outcome": "would_favorite",
+                           "source": "photo", "images": [], "closest": None, "missed": 0, "notes": [],
+                           "matches": [{"post": str(message), "via": "fluffle", "score": 0.88, "trusted": trusted,
+                                        "state": "would_favorite", **({"in_favorites": True} if in_favorites else {})}]})
+        await self.live.auto_favorite()
+        self.assertEqual({m: self.live.rows[m]["matches"][0]["state"] for m in (50, 51, 52)},
+                         {50: "would_favorite", 51: "would_favorite", 52: "already"})
+        self.assertEqual(self.live.calls, [("posts", ("50", "52"))])  # 51 was found in your favorites already
+
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
         self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}
         for message, post in ((40, "40"), (41, "41"), (42, "42")):
