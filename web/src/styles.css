@@ -1757,3 +1757,17 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
 .chips-tabs .dot-undone,
 .chips-tabs .dot-skipped,
 .chips-tabs .dot-kept { box-shadow: inset 0 0 0 2px #c3c7cd; }
+
+/* All is a card like the old counters: the label small above, the number large below; still a button. */
+.chips-tabs button.tab-all {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 140px;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.chips-tabs button.tab-all strong { font-size: 22px; line-height: 1.2; }
+.tab-row:first-child { align-items: center; }

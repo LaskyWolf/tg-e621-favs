@@ -39,7 +39,7 @@ function Tabs({ counts, filter, searched, onFilter }: Pick<Props, "counts" | "fi
           {row.filter(shows).map((f) => (
             <button
               key={f}
-              className={filter === f && !searched ? "on" : ""}
+              className={`${f === "all" ? "tab-all " : ""}${filter === f && !searched ? "on" : ""}`.trim()}
               aria-pressed={filter === f && !searched}
               onClick={() => onFilter(f)}
             >
