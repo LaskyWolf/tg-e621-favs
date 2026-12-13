@@ -62,7 +62,7 @@ const PROFILE = `[...document.querySelectorAll("nav a")].map((link) => link.getA
 // The first link of a post that ends at its number is the post itself, not a quote or a photo inside it.
 const LIKED = `[...document.querySelectorAll("article")].map((article) =>
   [...article.querySelectorAll("a")].map((link) => link.getAttribute("href")).find((href) => /^\\/[^/]+\\/status\\/\\d+$/.test(href ?? "")))`;
-const MOST_LIKES = 5000;
+const MOST_LIKES = Number(process.env.TLB_X_LIKES_MAX) || 5000; // the variable lets a test read only a few
 const STILL_ROUNDS = 8; // scrolls that bring nothing new before the end of the list is taken to be reached
 
 async function open(contents, url) {
