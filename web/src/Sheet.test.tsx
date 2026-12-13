@@ -70,16 +70,16 @@ describe("Sheet", () => {
     expect(choices()).toEqual([]);
   });
 
-  it("lets you say a match isn't your picture, and take it back, from the card's footer", () => {
+  it("lets you say a match isn't your picture, and take it back, under the pictures", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7")] }), { onWrong });
-    expect(choices()).toEqual(["Add", "Skip"]);  // the choices keep their place
+    expect(choices()).toEqual(["Add", "Skip", "Not my picture"]);
     fireEvent.click(button("Not my picture"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
     expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip"]);  // you may still like the post
+    expect(choices()).toEqual(["Add", "Skip", "My picture after all"]);  // you may still like the post
     fireEvent.click(button("My picture after all"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
     cleanup();

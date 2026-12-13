@@ -98,26 +98,23 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
 
 /** "Not my picture" on a match, or "My picture after all" on one you said isn't. A match in your favorites that may be
  * another version asks with Add and Skip instead (see Choices). */
-function WrongButton({ message, m, several, inViewer, small, onWrong }: {
+function WrongButton({ message, m, several, inViewer, onWrong }: {
   message: number;
   m: Match;
   several: boolean;
   inViewer: boolean;
-  /** In the card's footer, small like Keep. */
-  small: boolean;
   onWrong: OnWrong;
 }) {
   const which = several ? ` #${m.post}` : "";
-  const size = small ? " pen-keep" : "";
   const notMine = (
-    <button className={`pen pen-wrong${size}`}
+    <button className="pen pen-wrong"
             title="The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it"
             data-next={inViewer ? "" : undefined} onClick={() => onWrong(message, m.post, m.site, true)}>
       Not my picture{which}
     </button>
   );
   return m.wrong ? (
-    <button className={`pen pen-wrong${size}`} title="It is your picture after all: the match counts again"
+    <button className="pen pen-wrong" title="It is your picture after all: the match counts again"
             onClick={() => onWrong(message, m.post, m.site, false)}>
       My picture after all{which}
     </button>
@@ -204,16 +201,9 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
       entries.push({ key: `${m.post}-skip`, label: `Skip ${site(m)} #${m.post}`, next: inViewer,
                      title: `Leaves only this ${site(m)} match out`, run: () => skipOne(m) });
     }
-    if (onWrong && inViewer && m.state !== "gone" && !asks(m)) {
-      entries.push({
-        key: `${m.post}-wrong`, next: true, label: m.wrong ? `My picture after all #${m.post}` : `Not my picture #${m.post}`,
-        title: m.wrong ? "It is your picture after all: the match counts again"
-          : "The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it",
-        run: () => onWrong(message, m.post, m.site, Boolean(!m.wrong)),
-      });
-    }
     return entries;
   });
+  const wrong = onWrong ? matches.filter((m) => m.state !== "gone" && !asks(m)) : [];
   const names = targets.map((m) => `${asks(m) ? "keeps" : "favorites"} ${site(m)} #${m.post}`).join(", ");
 
   return (
@@ -231,6 +221,10 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
           Skip
         </button>
       )}
+      {wrong.map((m) => (
+        <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m} several={matches.length > 1}
+                     inViewer={inViewer} onWrong={onWrong!} />
+      ))}
       {others.length > 0 && <Menu name="Other" entries={others} />}
       {more.length > 0 && <Menu name="…" label="More options" entries={more} />}
     </span>
@@ -260,7 +254,7 @@ function deletable(row: Row) {
   return row.deleted || row.kept || (isMoving(row) && !row.duplicate?.same) ? undefined : row.duplicate;
 }
 
-function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle, onDelete, onKeep, onWrong, onLike }: {
+function Foot({ row, found: { main, tweet }, leftOut, picking, onToggle, onDelete, onKeep, onLike }: {
   row: Row;
   found: Found;
   leftOut: boolean;
@@ -268,7 +262,6 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
   onToggle?: (message: number) => void;
   onDelete?: (message: number, original: number, same: boolean) => void;
   onKeep?: (message: number, kept: boolean) => void;
-  onWrong?: OnWrong;
   onLike?: (message: number, url: string, liked: boolean) => void;
 }) {
   const duplicate = deletable(row);
@@ -287,10 +280,6 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
           Delete from Telegram
         </button>
       )}
-      {onWrong && !picking && !row.deleted && !row.kept && matches.filter((m) => m.state !== "gone" && !unconfirmed(m)).map((m) => (
-        <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={row.message} m={m}
-                     several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
-      ))}
       {onLike && tweet && !picking && <LikeButton message={row.message} tweet={tweet} onLike={onLike} />}
       {onKeep && !picking && !row.deleted && !row.liked_on && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
@@ -417,7 +406,7 @@ function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut =
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
              onCompare={row.images.length ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
-            onKeep={onKeep} onWrong={onWrong} onLike={onLike} />
+            onKeep={onKeep} onLike={onLike} />
     </article>
   );
 }
