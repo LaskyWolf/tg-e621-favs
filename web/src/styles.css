@@ -1790,7 +1790,8 @@ option:checked {
   width: 36px;
   height: 36px;
   padding: 0;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   background: none;
   border-color: transparent;
 }
@@ -1807,7 +1808,7 @@ option:checked {
   font-size: 13px;
   font-weight: 600;
 }
-svg.chat-icon { padding: 6px; }
+svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-radius: 0; }
 .rail .rail-icons .dot {
   position: absolute;
   right: 3px;
