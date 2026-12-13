@@ -57,3 +57,22 @@ class SignedIn(unittest.TestCase):
             self.cookies(folder, [("lang", ".x.com"), ("auth_token", ".example.com")])
             self.assertFalse(x_window.signed_in([folder]))
             self.assertFalse(x_window.signed_in([folder + "/missing"]))
+
+
+class LikedTweets(unittest.IsolatedAsyncioTestCase):
+    async def read(self, script):
+        with mock.patch.dict(os.environ, {"TLB_X_COMMAND": json.dumps([sys.executable, "-c", script])}):
+            return [tweet async for tweet in x_window.liked_tweets()]
+
+    async def test_hands_over_tweets_as_the_window_finds_them(self):
+        script = ("import json\nprint(json.dumps({'tweets': ['1', '2']}))\nprint(json.dumps({'tweets': ['3', 'x']}))\n"
+                  "print(json.dumps({'state': 'likes_done'}))")
+        self.assertEqual(await self.read(script), ["1", "2", "3"])
+
+    async def test_a_window_that_ends_without_finishing_says_so(self):
+        with self.assertRaisesRegex(x_window.Unavailable, "closed before"):
+            await self.read("import json; print(json.dumps({'tweets': ['1']}))")
+
+    async def test_the_windows_own_error_is_passed_on(self):
+        with self.assertRaisesRegex(x_window.Unavailable, "Sign in to X first"):
+            await self.read("import json; print(json.dumps({'error': 'Sign in to X first'}))")

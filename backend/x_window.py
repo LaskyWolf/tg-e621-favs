@@ -78,16 +78,36 @@ async def like_in_window(tweet, action="like"):
 
 
 async def liked_tweets():
-    """The numbers of the tweets on your Likes page, newest first, read by scrolling it in the X window."""
-    output = await open_window("0", "likes", LIKES_TIMEOUT)
+    """Yields the numbers of the tweets on your Likes page, newest first, as the X window scrolls it. Stopping
+    the iteration closes the window."""
     try:
-        result = json.loads(output) if output is not None else {}
-    except ValueError:
-        result = {}
-    if isinstance(result, dict) and isinstance(result.get("tweets"), list):
-        return [tweet for tweet in result["tweets"] if isinstance(tweet, str) and tweet.isdigit()]
-    raise Unavailable(result.get("error") if isinstance(result, dict) and isinstance(result.get("error"), str)
-                      else "The X window stopped before it read your likes.")
+        process = await asyncio.create_subprocess_exec(
+            *window_command(), "0", "likes", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError as error:
+        raise Unavailable("The X window is unavailable. Run npm ci --prefix fa-browser, then try again.") from error
+    finished = False
+    try:
+        async with asyncio.timeout(LIKES_TIMEOUT):
+            async for line in process.stdout:
+                try:
+                    result = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(result, dict):
+                    continue
+                if isinstance(result.get("error"), str):
+                    raise Unavailable(result["error"])
+                for tweet in result.get("tweets") or []:
+                    if isinstance(tweet, str) and tweet.isdigit():
+                        yield tweet
+                finished = finished or result.get("state") == "likes_done"
+    finally:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):  # it closed on its own in the meantime
+                process.kill()
+        await process.wait()
+    if not finished:
+        raise Unavailable("The X window closed before it read all your likes. Import again to continue.")
 
 
 async def sign_in():

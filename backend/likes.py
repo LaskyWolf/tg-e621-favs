@@ -41,6 +41,8 @@ async def liked_posts(live, site):
             yield Liked("bluesky", link, date, images)
     else:
         now = datetime.now(UTC)
-        for place, tweet in enumerate(await x_window.liked_tweets()):
+        place = 0
+        async for tweet in x_window.liked_tweets():
             # X doesn't say when a like was made: the import's own time, in X's order, keeps the order.
             yield Liked("x", f"https://x.com/i/status/{tweet}", now - timedelta(seconds=place))
+            place += 1

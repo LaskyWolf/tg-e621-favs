@@ -1526,12 +1526,51 @@ option:checked {
     transition: none;
   }
 }
+/* A push pin in the colour of the card's outcome, seen from slightly above: a glossy dome on a flared base that
+   throws a shadow on the paper. */
+.sheet::before,
+.sheet::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  pointer-events: none;
+}
 .sheet::before {
-  background: radial-gradient(circle at 35% 30%, #ddd, #8a8d94 60%, #4a4d54);
-  width: 14px;
-  height: 14px;
-  top: -12px;
-  margin-left: -7px;
+  --pin-color: var(--edge, var(--red));
+  top: -7px;
+  width: 28px;
+  height: 13px;
+  margin-left: -14px;
+  border-radius: 50% / 46%;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--pin-color) 45%, black) 0%,
+    color-mix(in srgb, var(--pin-color) 80%, white) 28%,
+    color-mix(in srgb, var(--pin-color) 55%, white) 42%,
+    var(--pin-color) 62%,
+    color-mix(in srgb, var(--pin-color) 40%, black) 100%);
+  box-shadow:
+    inset 0 -3px 3px rgba(0, 0, 0, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.4),
+    0 0 0 1px color-mix(in srgb, var(--pin-color) 35%, black),
+    4px 8px 5px rgba(0, 0, 0, 0.45),
+    1px 3px 2px rgba(0, 0, 0, 0.5);
+}
+.sheet::after {
+  --pin-color: var(--edge, var(--red));
+  top: -22px;
+  width: 20px;
+  height: 20px;
+  margin-left: -10px;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 34% 26% at 32% 24%, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0)),
+    radial-gradient(circle at 70% 82%, color-mix(in srgb, var(--pin-color) 60%, white) 0, rgba(255, 255, 255, 0) 38%),
+    radial-gradient(circle at 42% 38%, color-mix(in srgb, var(--pin-color) 72%, white) 0, var(--pin-color) 48%,
+      color-mix(in srgb, var(--pin-color) 45%, black) 100%);
+  box-shadow:
+    inset -2px -3px 4px rgba(0, 0, 0, 0.4),
+    0 0 0 1px color-mix(in srgb, var(--pin-color) 35%, black),
+    0 3px 3px rgba(0, 0, 0, 0.35);
 }
 .grid {
   grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));

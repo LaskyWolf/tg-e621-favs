@@ -71,8 +71,8 @@ async function open(contents, url) {
   });
 }
 
-/** Scrolls the Likes page and gathers the tweet numbers X shows; X keeps only the nearby ones on the page. */
-async function collectLikes(window) {
+/** Scrolls the Likes page and hands the tweet numbers X shows to `emit`; X keeps only the nearby ones on the page. */
+async function collectLikes(window, emit) {
   const contents = window.webContents;
   const read = (code) => contents.executeJavaScriptInIsolatedWorld(1001, [{ code }]);
   await open(contents, "https://x.com/home");
@@ -88,21 +88,29 @@ async function collectLikes(window) {
   while (!window.isDestroyed() && still < STILL_ROUNDS && found.size < MOST_LIKES) {
     await wait(1200);
     const before = found.size;
+    const fresh = [];
     for (const href of await read(LIKED).catch(() => [])) {
       const number = /\/status\/(\d+)/.exec(href ?? "")?.[1];
-      if (number) found.add(number);
+      if (number && !found.has(number)) {
+        found.add(number);
+        fresh.push(number);
+      }
     }
+    if (fresh.length) emit(fresh);
     still = found.size === before ? still + 1 : 0;
     await read("window.scrollBy(0, window.innerHeight * 0.9)").catch(() => {});
   }
-  return [...found];
 }
 
 async function run() {
   if (!/^\d+$/.test(tweet ?? "") || !["like", "unlike", "login", "likes"].includes(action)) throw new Error("Invalid X action.");
   const window = lockedWindow();
   if (action === "login") return signIn(window);
-  if (action === "likes") return { tweets: await collectLikes(window) };
+  if (action === "likes") {
+    // One line per scroll that found new tweets, so the program can check them while the window keeps going.
+    await collectLikes(window, (tweets) => process.stdout.write(`${JSON.stringify({ tweets })}\n`));
+    return "likes_done";
+  }
   const contents = window.webContents;
   await contents.loadURL(post).catch((error) => {
     if (error.code !== "ERR_ABORTED") throw error;
