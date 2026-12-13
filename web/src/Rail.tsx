@@ -18,26 +18,40 @@ interface Props {
   connecting?: "x" | "fa" | null;
 }
 
+interface Account {
+  key: string;
+  name: string;
+  tile: string;
+  text: string;
+  signedIn: boolean;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
 function Accounts({ hub, onBluesky, onX, onFa, connecting }: Pick<Props, "hub" | "onBluesky" | "onX" | "onFa" | "connecting">) {
+  const accounts: Account[] = [
+    { key: "bluesky", name: "Bluesky", tile: "B", signedIn: Boolean(hub.bluesky), onClick: onBluesky,
+      text: hub.bluesky ? `@${hub.bluesky}` : "Connect" },
+    { key: "fa", name: "Fur Affinity", tile: "FA", signedIn: Boolean(hub.fa), onClick: onFa, disabled: connecting === "fa",
+      text: connecting === "fa" ? "Sign in in the window…" : hub.fa ? "Signed in" : "Sign in" },
+    { key: "x", name: "X", tile: "X", signedIn: Boolean(hub.x), onClick: onX, disabled: connecting === "x",
+      text: connecting === "x" ? "Sign in in the window…" : hub.x ? "Signed in" : "Sign in" },
+  ];
   return (
     <section>
       <h2>Accounts</h2>
-      <ul>
-        <li>
-          <button onClick={onBluesky}>
-            Bluesky<small>{hub.bluesky ? `@${hub.bluesky}` : "Connect"}</small>
-          </button>
-        </li>
-        <li>
-          <button onClick={onFa} disabled={connecting === "fa"}>
-            Fur Affinity<small>{connecting === "fa" ? "Sign in in the window…" : hub.fa ? "Signed in" : "Sign in"}</small>
-          </button>
-        </li>
-        <li>
-          <button onClick={onX} disabled={connecting === "x"}>
-            X<small>{connecting === "x" ? "Sign in in the window…" : hub.x ? "Signed in" : "Sign in"}</small>
-          </button>
-        </li>
+      <ul className="accounts">
+        {accounts.map((account) => (
+          <li key={account.key}>
+            <button onClick={account.onClick} disabled={account.disabled}>
+              <span className={`tile tile-${account.key}`} aria-hidden="true">{account.tile}</span>
+              <span className="account-text">
+                {account.name}<small>{account.text}</small>
+              </span>
+              {account.signedIn && <span className="pill" aria-hidden="true">On</span>}
+            </button>
+          </li>
+        ))}
       </ul>
     </section>
   );
@@ -47,7 +61,7 @@ function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, on
   return (
     <>
       <section>
-        <h2>Chats</h2>
+        <h2>Telegram chats:</h2>
         <ul>
           {hub.chats.map((chat) => (
             <li key={String(chat.id)}>

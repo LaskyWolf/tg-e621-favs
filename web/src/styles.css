@@ -1746,3 +1746,39 @@ option:checked {
   background: #1d1b19;
   border-color: var(--line);
 }
+
+.rail .accounts { gap: var(--space-2); }
+.rail .accounts li button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--chrome-hover);
+  border: 1px solid var(--chrome-line, rgba(255, 255, 255, 0.09));
+  overflow: visible;
+}
+.rail .accounts .account-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rail .tile {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+}
+.rail .tile-bluesky { background: #1a73e8; }
+.rail .tile-fa { background: #c4552d; }
+.rail .tile-x { background: #000; box-shadow: inset 0 0 0 1px #555; }
+[data-platform="windows"] .rail .tile { border-radius: 50%; }
+.rail .pill {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: rgba(63, 185, 80, 0.16);
+  color: #5fd37a;
+}
+[data-platform="windows"] .rail .pill { border-radius: 999px; }
