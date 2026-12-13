@@ -1,35 +1,12 @@
-import type { Outcome, State } from "./api";
-import { outcomeLabel } from "./SheetLines";
+import type { State } from "./api";
 import { number } from "./view";
 
-const counterOrder: Outcome[] = ["would_favorite", "favorited", "already", "twitter", "no_match", "downloaded", "failed"];
-
-function Counters({ state }: { state: State | null }) {
+function Sauce({ state }: { state: State | null }) {
   return (
-    <section className="counters" aria-label="Totals">
-      <div className="counter">
-        <span>{state?.chat || "Chat"}</span>
-        <strong>{state?.total == null ? "–" : number.format(state.total)}</strong>
-      </div>
-      {counterOrder.map((key) => (
-        <div className="counter" key={key}>
-          <span>
-            <i className={`dot dot-${key}`} aria-hidden="true" />
-            {outcomeLabel[key]}
-          </span>
-          <strong>{state ? number.format(state.counts[key]) : "–"}</strong>
-        </div>
-      ))}
-      <div className="counter counter-sauce">
-        <span>SauceNAO today</span>
-        {state?.sauce.off ? (
-          <strong className="small">{state.sauce.off}</strong>
-        ) : (
-          <strong>
-            {state?.sauce.remaining ?? "–"} <small>of 100 left</small>
-          </strong>
-        )}
-      </div>
+    <section className="sauce" aria-label="Totals">
+      SauceNAO today:{" "}
+      {state?.sauce.off ? <strong>{state.sauce.off}</strong>
+        : <strong>{state?.sauce.remaining ?? "–"} <small>of 100 left</small></strong>}
     </section>
   );
 }
@@ -63,11 +40,11 @@ function Progress({ total, done }: { total: number | null; done: number | null }
   );
 }
 
-/** The chat's counts by outcome and how far the check got. */
+/** How far the check got, and what is left of the SauceNAO searches. */
 export default function Totals({ state }: { state: State | null }) {
   return (
     <>
-      <Counters state={state} />
+      <Sauce state={state} />
       <Progress total={state?.total ?? null} done={state?.done ?? null} />
     </>
   );

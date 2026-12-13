@@ -17,7 +17,7 @@ function show(over: Partial<Parameters<typeof FilterBar>[0]> = {}) {
   return props;
 }
 const tabNames = () =>
-  screen.getAllByRole("button").filter((b) => b.hasAttribute("aria-pressed")).map((b) => b.textContent);
+  screen.getAllByRole("button").filter((b) => b.hasAttribute("aria-pressed")).map((b) => b.querySelector("strong") ? b.textContent!.replace(/\d+$|–$/, "") : b.textContent);
 
 afterEach(cleanup);
 
@@ -27,10 +27,16 @@ describe("FilterBar", () => {
     expect(tabNames()).toEqual(["All", "To review", "Manual review"]);
   });
 
+  it("shows how many cards each tab holds, the outcomes of a tab added up", () => {
+    show({ counts: state({}, { would_favorite: 2, favorited: 5, already: 3, no_match: 1, twitter: 4 }).counts });
+    const count = (name: RegExp) => screen.getByRole("button", { name }).querySelector("strong")!.textContent;
+    expect([count(/^All/), count(/^To review/), count(/^Favorited/), count(/^Manual review/)]).toEqual(["15", "2", "8", "5"]);
+  });
+
   it("keeps the open tab even when it has no cards left", () => {
     show({ filter: "skipped" });
     expect(tabNames()).toEqual(["All", "To review", "Manual review", "Skipped"]);
-    expect(screen.getByRole("button", { name: "Skipped" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /^Skipped/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("shows only All before the counts arrive", () => {
@@ -40,12 +46,12 @@ describe("FilterBar", () => {
 
   it("marks no tab while a search is shown", () => {
     show({ searched: "12" });
-    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /^All/ }).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("passes on a tab, an order, a type and a search", () => {
     const props = show({ query: "#12" });
-    fireEvent.click(screen.getByRole("button", { name: "To review" }));
+    fireEvent.click(screen.getByRole("button", { name: /^To review/ }));
     expect(props.onFilter).toHaveBeenCalledWith("would_favorite");
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "newest" } });
     expect(props.onSort).toHaveBeenCalledWith("newest");

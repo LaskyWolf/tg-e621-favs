@@ -16,7 +16,7 @@ function program(board: State, routes: Parameters<typeof serve>[0] = {}) {
   return serve({ ...routes, "/api/state": () => json(board), "/api/rows": routes["/api/rows"] ?? tabRows });
 }
 const sheets = () => screen.queryAllByRole("article").map((sheet) => sheet.getAttribute("aria-label"));
-const tab = (name: string) => screen.getByRole("button", { name });
+const tab = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
 const choose = (message: number, name: string) =>
   fireEvent.click(within(screen.getByRole("article", { name: new RegExp(`^Message ${message}:`) })).getByRole("button", { name }));
 
@@ -93,9 +93,8 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByText("Fluffle is slow")).toBeTruthy();
     const totals = screen.getByRole("region", { name: "Totals" });
-    expect(within(totals).getByText("Art")).toBeTruthy();
-    expect(within(totals).getByText((1234).toLocaleString())).toBeTruthy();
     expect(within(totals).getByText("No key")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Favorited/ }).textContent).toContain((1234).toLocaleString());
     expect(screen.getByRole("progressbar", { name: "Messages checked" }).getAttribute("aria-valuenow")).toBe("25");
     expect(screen.getByText(`Showing the newest 1 of ${(3000).toLocaleString()} checked messages`, { exact: false }))
       .toBeTruthy();

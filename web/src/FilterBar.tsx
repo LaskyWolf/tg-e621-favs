@@ -1,5 +1,5 @@
 import type { Counts, Kind, Sort } from "./api";
-import { filters, kinds, sorts, tabs, type Filter } from "./view";
+import { filters, kinds, number, sorts, tabs, type Filter } from "./view";
 
 interface Props {
   counts: Counts | undefined;
@@ -15,7 +15,11 @@ interface Props {
   onSearch: (query: string) => void;
 }
 
-/** The tabs with cards in them, plus the open one. */
+/** How many cards a tab holds: its outcomes added up, or every card in All. */
+const countOf = (counts: Counts | undefined, f: Filter) =>
+  counts ? (f === "all" ? Object.values(counts) : tabs[f].outcomes.map((o) => counts[o])).reduce((a, b) => a + b, 0) : null;
+
+/** The tabs with cards in them, plus the open one. Each one shows how many cards it holds. */
 function Tabs({ counts, filter, searched, onFilter }: Pick<Props, "counts" | "filter" | "searched" | "onFilter">) {
   const shown = filters.filter(
     (f) => f === "all" || f === filter || tabs[f].outcomes.some((o) => (counts?.[o] ?? 0) > 0),
@@ -29,7 +33,9 @@ function Tabs({ counts, filter, searched, onFilter }: Pick<Props, "counts" | "fi
           aria-pressed={filter === f && !searched}
           onClick={() => onFilter(f)}
         >
+          {f !== "all" && <i className={`dot dot-${tabs[f].outcomes[0]}`} aria-hidden="true" />}
           {f === "all" ? "All" : tabs[f].label}
+          <strong>{counts ? number.format(countOf(counts, f) ?? 0) : "–"}</strong>
         </button>
       ))}
     </div>
