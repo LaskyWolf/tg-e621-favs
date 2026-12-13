@@ -84,6 +84,8 @@ def add_hub_routes(app, hub):
     app.router.add_post("/api/hub/keys", step(lambda d: hub.save_keys(
         d.get("api_id", ""), d.get("api_hash", ""), d.get("e621_user", ""), d.get("e621_key", ""),
         d.get("saucenao_key", ""))))
+    app.router.add_post("/api/hub/bluesky", step(lambda d: hub.connect_bluesky(
+        str(d.get("handle", "")), str(d.get("password", "")))))
     app.router.add_post("/api/hub/phone", step(lambda d: hub.send_phone(str(d.get("phone", "")))))
     app.router.add_post("/api/hub/code", step(lambda d: hub.send_code(str(d.get("code", "")))))
     app.router.add_post("/api/hub/password", step(lambda d: hub.send_password(str(d.get("password", "")))))

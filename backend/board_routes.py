@@ -3,6 +3,7 @@ import asyncio
 
 from aiohttp import web
 
+import bluesky
 import furaffinity
 import outcomes
 from checks import DEFAULT_WORKERS
@@ -224,6 +225,19 @@ def add_board_routes(app, live, token, port, hub=None):
             await live.clear_done(live.copies(message, found["post"], site))
         return web.json_response(live.state(before))
 
+    async def like(request):
+        """Likes ("liked": true) or unlikes a Bluesky post a card found, which "url" names."""
+        data = await body(request)
+        message, url, liked = data.get("message"), data.get("url"), data.get("liked")
+        if not whole(message) or not isinstance(liked, bool) or not live.tweet_of(message, url):
+            raise web.HTTPBadRequest(text="That post isn't on this card any more. Reload the page.")
+        before = live.seq
+        try:
+            await live.like_tweet(message, url, liked)
+        except bluesky.Unavailable as error:
+            raise web.HTTPConflict(text=str(error)) from error
+        return web.json_response(live.state(before))
+
     async def fa_posts(request):
         """The Fur Affinity post numbers a request names: one as "post", or several as "posts"."""
         data = await body(request)
@@ -323,4 +337,5 @@ def add_board_routes(app, live, token, port, hub=None):
     app.router.add_post("/api/same", same)
     app.router.add_post("/api/keep", keep)
     app.router.add_post("/api/wrong", wrong)
+    app.router.add_post("/api/like", like)
     app.router.add_post("/api/show-in-telegram", show_in_telegram)

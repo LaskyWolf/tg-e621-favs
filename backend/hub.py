@@ -21,6 +21,7 @@ from telethon.errors import (
 )
 from telethon.utils import get_display_name
 
+import bluesky
 import e621
 import outcomes
 import storage
@@ -181,7 +182,8 @@ class Hub:
         return {"step": step, "problem": self.problem, "account": self.account, "chats": self.config.get("chats", []),
                 "active": self.active, "delete_after": bool(self.config.get("delete_after_favorite")),
                 "delete_skipped": bool(self.config.get("delete_after_skip", self.config.get("delete_after_favorite"))),
-                "e621_user": self.config.get("e621_username")}
+                "e621_user": self.config.get("e621_username"),
+                "bluesky": self.config.get("bluesky_handle") or None}
 
     async def save_keys(self, api_id, api_hash, e621_user, e621_key, saucenao_key=""):
         """Check and keep the accounts' keys. An empty SauceNAO key, the optional one, turns SauceNAO off."""
@@ -196,6 +198,22 @@ class Hub:
             if self.client:
                 await self.client.disconnect()
             await self.connect()
+
+    async def connect_bluesky(self, handle, password):
+        """Checks a Bluesky handle and app password and keeps them; both empty disconnects."""
+        handle, password = handle.strip().lstrip("@"), password.strip()
+        account = bluesky.Account(self.http, handle, password) if handle and password else None
+        if account:
+            try:
+                await account.login()
+            except bluesky.Unavailable as error:
+                raise HubError(str(error)) from error
+            except httpx.HTTPError as error:
+                raise HubError(f"Bluesky did not answer ({type(error).__name__}). Try again in a moment.") from error
+        self.config.update(bluesky_handle=handle if account else "", bluesky_app_password=password if account else "")
+        self.save_config()
+        if self.live:
+            self.live.bluesky = account
 
     async def check_e621(self, user, key):
         try:

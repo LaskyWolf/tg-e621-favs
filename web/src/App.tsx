@@ -1,5 +1,6 @@
-import { useMemo } from "react";
-import { copyOf, downloadedElsewhere, favoriteOnFa, skipOnFa, stopOnFa } from "./api";
+import { useCallback, useMemo, useState } from "react";
+import { copyOf, downloadedElsewhere, favoriteOnFa, likeTweet, skipOnFa, stopOnFa } from "./api";
+import ConnectBluesky from "./ConnectBluesky";
 import FaBar from "./FaBar";
 import FilterBar from "./FilterBar";
 import Sheet from "./Sheet";
@@ -48,12 +49,20 @@ export default function App() {
   const { leftOut, keepLeftOut, onToggle } = useLeftOut();
   const { faPicked, setFaPicked, onFaToggle } = useFaPicks();
   const { visible, copiesOf, paging } = view;
+  const [connecting, setConnecting] = useState(false);
+  const connected = state?.bluesky ?? false;
+  const { act } = actions;
+  const onLike = useCallback((message: number, url: string, liked: boolean) => {
+    if (connected) void act(() => likeTweet(message, url, liked));
+    else setConnecting(true);
+  }, [connected, act]);
   const byMessage = useMemo(() => new Map(rows.map((row) => [row.message, row])), [rows]);
   const zip = zipTabsOf(view.filter);
   const latest = state?.notices.at(-1);
 
   return (
     <div className="wall">
+      {connecting && <ConnectBluesky onDone={() => setConnecting(false)} onClose={() => setConnecting(false)} />}
       <Toolbar state={state} offline={offline} workers={workers} onWorkers={setWorkers} act={actions.act} />
       <Banners offline={offline} error={actions.error} onDismiss={() => actions.setError(null)}
                faPending={actions.faPending} />
@@ -93,6 +102,7 @@ export default function App() {
                 onSame={actions.onSame}
                 onKeep={actions.onKeep}
                 onWrong={actions.onWrong}
+                onLike={onLike}
               />
             ))}
           </PagedGrid>

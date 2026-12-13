@@ -33,7 +33,8 @@ HOST = {"Host": f"{server.HOST}:{server.PORT}"}
 class FakeLive(live.Live):
     def __init__(self):
         self.thumbs, self.full, self.previews, self.rows, self.refused, self.notices = {}, {}, {}, {}, {}, []
-        self.wrong = {}
+        self.wrong, self.bluesky = {}, None
+        self.forget_likes()
         self.e621_small, self.e621_large = {}, {}
         self.sent_pictures, self.reading_pictures = {}, {}
         self.seq, self.task, self.auto_task, self.workers = 0, None, None, 4
@@ -922,6 +923,60 @@ class Guard(unittest.IsolatedAsyncioTestCase):
                          {50: "would_favorite", 51: "would_favorite", 52: "already"})
         # 7 is the fixture's own waiting match; 51 was found in your favorites already
         self.assertEqual(self.live.calls, [("posts", ("7", "50", "52"))])
+
+    def bluesky_card(self, message, post_key, score=0.95, trusted=True):
+        self.live.put({"message": message, "date": None, "apply": False, "outcome": "twitter", "source": "photo",
+                       "images": [], "closest": None, "missed": 1, "notes": [], "matches": [],
+                       "tweets": [{"url": f"https://bsky.app/profile/artist.bsky.social/post/{post_key}",
+                                   "via": "fluffle", "score": score, "trusted": trusted, "thumb": None}]})
+
+    def fake_bluesky(self, likes):
+        calls, live = [], self.live
+
+        class Bluesky:
+            async def state(self, post):
+                return {"count": likes[post[1]], "liked": ("liked", post[1]) in calls}
+
+            async def like(self, post):
+                calls.append(("liked", post[1]))
+                return True
+
+        live.bluesky = Bluesky()
+        return calls
+
+    async def test_auto_likes_trusted_bluesky_posts_that_enough_people_liked(self):
+        for message, key, score, trusted in ((60, "popular", 0.95, True), (61, "quiet", 0.95, True),
+                                            (62, "weak", 0.5, True), (63, "unsure", 0.95, False)):
+            self.bluesky_card(message, key, score, trusted)
+        calls = self.fake_bluesky({"popular": 50, "quiet": 2, "weak": 99, "unsure": 99})
+        await self.live.auto_favorite()
+        self.assertEqual(calls, [("liked", "popular")])
+        shown = {m: self.live.rows[m]["tweets"][0].get("like") for m in (60, 61, 62, 63)}
+        self.assertEqual(shown, {60: {"count": 50, "liked": True}, 61: {"count": 2, "liked": False}, 62: None, 63: None})
+
+    async def test_a_like_survives_a_new_check_and_a_restart(self):
+        self.bluesky_card(60, "popular")
+        storage.append_rows([{k: v for k, v in self.live.rows[60].items() if k != "seq"}])
+        self.fake_bluesky({"popular": 50})
+        await self.live.auto_favorite()
+        again = {**self.live.rows[60], "tweets": [{k: v for k, v in self.live.rows[60]["tweets"][0].items() if k != "like"}]}
+        self.live.put(again)
+        self.assertTrue(self.live.rows[60]["tweets"][0]["like"]["liked"])
+        restarted = FakeLive()
+        restarted.rows.clear()
+        restarted.load_history()
+        self.assertEqual(restarted.rows[60]["tweets"][0]["like"], {"count": 50, "liked": True})
+
+    async def test_the_page_can_like_a_bluesky_post_and_is_told_when_it_is_not_connected(self):
+        self.bluesky_card(60, "popular")
+        url = self.live.rows[60]["tweets"][0]["url"]
+        refused = await self.post("/api/like", {"message": 60, "url": url, "liked": True})
+        self.assertEqual(refused.status, 409)
+        self.fake_bluesky({"popular": 50})
+        state = await (await self.post("/api/like", {"message": 60, "url": url, "liked": True})).json()
+        self.assertEqual([r["tweets"][0]["like"] for r in state["rows"] if r["message"] == 60], [{"count": 50, "liked": True}])
+        elsewhere = await self.post("/api/like", {"message": 60, "url": "https://example.com/x", "liked": True})
+        self.assertEqual(elsewhere.status, 400)
 
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
         self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}

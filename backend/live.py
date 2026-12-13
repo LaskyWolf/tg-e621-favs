@@ -4,6 +4,7 @@ import json
 import time
 import webbrowser
 
+import bluesky
 import furaffinity
 import pictures
 import storage
@@ -15,6 +16,7 @@ from jobs import Jobs
 from outcomes import auto_match, auto_rule, done_with, mark_wrong, outcome_of, settle_missed, waits
 from searches import SauceNAO
 from services import FAILURES
+from tweet_likes import TweetLikes
 
 # A choice saved before choices named their site (None for e621): it applies to the post on any site.
 ANY_SITE = object()
@@ -64,7 +66,7 @@ def listed_matches(row):
         yield found.get("site"), found["post"], found["state"]
 
 
-class Live(DuplicateLinks, Jobs):
+class Live(DuplicateLinks, TweetLikes, Jobs):
     """Everything the page can see. Each row change gets a new sequence number, so the page only
     asks for what changed since its last look."""
 
@@ -91,6 +93,8 @@ class Live(DuplicateLinks, Jobs):
         # Before this was a separate choice, deleting also covered skipped pictures.
         self.delete_skipped = bool(config.get("delete_after_skip", self.delete_after))
         self.e621 = E621Account(http, config)
+        self.bluesky = bluesky.account_from(http, config)
+        self.forget_likes()
         try:
             self.fa, self.fa_off = furaffinity.Account(http, furaffinity.browser_login()), None
         except furaffinity.Unavailable as error:
@@ -187,6 +191,8 @@ class Live(DuplicateLinks, Jobs):
             self.set_kept(row["message"], row["kept"])
         elif "wrong" in row:
             self.set_wrong(row["message"], row["post"], row.get("site"), row["wrong"])
+        elif "tweet" in row:
+            self.set_like(row["message"], row["tweet"], row["like"])
         else:
             self.put(row)
 
@@ -200,6 +206,7 @@ class Live(DuplicateLinks, Jobs):
             row["matches"] = [found for found in row["matches"]
                               if found.get("site") != "furaffinity" or found["via"] == "link"]
         settle_missed(row)
+        self.apply_likes(row)
         for found in row.get("matches", ()):
             if (key := (row["message"], found.get("site"), found["post"])) in self.wrong:  # a new check finds it again
                 mark_wrong(found, self.wrong[key])
@@ -548,5 +555,5 @@ class Live(DuplicateLinks, Jobs):
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,
             "nuking": bool(self.auto_task and not self.auto_task.done() and self.nuking),
             "seq": self.seq, "rows": self.changed_rows(after), "history": len(self.rows),
-            "fa_left": len(self.fa_queue) + len(self.fa_tabs),
+            "fa_left": len(self.fa_queue) + len(self.fa_tabs), "bluesky": bool(self.bluesky),
         }

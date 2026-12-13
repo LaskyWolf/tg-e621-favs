@@ -23,6 +23,7 @@ class AutoFavorite:
             for first in range(0, len(on_e621), BATCH):
                 await self.on_e621(on_e621[first:first + BATCH])
             await self.on_fa(on_fa)
+            self.added += await self.live.auto_like() if not self.everything else 0
             self.live.notice(f"Auto-favorited {self.added} waiting {'match' if self.added == 1 else 'matches'}.")
         except asyncio.CancelledError:
             self.live.notice(f"Stopped auto-favoriting after {self.added}.")

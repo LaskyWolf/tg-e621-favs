@@ -4,6 +4,7 @@ import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import xIcon from "./icons/x.svg";
 import { unconfirmed, type Choice, type Copy, type Match, type Outcome, type Row } from "./api";
+import LikeButton from "./LikeButton";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import { foundOf, onFa, pageOf, place, siteName, type Found } from "./sites";
@@ -193,7 +194,7 @@ function deletable(row: Row) {
   return row.deleted || row.kept || (isMoving(row) && !row.duplicate?.same) ? undefined : row.duplicate;
 }
 
-function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle, onDelete, onKeep, onWrong }: {
+function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle, onDelete, onKeep, onWrong, onLike }: {
   row: Row;
   found: Found;
   leftOut: boolean;
@@ -202,6 +203,7 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
   onDelete?: (message: number, original: number, same: boolean) => void;
   onKeep?: (message: number, kept: boolean) => void;
   onWrong?: OnWrong;
+  onLike?: (message: number, url: string, liked: boolean) => void;
 }) {
   const duplicate = deletable(row);
   return (
@@ -223,6 +225,7 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
         <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={row.message} m={m}
                      several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
       ))}
+      {onLike && tweet && place(tweet) === "Bluesky" && !picking && <LikeButton message={row.message} tweet={tweet} onLike={onLike} />}
       {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>
@@ -284,6 +287,8 @@ interface Props {
   onKeep?: (message: number, kept: boolean) => void;
   /** Says a match isn't the message's picture (true), or is after all (false). */
   onWrong?: OnWrong;
+  /** Likes (true) or unlikes (false) a Bluesky post the card found. */
+  onLike?: (message: number, url: string, liked: boolean) => void;
 }
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
@@ -312,7 +317,7 @@ function ExtraImages({ count }: { count: number }) {
 }
 
 function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut = false,
-                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame, onWrong }: Props) {
+                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame, onWrong, onLike }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -346,7 +351,7 @@ function Sheet({ row, baseline, onChoose, faPending = false, onToggle, leftOut =
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
              onCompare={row.images.length ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
-            onKeep={onKeep} onWrong={onWrong} />
+            onKeep={onKeep} onWrong={onWrong} onLike={onLike} />
     </article>
   );
 }

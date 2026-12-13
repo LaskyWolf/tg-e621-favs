@@ -1658,3 +1658,21 @@ option:checked {
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+.connect {
+  width: min(92vw, 26rem);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bar);
+  color: var(--text);
+}
+.connect::backdrop { background: rgba(0, 0, 0, 0.55); }
+.connect form { display: grid; gap: var(--space-3); }
+.connect h2 { margin: 0; font-size: 1.1rem; }
+.connect .hint { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+.connect label { display: grid; gap: var(--space-1); font-size: 0.85rem; }
+.connect input { padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--hole); color: var(--text); }
+.connect .problem { margin: 0; color: #ff8a7a; }
+.connect .buttons { display: flex; justify-content: flex-end; gap: var(--space-2); }

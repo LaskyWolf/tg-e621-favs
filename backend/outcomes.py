@@ -5,6 +5,7 @@
 # AUTO_FA_MIN_RATIO of its views. Below AUTO_FA_MIN_VIEWS views the ratio says too little, so it waits for you.
 AUTO_MIN_MATCH = 0.85
 AUTO_MIN_SCORE = 50
+AUTO_MIN_LIKES = 10  # likes a Bluesky post needs before it is liked without asking
 AUTO_FA_MIN_RATIO = 0.02
 AUTO_FA_MIN_VIEWS = 100
 # Videos and GIFs are searched by one frame, which can match another video that starts or looks the same.

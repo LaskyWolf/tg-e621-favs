@@ -327,3 +327,28 @@ describe("sameProps", () => {
     expect(sameProps(before, { ...before, leftOut: true })).toBe(false);
   });
 });
+
+describe("likes on Bluesky posts", () => {
+  const tweet = (url: string, like?: { count: number; liked: boolean }) =>
+    row(60, "twitter", { tweets: [{ url, via: "fluffle", score: 0.9, trusted: true, thumb: null, like }] });
+  const bsky = "https://bsky.app/profile/artist.bsky.social/post/abc";
+
+  it("shows the count and asks to like the post of the card", () => {
+    const onLike = vi.fn<(message: number, url: string, liked: boolean) => void>();
+    show(tweet(bsky, { count: 1200, liked: false }), { onLike });
+    fireEvent.click(button(/^Like · 1,200$/));
+    expect(onLike).toHaveBeenCalledWith(60, bsky, true);
+  });
+
+  it("offers to take the like back once liked", () => {
+    const onLike = vi.fn<(message: number, url: string, liked: boolean) => void>();
+    show(tweet(bsky, { count: 3, liked: true }), { onLike });
+    fireEvent.click(button(/^Liked · 3$/));
+    expect(onLike).toHaveBeenCalledWith(60, bsky, false);
+  });
+
+  it("has no like button on a tweet", () => {
+    show(tweet("https://x.com/artist/status/1"), { onLike: vi.fn<(message: number, url: string, liked: boolean) => void>() });
+    expect(screen.queryByRole("button", { name: /^Like/ })).toBeNull();
+  });
+});

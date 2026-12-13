@@ -43,6 +43,8 @@ export interface Tweet {
   score: number;
   trusted: boolean;
   thumb: string | null;
+  /** Bluesky posts only: how many people liked it, and whether you did. */
+  like?: { count: number; liked: boolean };
 }
 
 export interface Row {
@@ -101,6 +103,8 @@ export interface State {
   job: "check" | "recheck" | "clear" | null;
   /** The auto-favoriting going on favorites every waiting match, whatever the rule. */
   nuking: boolean;
+  /** A Bluesky account is connected, so its posts can be liked. */
+  bluesky?: boolean;
 }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="token"]')?.content ?? "";
@@ -208,6 +212,7 @@ export const markSame = (message: number) => send("/api/same", { message });
 export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
 export const markWrong = (message: number, post: string, site: Match["site"], wrong: boolean) =>
   send("/api/wrong", { message, post, site: site ?? null, wrong });
+export const likeTweet = (message: number, url: string, liked: boolean) => send("/api/like", { message, url, liked });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
 export const choose = (message: number, post: string, site: Match["site"], action: Choice) =>
@@ -397,6 +402,7 @@ export const saveKeys = (keys: {
   api_id: string; api_hash: string; e621_user: string; e621_key: string; saucenao_key: string;
 }) =>
   hubSend("keys", keys);
+export const connectBluesky = (handle: string, password: string) => hubSend("bluesky", { handle, password });
 export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
