@@ -1660,6 +1660,7 @@ option:checked {
 }
 
 .connect {
+  margin: auto;
   width: min(92vw, 26rem);
   padding: var(--space-5);
   border: 1px solid var(--line);
