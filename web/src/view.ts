@@ -15,7 +15,6 @@ export const tabs: Record<Exclude<Filter, "all">, { label: string; outcomes: Out
   failed: { label: "Failed", outcomes: ["failed"] },
   undone: { label: "Undone", outcomes: ["undone"] },
 };
-export const filters = ["all", ...Object.keys(tabs)] as Filter[];
 
 export type ZipTab = keyof typeof zipped;
 /** The outcomes of a tab that download as a zip; none in All. */
