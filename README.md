@@ -1,6 +1,10 @@
+<p align="center"><img src="docs/banner.png" alt="Yiff 'Em All: ASCII art of a wolf on the left, the name on the right"></p>
+
 # Yiff 'Em All
 
 Gotta fav 'em all.
+
+The ASCII art in the banner is based on a [drawing by CoffeeSoda](https://x.com/CoffeeSoda/status/1136666580144787461).
 
 Reads the images and links in your Telegram Saved Messages, or in another chat of yours, and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
 
