@@ -493,7 +493,9 @@ class Flow(unittest.TestCase):
         self.assertEqual((self.favorites(), deleted), ([], []))
 
     def test_a_probable_match_already_in_your_favorites_keeps_its_message_until_you_call_it_your_picture(self):
-        for wrong, outcome, gone in (({}, "would_favorite", []), ({(1, None, "7"): False}, "already", [1])):
+        # Unconfirmed it waits ("would_favorite", flagged in_favorites); called your picture it counts as saved.
+        for wrong, state, outcome, gone in (({}, "would_favorite", "would_favorite", []),
+                                            ({(1, None, "7"): False}, "already", "already", [1])):
             deleted = []
 
             async def delete(number, deleted=deleted):
@@ -505,7 +507,7 @@ class Flow(unittest.TestCase):
                 return httpx.Response(200, json=[{"id": 7}])  # already in your favorites
 
             self.go(handler, [message(1)], remember=False, delete=delete, wrong=wrong)
-            self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["state"], deleted), ([outcome], "already", gone))
+            self.assertEqual((self.outcomes(), self.rows[0]["matches"][0]["state"], deleted), ([outcome], state, gone))
 
     def test_done_with_needs_your_yes_for_a_match_below_the_automatic_rule(self):
         probable = {"post": "7", "via": "fluffle", "score": 0.56, "state": "favorited"}

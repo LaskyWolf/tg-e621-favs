@@ -10,8 +10,16 @@ from e621 import E621, E621Account
 from furaffinity import SITE as FA_SITE
 from furaffinity import Unavailable
 from lookup import look_up
-from outcomes import (auto_match, check_already, decided_again, done_with, fa_liked, in_e621_favorites, mark_wrong,
-                      outcome_of)
+from outcomes import (
+    auto_match,
+    check_already,
+    decided_again,
+    done_with,
+    fa_liked,
+    in_e621_favorites,
+    mark_wrong,
+    outcome_of,
+)
 from searches import SauceNAO
 from services import FAILURES, LimitReached
 from storage import DEFAULT

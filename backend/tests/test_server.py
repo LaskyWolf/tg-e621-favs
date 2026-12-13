@@ -920,7 +920,8 @@ class Guard(unittest.IsolatedAsyncioTestCase):
         await self.live.auto_favorite()
         self.assertEqual({m: self.live.rows[m]["matches"][0]["state"] for m in (50, 51, 52)},
                          {50: "would_favorite", 51: "would_favorite", 52: "already"})
-        self.assertEqual(self.live.calls, [("posts", ("50", "52"))])  # 51 was found in your favorites already
+        # 7 is the fixture's own waiting match; 51 was found in your favorites already
+        self.assertEqual(self.live.calls, [("posts", ("7", "50", "52"))])
 
     async def test_auto_favorites_waiting_fur_affinity_matches_liked_by_enough_of_their_views(self):
         self.live.fa_pages = {"40": (500, 30, False), "41": (500, 9, False), "42": (500, 30, True)}
