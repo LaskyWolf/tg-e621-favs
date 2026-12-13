@@ -321,7 +321,7 @@ select:disabled {
 .chips-tabs { flex-wrap: nowrap; align-items: stretch; gap: var(--space-3); }
 .tab-rows { display: flex; flex-direction: column; justify-content: center; gap: var(--space-2); }
 .chips { flex-direction: column; align-items: stretch; }
-.chips-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
+.chips-top { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
 .services {
   display: grid;
   gap: 2px;
@@ -1771,3 +1771,10 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
   font-size: 13px;
 }
 .chips-tabs button.tab-all strong { font-size: 22px; line-height: 1.2; }
+
+/* The services card keeps its place on the right; the tabs give way and scroll sideways when the room is short. */
+.chips-top .chips-tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; padding-bottom: var(--space-1); }
+.chips-top .tab-rows, .chips-top .tab-all { flex: none; }
+.chips-top .tab-row { flex-wrap: nowrap; }
+.chips-top .tab-row button { flex: none; white-space: nowrap; }
+.chips-top .services { flex: none; }
