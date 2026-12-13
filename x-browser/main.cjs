@@ -56,8 +56,12 @@ async function signIn(window) {
   throw new Error("The X window closed before you signed in.");
 }
 
-const PROFILE = `document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute("href")`;
-const LIKED = `[...document.querySelectorAll("article")].map((article) => article.querySelector("time")?.closest("a")?.getAttribute("href"))`;
+// X's profile link has no stable test id, so it is the nav link that is a bare account name.
+const PROFILE = `[...document.querySelectorAll("nav a")].map((link) => link.getAttribute("href"))
+  .find((href) => /^\\/[A-Za-z0-9_]{1,15}$/.test(href ?? "") && !["/home", "/explore", "/notifications", "/messages", "/settings"].includes(href))`;
+// The first link of a post that ends at its number is the post itself, not a quote or a photo inside it.
+const LIKED = `[...document.querySelectorAll("article")].map((article) =>
+  [...article.querySelectorAll("a")].map((link) => link.getAttribute("href")).find((href) => /^\\/[^/]+\\/status\\/\\d+$/.test(href ?? "")))`;
 const MOST_LIKES = 5000;
 const STILL_ROUNDS = 8; // scrolls that bring nothing new before the end of the list is taken to be reached
 

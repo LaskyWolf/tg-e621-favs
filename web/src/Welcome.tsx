@@ -1,13 +1,15 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import ChatPicker, { type Props } from "./ChatPicker";
-import { messageOf, retryHub, saveKeys, sendCode, sendPassword, sendPhone, startOver, type Hub } from "./api";
+import ConnectBluesky from "./ConnectBluesky";
+import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendPassword, sendPhone, startOver, type Hub } from "./api";
 
-const STEPS = ["Accounts", "Telegram", "Chats"];
+const STEPS = ["Keys", "Accounts", "Chats"];
 const stepNumber = { keys: 0, phone: 1, code: 1, password: 1, chats: 2, ready: 2 } as const;
+const ACCOUNTS_STEP = 1;
 const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
 
-function Steps({ step }: { step: Hub["step"] }) {
-  const here = stepNumber[step];
+function Steps({ step, likes }: { step: Hub["step"]; likes: boolean }) {
+  const here = likes ? ACCOUNTS_STEP : stepNumber[step];
   return (
     <ol className="steps" aria-label="Setup steps">
       {STEPS.map((name, index) => (
@@ -22,6 +24,45 @@ function Steps({ step }: { step: Hub["step"] }) {
 }
 
 type Submit = (task: (form: HTMLFormElement) => Promise<Hub>) => (event: FormEvent<HTMLFormElement>) => void;
+
+/** The step after signing in to Telegram: the optional sites whose likes and favorites the program can use. */
+function LikesForm({ hub, busy, onHub, onRun, onContinue }: {
+  hub: Hub; busy: boolean; onHub: (hub: Hub) => void;
+  onRun: (task: () => Promise<Hub>) => Promise<void>; onContinue: () => void;
+}) {
+  const [bluesky, setBluesky] = useState(false);
+  return (
+    <>
+      <h1>Your accounts</h1>
+      <p className="lead">
+        Telegram is connected. Add the sites whose likes you want checked against e621 like your Telegram messages,
+        or skip them. You can add them later from the left column.
+      </p>
+      <ul className="sources">
+        <li>
+          <span><b>Telegram</b><small>{hub.account ? `Signed in as ${hub.account}` : "Signed in"}</small></span>
+        </li>
+        <li>
+          <span><b>Bluesky</b><small>{hub.bluesky ? `@${hub.bluesky}` : "Reads the posts you liked, with an app password"}</small></span>
+          <button type="button" onClick={() => setBluesky(true)} disabled={busy}>{hub.bluesky ? "Change" : "Connect"}</button>
+        </li>
+        <li>
+          <span><b>X</b><small>{hub.x ? "Signed in" : "Reads your Likes page in a window of this program"}</small></span>
+          <button type="button" onClick={() => void onRun(connectX)} disabled={busy}>{hub.x ? "Sign in again" : "Sign in"}</button>
+        </li>
+        <li>
+          <span><b>Fur Affinity</b><small>{hub.fa ? "Signed in" : "Lets the program favorite posts there"}</small></span>
+          <button type="button" onClick={() => void onRun(connectFa)} disabled={busy}>{hub.fa ? "Sign in again" : "Sign in"}</button>
+        </li>
+      </ul>
+      <button className="primary" onClick={onContinue} disabled={busy}>
+        {hub.bluesky || hub.x || hub.fa ? "Continue" : "Skip for now"}
+      </button>
+      {bluesky && <ConnectBluesky connected={Boolean(hub.bluesky)} onDone={(next) => { onHub(next); setBluesky(false); }}
+                                  onClose={() => setBluesky(false)} />}
+    </>
+  );
+}
 
 /** The first step: the Telegram, e621 and SauceNAO keys. */
 function KeysForm({ hub, busy, onSubmit: submit }: { hub: Hub; busy: boolean; onSubmit: Submit }) {
@@ -86,6 +127,9 @@ function KeysForm({ hub, busy, onSubmit: submit }: { hub: Hub; busy: boolean; on
 export default function Welcome({ hub, onHub, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Reopened from "Choose chats", it goes straight to the chats; the first time, the likes step comes first.
+  const [likesSeen, setLikesSeen] = useState(Boolean(onClose));
+  const likes = hub.step === "chats" && !hub.problem && !likesSeen;
 
   async function run(task: () => Promise<Hub>) {
     setBusy(true);
@@ -156,13 +200,15 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
         <button className="primary" disabled={busy}>Sign in</button>
       </form>
     );
+  } else if (likes) {
+    body = <LikesForm hub={hub} busy={busy} onHub={onHub} onRun={run} onContinue={() => setLikesSeen(true)} />;
   } else {
     body = <ChatPicker hub={hub} onHub={onHub} onClose={onClose} />;
   }
 
   return (
     <main className="welcome">
-      <Steps step={hub.step} />
+      <Steps step={hub.step} likes={likes} />
       <section className="welcome-card">
         {body}
         {error && <p className="banner" role="alert">{error}</p>}

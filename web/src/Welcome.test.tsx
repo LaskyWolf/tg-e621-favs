@@ -64,6 +64,7 @@ describe("Welcome", () => {
       { id: -10, name: "Art", kind: "channel" },
     ]);
     render(<Welcome hub={hub({ step: "chats", account: "Ann" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await screen.findByText("Art");
     fireEvent.change(screen.getByLabelText("Search your chats"), { target: { value: "art" } });
     expect(screen.queryByText("Saved Messages")).toBeNull();
@@ -122,6 +123,30 @@ describe("Welcome sign-in", () => {
   });
 });
 
+describe("the likes step", () => {
+  it("lists the accounts before the chats the first time, and can be skipped", () => {
+    render(<Welcome hub={hub({ step: "chats" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    expect(screen.getByRole("heading", { name: "Your accounts" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    expect(screen.queryByRole("heading", { name: "Your accounts" })).toBeNull();
+  });
+
+  it("is left out when the chats are reopened later", () => {
+    render(<Welcome hub={hub({ step: "ready" })} onHub={vi.fn<(hub: Hub) => void>()} onClose={vi.fn<() => void>()} />);
+    expect(screen.queryByRole("heading", { name: "Your accounts" })).toBeNull();
+  });
+
+  it("opens X's window from its button and shows what is connected", async () => {
+    const fetch = reply(hub({ step: "chats", x: true }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "chats", bluesky: "fox.bsky.social" })} onHub={onHub} />);
+    expect(screen.getByText("@fox.bsky.social")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Sign in" })[0]);
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(String(fetch.mock.calls[0][0])).toBe("/api/hub/x");
+  });
+});
+
 describe("ChatPicker", () => {
   const chats = [{ id: "me", name: "Saved Messages", kind: "saved" }, { id: -10, name: "Art", kind: "group" }];
   function routes(choose: Response) {
@@ -133,6 +158,7 @@ describe("ChatPicker", () => {
     const fetch = routes(new Response(JSON.stringify(hub({ step: "ready" }))));
     const onHub = vi.fn<(hub: Hub) => void>();
     render(<Welcome hub={hub({ step: "chats" })} onHub={onHub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     fireEvent.click(await screen.findByLabelText(/Art/));
     const skipped = screen.getByLabelText(/Also delete it when I skip/) as HTMLInputElement;
     expect(skipped.disabled).toBe(true);
@@ -156,12 +182,14 @@ describe("ChatPicker", () => {
   it("says why the chats could not be opened or listed", async () => {
     routes(new Response("Telegram said no", { status: 400 }));
     render(<Welcome hub={hub({ step: "chats" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     await screen.findByText("Art");
     fireEvent.click(screen.getByRole("button", { name: "Open the board" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Telegram said no");
     cleanup();
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Not signed in", { status: 401 }));
     render(<Welcome hub={hub({ step: "chats" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Not signed in");
     expect(screen.queryByRole("status")).toBeNull();
   });
