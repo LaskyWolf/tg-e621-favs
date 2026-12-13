@@ -28,6 +28,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const pick = (label: string, option: string) => {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}:`) }));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+};
+
 describe("App", () => {
   it("shows empty sheets while it loads, then says how to start", async () => {
     program(state());
@@ -215,7 +220,7 @@ describe("App", () => {
     fireEvent.click(tab("To review"));
     fireEvent.click(tab("Favorited"));
     fireEvent.click(tab("All"));
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "video" } });
+    pick("Type", "Videos");
     await waitFor(() => expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]));
     fireEvent.click(tab("Skipped"));  // already in with every card
     const asked = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/rows"));
@@ -238,14 +243,14 @@ describe("App", () => {
     program(state({ rows: [row(1, "no_match", { source: "video" }), row(2)] }, { no_match: 2 }));
     render(<App />);
     await screen.findAllByRole("article");
-    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "oldest" } });
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "video" } });
+    pick("Sort", "Oldest message first");
+    pick("Type", "Videos");
     expect(sheets()).toEqual(["Message 1: No match"]);
     expect([localStorage.getItem("sort"), localStorage.getItem("kind")]).toEqual(["oldest", "video"]);
     cleanup();
     render(<App />);
-    expect((screen.getByLabelText("Sort") as HTMLSelectElement).value).toBe("oldest");
-    expect((screen.getByLabelText("Type") as HTMLSelectElement).value).toBe("video");
+    expect(screen.getByRole("button", { name: "Sort: Oldest message first" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Type: Videos" })).toBeTruthy();
   });
 
   it("finds a card by number, also one too old to have come with the page", async () => {
@@ -353,7 +358,7 @@ describe("App", () => {
     await screen.findAllByRole("article");
     const pagers = () => screen.getAllByRole("navigation", { name: "Pages" });
     expect(pagers()).toHaveLength(2);
-    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("3");
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).getAttribute("aria-label")).toBe("Page 3");
     expect(screen.getAllByRole("article")).toHaveLength(100);
     expect(sheets()[0]).toBe("Message 151: No match");
     fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 1" }));
@@ -362,10 +367,10 @@ describe("App", () => {
     expect((within(pagers()[0]).getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(pagers()[0]).getByRole("button", { name: "Next page" }));
     expect(sheets()[0]).toBe("Message 51: No match");
-    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "oldest" } });
+    pick("Sort", "Oldest message first");
     expect(sheets()[0]).toBe("Message 1: No match");
     expect(sheets()).toHaveLength(100);
-    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).getAttribute("aria-label")).toBe("Page 1");
   });
 
   it("shows no page buttons when the cards fit on one page", async () => {

@@ -1,4 +1,5 @@
 import type { Counts, Kind, Sort, State } from "./api";
+import Dropdown from "./Dropdown";
 import { kinds, number, sorts, tabs, type Filter } from "./view";
 
 interface Props {
@@ -78,23 +79,17 @@ function Services({ services }: { services: Props["services"] }) {
   );
 }
 
-function Choose<T extends string>({ label, value, options, onChange }: {
+function Choose<T extends string>({ label, ...dropdown }: {
   label: string;
   value: T;
   options: [T, string][];
   onChange: (value: T) => void;
 }) {
   return (
-    <label className="sort">
+    <div className="sort">
       {label}
-      <select value={value} onChange={(event) => onChange(event.target.value as T)}>
-        {options.map(([option, text]) => (
-          <option key={option} value={option}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
+      <Dropdown label={label} {...dropdown} />
+    </div>
   );
 }
 

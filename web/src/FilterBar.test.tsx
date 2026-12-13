@@ -21,6 +21,11 @@ const tabNames = () =>
 
 afterEach(cleanup);
 
+const pick = (label: string, option: string) => {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}:`) }));
+  fireEvent.click(screen.getByRole("option", { name: option }));
+};
+
 describe("FilterBar", () => {
   it("shows All and the tabs that have cards", () => {
     show();
@@ -73,9 +78,9 @@ describe("FilterBar", () => {
     const props = show({ query: "#12" });
     fireEvent.click(screen.getByRole("button", { name: /^To review/ }));
     expect(props.onFilter).toHaveBeenCalledWith("would_favorite");
-    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "newest" } });
+    pick("Sort", "Newest message first");
     expect(props.onSort).toHaveBeenCalledWith("newest");
-    fireEvent.change(screen.getByLabelText("Type"), { target: { value: "video" } });
+    pick("Type", "Videos");
     expect(props.onKind).toHaveBeenCalledWith("video");
     fireEvent.change(screen.getByLabelText("Find a message or post number"), { target: { value: "#123" } });
     expect(props.onQuery).toHaveBeenCalledWith("#123");
