@@ -60,6 +60,18 @@ describe("Toolbar", () => {
     expect(button("Check again").disabled).toBe(true);
   });
 
+  it("imports the likes of each site", () => {
+    const fetch = serve({ "/api/": json(state()) });
+    show(state());
+    fireEvent.click(button("Import Bluesky likes"));
+    fireEvent.click(button("Import X likes"));
+    expect(sent(fetch, "/api/start")).toEqual([
+      expect.objectContaining({ likes: "bluesky" }), expect.objectContaining({ likes: "x" })]);
+    cleanup();
+    show(state({ running: true }));
+    expect(button("Import X likes").disabled).toBe(true);
+  });
+
   it("deletes the finished messages only after asking", () => {
     const fetch = serve({ "/api/": json(state()) });
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);

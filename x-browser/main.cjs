@@ -56,10 +56,49 @@ async function signIn(window) {
   throw new Error("The X window closed before you signed in.");
 }
 
+const PROFILE = `document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute("href")`;
+const LIKED = `[...document.querySelectorAll("article")].map((article) => article.querySelector("time")?.closest("a")?.getAttribute("href"))`;
+const MOST_LIKES = 5000;
+const STILL_ROUNDS = 8; // scrolls that bring nothing new before the end of the list is taken to be reached
+
+async function open(contents, url) {
+  await contents.loadURL(url).catch((error) => {
+    if (error.code !== "ERR_ABORTED") throw error;
+  });
+}
+
+/** Scrolls the Likes page and gathers the tweet numbers X shows; X keeps only the nearby ones on the page. */
+async function collectLikes(window) {
+  const contents = window.webContents;
+  const read = (code) => contents.executeJavaScriptInIsolatedWorld(1001, [{ code }]);
+  await open(contents, "https://x.com/home");
+  let profile;
+  for (let tries = 0; !profile && tries < 60 && !window.isDestroyed(); tries++) {
+    await wait(1000);
+    if (sitePage(contents.getURL())) profile = await read(PROFILE).catch(() => null);
+  }
+  if (!profile) throw new Error("Sign in to X first: Sign in on X in the left column.");
+  await open(contents, `https://x.com${profile}/likes`);
+  const found = new Set();
+  let still = 0;
+  while (!window.isDestroyed() && still < STILL_ROUNDS && found.size < MOST_LIKES) {
+    await wait(1200);
+    const before = found.size;
+    for (const href of await read(LIKED).catch(() => [])) {
+      const number = /\/status\/(\d+)/.exec(href ?? "")?.[1];
+      if (number) found.add(number);
+    }
+    still = found.size === before ? still + 1 : 0;
+    await read("window.scrollBy(0, window.innerHeight * 0.9)").catch(() => {});
+  }
+  return [...found];
+}
+
 async function run() {
-  if (!/^\d+$/.test(tweet ?? "") || !["like", "unlike", "login"].includes(action)) throw new Error("Invalid X action.");
+  if (!/^\d+$/.test(tweet ?? "") || !["like", "unlike", "login", "likes"].includes(action)) throw new Error("Invalid X action.");
   const window = lockedWindow();
   if (action === "login") return signIn(window);
+  if (action === "likes") return { tweets: await collectLikes(window) };
   const contents = window.webContents;
   await contents.loadURL(post).catch((error) => {
     if (error.code !== "ERR_ABORTED") throw error;
@@ -106,7 +145,8 @@ async function main() {
     if (!app.requestSingleInstanceLock()) throw new Error("Another X window is still open. Close it, then try again.");
     followParent();
     await app.whenReady();
-    result = { state: await run() };
+    const done = await run();
+    result = typeof done === "string" ? { state: done } : done;
   } catch (error) {
     result = { error: error.message.includes("https://") ? "X could not load. Check the post before retrying." : error.message };
   }

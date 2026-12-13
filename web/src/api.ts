@@ -49,6 +49,8 @@ export interface Tweet {
 
 export interface Row {
   seq: number;
+  /** The site this card's post was liked on, for cards imported from Bluesky or X likes; missing for Telegram. */
+  liked_on?: LikesSite;
   /** Grows with each choice made: higher on the card chosen last. Missing on a card never chosen. */
   chosen?: number;
   message: number;
@@ -181,14 +183,17 @@ export interface AutoRule {
   fa_views: number;
 }
 
+/** Where liked posts are imported from; each import's cards carry it as `liked_on`. */
+export type LikesSite = "bluesky" | "x";
+
 export const start = (
   workers: number,
-  job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" = "messages",
+  job: "messages" | "misses" | "auto" | "nuke" | "videos" | "clear" | LikesSite = "messages",
   rule?: AutoRule,
 ) =>
   send("/api/start", {
     workers, misses: job === "misses", auto: job === "auto", nuke: job === "nuke", videos: job === "videos",
-    clear: job === "clear", ...(rule ? { rule } : {}),
+    clear: job === "clear", ...(job === "bluesky" || job === "x" ? { likes: job } : {}), ...(rule ? { rule } : {}),
   });
 export const stop = (auto = false) => send("/api/stop", { auto });
 export const openOnFa = (count: number) => send("/api/open-fa", { count });
@@ -305,9 +310,9 @@ export function rowsFor(rows: Row[], outcomes: "all" | readonly Outcome[]): Row[
 }
 
 /** What a message holds: "other" is a link, a tweet or a failed check. */
-export type Kind = "all" | "image" | "gif" | "video" | "other";
+export type Kind = "all" | "image" | "gif" | "video" | "other" | LikesSite;
 
-export function kindOf(row: Row): Exclude<Kind, "all"> {
+export function kindOf(row: Row): Exclude<Kind, "all" | LikesSite> {
   if (row.source === "photo" || row.source === "image file") return "image";
   if (row.source === "gif" || row.source === "video") return row.source;
   return "other";

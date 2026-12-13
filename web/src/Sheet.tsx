@@ -52,7 +52,7 @@ function Pair({ row, found, onOpen }: { row: Row; found: Found; onOpen: () => vo
       data-large={JSON.stringify(largePictures(mine, found.matches[0], found.matches))}
     >
       {mine ? (
-        <Picture pics={[{ src: mine, from: "Telegram" }]} alt={`Your image from message ${row.message}`} />
+        <Picture pics={[{ src: mine, from: row.liked_on ? "Likes" : "Telegram" }]} alt={`Your image from message ${row.message}`} />
       ) : (
         <Slot><span className="pic pic-empty">{row.source?.endsWith(" link") ? "Link only" : "No image"}</span></Slot>
       )}
@@ -226,7 +226,7 @@ function Foot({ row, found: { main, tweet, matches }, leftOut, picking, onToggle
                      several={matches.length > 1} inViewer={false} small onWrong={onWrong} />
       ))}
       {onLike && tweet && !picking && <LikeButton message={row.message} tweet={tweet} onLike={onLike} />}
-      {onKeep && !picking && !row.deleted && <KeepButton row={row} onKeep={onKeep} />}
+      {onKeep && !picking && !row.deleted && !row.liked_on && <KeepButton row={row} onKeep={onKeep} />}
       {onToggle && (
         <button className="pen" onClick={() => onToggle(row.message)}>
           {picking ? (leftOut ? "Pick" : "Unpick") : leftOut ? "Put back" : "Leave out"}

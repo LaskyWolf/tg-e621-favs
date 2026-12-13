@@ -8,6 +8,7 @@ from socials import bsky_did
 PDS = "https://bsky.social"
 APPVIEW = {"atproto-proxy": "did:web:api.bsky.app#bsky_appview"}
 LIKE = "app.bsky.feed.like"
+POSTS_AT_ONCE = 25  # what getPosts answers in one call
 
 
 def account_from(http, config):
@@ -18,6 +19,13 @@ def account_from(http, config):
 
 class Unavailable(Exception):
     """Bluesky can't be used right now; the message says why and what to do."""
+
+
+def post_images(post):
+    """The full-size picture addresses of a post, including ones in a quote's media; empty for text and videos."""
+    embed = post.get("embed") or {}
+    images = embed.get("images") or (embed.get("media") or {}).get("images") or []
+    return [image["fullsize"] for image in images]
 
 
 def post_link(url):
@@ -70,6 +78,26 @@ class Account:
         """{"count": likes, "liked": whether this account liked it}, or None when the post is gone."""
         found = await self.lookup(post)
         return found and {"count": found.get("likeCount", 0), "liked": bool((found.get("viewer") or {}).get("like"))}
+
+    async def liked_posts(self):
+        """Yields (link, when you liked it, picture addresses) of the posts you liked that hold pictures, newest first."""
+        if not self.session:
+            await self.login()
+        cursor = None
+        while True:
+            page = await self.call("get", "com.atproto.repo.listRecords", params={
+                "repo": self.session["did"], "collection": LIKE, "limit": 100, **({"cursor": cursor} if cursor else {})})
+            for start in range(0, len(page["records"]), POSTS_AT_ONCE):
+                records = page["records"][start:start + POSTS_AT_ONCE]
+                liked_at = {record["value"]["subject"]["uri"]: record["value"].get("createdAt") for record in records}
+                found = await self.call("get", "app.bsky.feed.getPosts", APPVIEW, params={"uris": list(liked_at)})
+                for post in found["posts"]:
+                    if images := post_images(post):
+                        link = f"https://bsky.app/profile/{post['author']['did']}/post/{post['uri'].rsplit('/', 1)[-1]}"
+                        yield link, liked_at.get(post["uri"]), images
+            cursor = page.get("cursor")
+            if not cursor or not page["records"]:
+                return
 
     async def like(self, post):
         """True if liked now, False if it already was liked; None when the post is gone."""

@@ -111,3 +111,11 @@ describe("saved choices", () => {
     expect(warn).toHaveBeenCalled();
   });
 });
+
+describe("the likes types", () => {
+  it("show only the cards imported from that site", () => {
+    const view = { filter: "all", sort: "usual", kind: "bluesky", searched: null, faPick: false } as const;
+    const rows = [{ ...row(1, "no_match"), liked_on: "bluesky" as const }, { ...row(2, "no_match"), liked_on: "x" as const }, row(3, "no_match")];
+    expect(visibleRows(rows, view, new Map()).map((found) => found.message)).toEqual([1]);
+  });
+});

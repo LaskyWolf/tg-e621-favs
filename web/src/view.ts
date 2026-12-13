@@ -48,6 +48,8 @@ export const kinds: [Kind, string][] = [
   ["gif", "GIFs"],
   ["video", "Videos"],
   ["other", "Other (links, tweets)"],
+  ["bluesky", "Bluesky likes"],
+  ["x", "X likes"],
 ];
 
 /** The option saved under `key`, or the first of `options` when none is saved or storage is off. */
@@ -95,7 +97,7 @@ export interface View {
 export function visibleRows(rows: Row[], { filter, sort, kind, searched, faPick }: View,
                             copiesOf: Map<number, number[]>): Row[] {
   if (searched) return sortRows(rows.filter((row) => hasNumber(row, searched)), sort, copiesOf);
-  const ofKind = kind === "all" ? rows : rows.filter((row) => kindOf(row) === kind);
+  const ofKind = kind === "all" ? rows : rows.filter((row) => (kind === "bluesky" || kind === "x" ? row.liked_on === kind : kindOf(row) === kind));
   const shown = rowsFor(ofKind, filter === "all" ? "all" : tabs[filter].outcomes);
   return sortRows(faPick ? shown.filter((row) => faWaiting(row).length > 0) : shown, sort, copiesOf);
 }

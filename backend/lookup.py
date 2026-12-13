@@ -5,6 +5,7 @@ import pictures
 import searches
 from furaffinity import fa_post_id
 from links import bsky_post, e621_post_id, links, tweet_id
+from services import patiently
 from socials import TweetUnavailable, tweet_photos
 
 # Fluffle's platform names, as people write them.
@@ -21,6 +22,8 @@ def source_of(message, posts, tweets, fa_posts=()):
         return "e621 link"
     if fa_posts:
         return "furaffinity link"
+    if site := getattr(message, "site", None):  # a liked post
+        return "bluesky" if site == "bluesky" else "tweet"
     if isinstance(message.media, MessageMediaWebPage):
         return "link preview"
     if pictures.is_video(message):
@@ -61,6 +64,7 @@ class Lookup:
     async def gather(self):
         """Reads the pictures to search; False when the message has neither an image nor a link we understand."""
         unread = await self.read_tweets()
+        await self.read_listed()
         if self.wants_telegram_picture(unread):
             await self.read_telegram_picture()
             if unread:
@@ -69,7 +73,16 @@ class Lookup:
             self.missed += 1
         if pictures.is_video(self.message) and not (self.posts or self.fa_posts or self.tweets):
             await self.read_still()
+        if getattr(self.message, "only_pictures", False) and not self.photos:
+            return False
         return any((self.posts, self.fa_posts, self.tweets, self.photos, self.still))
+
+    async def read_listed(self):
+        """Downloads the pictures a liked post listed (see likes.Liked)."""
+        for url in getattr(self.message, "images", ()):
+            response = await patiently(self.http.get, url)
+            response.raise_for_status()
+            self.photos.append((url, response.content))
 
     async def read_tweets(self):
         """Adds the photos of the linked tweets; True when X didn't give some: refused, deleted, or only a video."""

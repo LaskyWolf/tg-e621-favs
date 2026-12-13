@@ -4,7 +4,10 @@ import asyncio
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
 
+import bluesky
 import checks
+import furaffinity
+import likes
 import pictures
 import storage
 from services import FAILURES
@@ -26,11 +29,12 @@ class Jobs:
 
     async def check(self, messages, **progress):
         """Looks up `messages` with the page's settings; `progress` says whether and where the run is kept."""
+        progress.setdefault("report", self.report)
+        progress.setdefault("delete", self.delete_message if self.delete_after else None)
         await checks.run(messages, self.http, self.config, False, workers=self.workers,
-                         e621=self.e621, sauce=self.sauce, report=self.report,
+                         e621=self.e621, sauce=self.sauce,
                          thumbs=self.thumbs, notice=self.notice, auto=True, fa=self.fa,
-                         refused=self.refused, delete=self.delete_message if self.delete_after else None,
-                         delete_skipped=self.delete_skipped, wrong=self.wrong, **progress)
+                         refused=self.refused, delete_skipped=self.delete_skipped, wrong=self.wrong, **progress)
 
     async def check_all(self):
         """A check of the new messages, then of the videos and GIFs saved before videos were searched."""
@@ -97,6 +101,36 @@ class Jobs:
             self.notice("Stopped checking misses.")
         except Exception as error:  # reason: any crash must reach the page, not die in a task
             self.stopped("Checking misses stopped", error)
+
+    async def import_likes(self, site):
+        """Checks the posts you liked on Bluesky or X that no earlier import finished. They become cards of this
+        chat's board, tagged with `liked_on`; nothing is deleted anywhere."""
+        folder = storage.RESULTS.parent
+        name = {"bluesky": "Bluesky", "x": "X"}[site]
+        self.total = self.done = 0
+
+        def tagged(row):
+            row["liked_on"] = site
+            self.done += 1
+            self.report(row)
+
+        async def messages():
+            async for liked in likes.liked_posts(self, site):
+                self.total += 1
+                yield liked
+
+        try:
+            await self.check(messages(), seen_path=folder / f"likes-{site}-seen.txt",
+                             position_path=folder / f"likes-{site}-position.txt", remember=True,
+                             report=tagged, delete=None)
+            self.done = self.total
+            self.notice(f"Checked your {name} likes.")
+        except asyncio.CancelledError:
+            self.notice(f"Stopped checking your {name} likes. Start again to continue.")
+        except (bluesky.Unavailable, furaffinity.Unavailable) as error:
+            self.notice(str(error))
+        except Exception as error:  # reason: any crash must reach the page, not die in a task
+            self.stopped(f"Checking your {name} likes stopped", error)
 
     async def check_videos(self):
         """Searches the videos and GIFs saved before videos were searched; ones already on the page are skipped."""

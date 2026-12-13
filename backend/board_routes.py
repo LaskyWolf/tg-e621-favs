@@ -5,6 +5,7 @@ from aiohttp import web
 
 import bluesky
 import furaffinity
+import likes
 import outcomes
 from checks import DEFAULT_WORKERS
 from live import ANY_SITE, FA_TABS
@@ -81,6 +82,10 @@ def add_board_routes(app, live, token, port, hub=None):
         """The job /api/start asked for, announced on the page."""
         if data.get("clear") is True:
             return clearing(data.get("limit"))
+        if data.get("likes") in likes.SITES:
+            live.job = "check"
+            live.notice(f"Checking your {data['likes']} likes with {workers} at once.")
+            return live.import_likes(data["likes"])
         if data.get("videos") is True:
             live.job = "check"
             live.notice(f"Checking the saved videos with {workers} at once.")

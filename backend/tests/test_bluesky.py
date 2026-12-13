@@ -70,3 +70,24 @@ class Likes(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LikedPosts(unittest.IsolatedAsyncioTestCase):
+    async def test_lists_the_liked_posts_with_pictures_newest_first_and_skips_the_rest(self):
+        def handle(request):
+            path = request.url.path
+            if path.endswith("createSession"):
+                return httpx.Response(200, json={"accessJwt": "jwt", "did": "did:plc:me"})
+            if path.endswith("listRecords"):
+                subjects = ["at://did:plc:a/app.bsky.feed.post/p1", "at://did:plc:a/app.bsky.feed.post/p2"]
+                return httpx.Response(200, json={"records": [
+                    {"value": {"subject": {"uri": uri}, "createdAt": f"2026-01-0{n}T00:00:00Z"}}
+                    for n, uri in enumerate(subjects, 1)]})
+            posts = [{"uri": "at://did:plc:a/app.bsky.feed.post/p1", "author": {"did": "did:plc:a"},
+                      "embed": {"images": [{"fullsize": "https://cdn/p1.jpg"}]}},
+                     {"uri": "at://did:plc:a/app.bsky.feed.post/p2", "author": {"did": "did:plc:a"}, "embed": None}]
+            return httpx.Response(200, json={"posts": posts})
+
+        account = bluesky.Account(httpx.AsyncClient(transport=httpx.MockTransport(handle)), "me", "pw")
+        self.assertEqual([found async for found in account.liked_posts()], [
+            ("https://bsky.app/profile/did:plc:a/post/p1", "2026-01-01T00:00:00Z", ["https://cdn/p1.jpg"])])

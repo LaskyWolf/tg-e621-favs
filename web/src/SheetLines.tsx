@@ -19,6 +19,7 @@ const sourceLabel: Record<string, string> = {
   photo: "Photo",
   "image file": "Image file",
   tweet: "Tweet",
+  bluesky: "Bluesky post",
   "e621 link": "e621 link",
   "link preview": "Link preview",
   "furaffinity link": "Fur Affinity link",
@@ -93,7 +94,7 @@ function Summary({ row, found: { main, tweet } }: { row: Row; found: Found }) {
   return (
     <>
       <p>
-        <strong>#{row.message}</strong> <span className="muted">· {dateOf(row)}</span>
+        {row.liked_on ? <strong>{row.liked_on === "x" ? "X like" : "Bluesky like"}</strong> : <strong>#{row.message}</strong>} <span className="muted">· {dateOf(row)}</span>
       </p>
       <p>{row.source ? sourceLabel[row.source] ?? row.source : "Unknown source"}</p>
       <p>

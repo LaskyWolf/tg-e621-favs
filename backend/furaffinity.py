@@ -87,11 +87,11 @@ async def sign_in():
         raise Unavailable(result.get("error") or "Fur Affinity's window closed before you signed in.")
 
 
-async def window_output(process, site="Fur Affinity"):
+async def window_output(process, site="Fur Affinity", timeout=None):
     """What the Fur Affinity window printed once it closed. A window still open after BROWSER_TIMEOUT, or
     when the request is cancelled, is closed first."""
     try:
-        output, _ = await asyncio.wait_for(process.communicate(), BROWSER_TIMEOUT)
+        output, _ = await asyncio.wait_for(process.communicate(), timeout or BROWSER_TIMEOUT)
     except (TimeoutError, asyncio.CancelledError):
         if process.returncode is None:
             with contextlib.suppress(ProcessLookupError):  # it closed on its own in the meantime

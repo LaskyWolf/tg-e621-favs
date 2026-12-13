@@ -354,3 +354,12 @@ describe("likes on Bluesky posts", () => {
     expect(onLike).toHaveBeenCalledWith(60, "https://x.com/artist/status/1", true);
   });
 });
+
+describe("a card imported from likes", () => {
+  it("has no Keep button and is named for the site it was liked on", () => {
+    const liked = { ...row(-5, "no_match"), liked_on: "bluesky" as const };
+    show(liked, { onKeep: vi.fn<(message: number, kept: boolean) => void>() });
+    expect(screen.queryByRole("button", { name: /Never deletes this message/ })).toBeNull();
+    expect(screen.getByText("Bluesky like")).toBeTruthy();
+  });
+});

@@ -406,7 +406,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
         if not self.delete_after:
             return []
         return [message for message, row in self.rows.items()
-                if not row.get("deleted") and not row.get("kept") and self.finished(row)]
+                if not row.get("deleted") and not row.get("kept") and not row.get("liked_on") and self.finished(row)]
 
     async def show_in_telegram(self, message):
         """Replies to a saved message in its own chat, so tapping the quote in Telegram jumps to it.

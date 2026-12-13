@@ -108,6 +108,19 @@ function CheckAgain({ state, offline, workers, act }: ButtonProps) {
   );
 }
 
+/** Checks the posts you liked on Bluesky or X; their cards join this board under that Type. */
+function ImportLikes({ state, offline, workers, act }: ButtonProps) {
+  return (
+    <>
+      {(["bluesky", "x"] as const).map((site) => (
+        <button key={site} onClick={() => act(() => start(workers, site))} disabled={!state || state.running || offline}>
+          Import {site === "x" ? "X" : "Bluesky"} likes
+        </button>
+      ))}
+    </>
+  );
+}
+
 function ClearButton({ state, offline, workers, act }: ButtonProps & { state: State }) {
   const clear = () => {
     if (
@@ -163,6 +176,7 @@ export default function Toolbar({ state, offline, workers, onWorkers, act }: Pro
             </select>
           </label>
           <CheckAgain state={state} offline={offline} workers={workers} act={act} />
+          <ImportLikes state={state} offline={offline} workers={workers} act={act} />
           {state && state.to_clear > 0 && <ClearButton state={state} offline={offline} workers={workers} act={act} />}
           <AutoButton state={state} offline={offline} workers={workers} act={act} onAsk={() => setAskingRule(true)} />
         </div>
