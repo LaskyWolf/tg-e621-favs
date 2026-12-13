@@ -219,6 +219,8 @@ Checks started from the page favorite a match without asking when both are true:
 
 Fluffle calls a match under 90% only probable, so a near-copy from 85% to 90% may be a different version of the picture. Check **Favorited** after a run and use **Undo** on the wrong ones.
 
+A video or GIF is never favorited this way, however close and liked: only one frame of it is searched, and another video can start or look the same. It waits in **To review**, where the large view plays it. The exception is a message that links the post. **Nuke all review** still favorites them.
+
 Everything else waits in **To review**. **Auto-favorites** opens a window with the rule's values (closeness, e621 score, Fur Affinity favorites per view and views), already filled in. Change them if you like, then apply them to the matches already waiting; the program keeps the new values. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start check** or **Check again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button. A terminal run without `--apply` never favorites.
 
 Hold **Ctrl+Shift** and **Auto-favorites** becomes **Nuke all review** (red). It skips the rule and favorites every match waiting in **To review**, after a confirmation. Use it only when you accept the matches you haven't looked at; each card keeps its **Undo**.
