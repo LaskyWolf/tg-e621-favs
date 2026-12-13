@@ -23,8 +23,10 @@ from telethon.utils import get_display_name
 
 import bluesky
 import e621
+import furaffinity
 import outcomes
 import storage
+import x_window
 
 SAVED = {"id": "me", "name": "Saved Messages", "kind": "saved"}
 MAX_CHATS = 500
@@ -183,7 +185,7 @@ class Hub:
                 "active": self.active, "delete_after": bool(self.config.get("delete_after_favorite")),
                 "delete_skipped": bool(self.config.get("delete_after_skip", self.config.get("delete_after_favorite"))),
                 "e621_user": self.config.get("e621_username"),
-                "bluesky": self.config.get("bluesky_handle") or None}
+                "bluesky": self.config.get("bluesky_handle") or None, "x": x_window.signed_in(), "fa": bool(self.live and self.live.fa)}
 
     async def save_keys(self, api_id, api_hash, e621_user, e621_key, saucenao_key=""):
         """Check and keep the accounts' keys. An empty SauceNAO key, the optional one, turns SauceNAO off."""
@@ -214,6 +216,22 @@ class Hub:
         self.save_config()
         if self.live:
             self.live.bluesky = account
+
+    async def connect_fa(self):
+        """Opens the Fur Affinity window to sign in, then starts using the login."""
+        try:
+            await furaffinity.sign_in()
+        except furaffinity.Unavailable as error:
+            raise HubError(str(error)) from error
+        if self.live:
+            self.live.refresh_fa()
+
+    async def connect_x(self):
+        """Opens the X window to sign in; the login stays in the window's own folder."""
+        try:
+            await x_window.sign_in()
+        except furaffinity.Unavailable as error:
+            raise HubError(str(error)) from error
 
     async def check_e621(self, user, key):
         try:

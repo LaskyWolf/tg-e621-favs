@@ -60,7 +60,7 @@ class Login(unittest.TestCase):
         browser(self.folder, "half", [(".furaffinity.net", "a", "only-a", 5)])
         with self.assertRaises(fa.Unavailable) as missing:
             fa.browser_login([self.folder], [])
-        self.assertIn("Log in to furaffinity.net", str(missing.exception))
+        self.assertIn("Sign in to Fur Affinity", str(missing.exception))
 
     def test_a_login_still_only_in_the_browsers_wal_file_is_read(self):
         profile = Path(self.folder) / "open"
@@ -294,3 +294,16 @@ class Favorites(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignIn(unittest.IsolatedAsyncioTestCase):
+    async def run_window(self, script):
+        with mock.patch.dict(os.environ, {"TLB_FA_COMMAND": json.dumps([sys.executable, "-c", script])}):
+            await fa.sign_in()
+
+    async def test_signing_in_runs_the_window_in_login_mode(self):
+        await self.run_window("import json, sys; print(json.dumps({'state': 'signed_in' if sys.argv[1:] == ['0', 'login'] else 'bad'}))")
+
+    async def test_a_window_closed_before_signing_in_says_so(self):
+        with self.assertRaisesRegex(fa.Unavailable, "closed before"):
+            await self.run_window("import json; print(json.dumps({'error': 'The Fur Affinity window closed before you signed in.'}))")

@@ -383,6 +383,12 @@ export interface Hub {
   delete_after: boolean;
   delete_skipped: boolean;
   e621_user: string | null;
+  /** The connected Bluesky handle, if any. */
+  bluesky?: string | null;
+  /** The X window holds a login. */
+  x?: boolean;
+  /** Fur Affinity favorites by the program are on: it found a login. */
+  fa?: boolean;
 }
 
 export async function fetchHub(): Promise<Hub> {
@@ -403,6 +409,9 @@ export const saveKeys = (keys: {
 }) =>
   hubSend("keys", keys);
 export const connectBluesky = (handle: string, password: string) => hubSend("bluesky", { handle, password });
+/** Opens the X window to sign in; the answer comes once it closes. */
+export const connectFa = () => hubSend("fa");
+export const connectX = () => hubSend("x");
 export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });

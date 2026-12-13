@@ -1,9 +1,9 @@
 {
   "name": "telegram-like-bot",
-  "productName": "Telegram Like bot",
+  "productName": "Merge all like",
   "version": "1.2.0",
   "private": true,
-  "description": "Telegram Like bot",
+  "description": "Merge all like",
   "author": "LaskyWolf",
   "main": "main.cjs",
   "scripts": {

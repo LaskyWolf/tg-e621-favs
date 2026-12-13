@@ -71,6 +71,7 @@ class FakeClient:
 
 class StubLive:
     gifs_marked = True
+    fa = None
 
     def __init__(self, client, http, config, chat, name):
         self.chat, self.name, self.delete_after = chat, name, bool(config.get("delete_after_favorite"))

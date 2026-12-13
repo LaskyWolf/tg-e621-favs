@@ -32,3 +32,28 @@ class Window(unittest.IsolatedAsyncioTestCase):
         with mock.patch.dict(os.environ, {"TLB_X_COMMAND": json.dumps(["/no/such/program"])}):
             with self.assertRaisesRegex(furaffinity.Unavailable, "unavailable"):
                 await x_window.like_in_window("123")
+
+
+class SignedIn(unittest.TestCase):
+    def cookies(self, folder, rows):
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        path = Path(folder) / "Network"
+        path.mkdir()
+        with closing(sqlite3.connect(path / "Cookies")) as db, db:
+            db.execute("CREATE TABLE cookies (name TEXT, host_key TEXT)")
+            db.executemany("INSERT INTO cookies VALUES (?, ?)", rows)
+
+    def test_a_login_cookie_of_x_means_signed_in(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            self.cookies(folder, [("auth_token", ".x.com"), ("lang", ".x.com")])
+            self.assertTrue(x_window.signed_in([folder]))
+
+    def test_other_cookies_or_no_window_folder_mean_signed_out(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            self.cookies(folder, [("lang", ".x.com"), ("auth_token", ".example.com")])
+            self.assertFalse(x_window.signed_in([folder]))
+            self.assertFalse(x_window.signed_in([folder + "/missing"]))

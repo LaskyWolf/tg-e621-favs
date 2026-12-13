@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import App from "./App";
-import { activateChat, fetchHub, logOut, messageOf, type Hub } from "./api";
+import { activateChat, connectFa, connectX, fetchHub, logOut, messageOf, type Hub } from "./api";
+import ConnectBluesky from "./ConnectBluesky";
 import Rail from "./Rail";
 import Welcome from "./Welcome";
 
@@ -14,6 +15,8 @@ export default function Root() {
   const [offline, setOffline] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [blueskyOpen, setBlueskyOpen] = useState(false);
+  const [connecting, setConnecting] = useState<"x" | "fa" | null>(null);
   const [railOpen, setRailOpen] = useState(() => localStorage.getItem("rail") !== "closed");
   useEffect(() => localStorage.setItem("rail", railOpen ? "open" : "closed"), [railOpen]);
 
@@ -47,6 +50,11 @@ export default function Root() {
       setError(messageOf(problem));
     }
   }
+  const signIn = async (site: "x" | "fa") => {
+    setConnecting(site);
+    await change(site === "x" ? connectX : connectFa);
+    setConnecting(null);
+  };
   const signOut = () => {
     if (window.confirm("Sign out of Telegram? Your checked cards stay on this computer.")) void change(logOut);
   };
@@ -61,7 +69,18 @@ export default function Root() {
         onActivate={(id) => void change(() => activateChat(id))}
         onChooseChats={() => setChoosing(true)}
         onSignOut={signOut}
+        onBluesky={() => setBlueskyOpen(true)}
+        onX={() => void signIn("x")}
+        onFa={() => void signIn("fa")}
+        connecting={connecting}
       />
+      {blueskyOpen && (
+        <ConnectBluesky connected={Boolean(hub.bluesky)} onClose={() => setBlueskyOpen(false)}
+                        onDone={(next) => {
+                          apply(next);
+                          setBlueskyOpen(false);
+                        }} />
+      )}
       <div className="work">
         <App key={String(hub.active)} />
       </div>

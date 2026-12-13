@@ -5,7 +5,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { nextStep, sitePage } = require("./like.cjs");
 
 app.setName("tg-e621-favs X");
-// The desktop app starts this window as `<program> --x-window <tweet> <like|unlike>`.
+// The desktop app starts this window as `<program> --x-window <tweet> <like|unlike>`, or with `0 login` to sign in.
 const [tweet, action] = process.argv.slice(2).filter((arg) => arg !== "--x-window");
 const post = `https://x.com/i/status/${tweet}`;
 const title = "X · Sign in if asked, then wait";
@@ -38,9 +38,26 @@ const READ = `({
 })`;
 const PRESS = `document.querySelector('article [data-testid="like"], article [data-testid="unlike"]')?.click()`;
 
+/** Waits for X's login cookie, so the window closes by itself once you are signed in. */
+async function signIn(window) {
+  const { cookies } = window.webContents.session;
+  await window.webContents.loadURL("https://x.com/login").catch((error) => {
+    if (error.code !== "ERR_ABORTED") throw error;
+  });
+  while (!window.isDestroyed()) {
+    await wait(1000);
+    if ((await cookies.get({ name: "auth_token" })).some((cookie) => cookie.domain.endsWith("x.com"))) {
+      await cookies.flushStore();
+      return "signed_in";
+    }
+  }
+  throw new Error("The X window closed before you signed in.");
+}
+
 async function run() {
-  if (!/^\d+$/.test(tweet ?? "") || !["like", "unlike"].includes(action)) throw new Error("Invalid X action.");
+  if (!/^\d+$/.test(tweet ?? "") || !["like", "unlike", "login"].includes(action)) throw new Error("Invalid X action.");
   const window = lockedWindow();
+  if (action === "login") return signIn(window);
   const contents = window.webContents;
   await contents.loadURL(post).catch((error) => {
     if (error.code !== "ERR_ABORTED") throw error;

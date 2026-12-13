@@ -5,7 +5,7 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { nextStep, submissionState, sitePage } = require("./submission.cjs");
 
 app.setName("tg-e621-favs Fur Affinity");
-// The desktop app starts this window as `<program> --fa-window <post> <action>`.
+// The desktop app starts this window as `<program> --fa-window <post> <action>`, or with `0 login` to sign in.
 const [post, action] = process.argv.slice(2).filter((arg) => arg !== "--fa-window");
 const submission = `https://www.furaffinity.net/view/${post}/`;
 const title = "Fur Affinity · Complete any browser check or sign in";
@@ -70,11 +70,27 @@ async function look(window, progress) {
   return nextStep(submissionState(page, post), action, progress);
 }
 
+/** Waits for Fur Affinity's login cookies, so the window closes by itself once you are signed in. */
+async function signIn(window) {
+  const { cookies } = window.webContents.session;
+  await navigate(window.webContents, "https://www.furaffinity.net/login/");
+  while (!window.isDestroyed()) {
+    await wait(1000);
+    const names = (await cookies.get({})).filter((cookie) => cookie.domain.endsWith("furaffinity.net")).map((cookie) => cookie.name);
+    if (names.includes("a") && names.includes("b")) {
+      await cookies.flushStore();
+      return "signed_in";
+    }
+  }
+  throw new Error("The Fur Affinity window closed before you signed in.");
+}
+
 async function run() {
-  if (!/^\d+$/.test(post ?? "") || !["favorite", "undo"].includes(action)) {
+  if (!/^\d+$/.test(post ?? "") || !["favorite", "undo", "login"].includes(action)) {
     throw new Error("Invalid Fur Affinity action.");
   }
   const window = lockedWindow();
+  if (action === "login") return signIn(window);
   await navigate(window.webContents, submission);
   let progress = { sent: false, returned: false };
   while (!window.isDestroyed()) {

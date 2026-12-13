@@ -1,4 +1,4 @@
-# Telegram Like bot
+# Merge all like
 
 Reads the images and links in your Telegram Saved Messages, or in another chat of yours, and looks for each one on e621. A live page shows every checked message next to its match, and you choose which matches to add to your e621 favorites.
 
@@ -31,7 +31,7 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 Download the installer from the [latest release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
 
 - **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Telegram Like bot* from the menu.
+- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Merge all like* from the menu.
 
 The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [desktop/README.md](desktop/README.md#where-your-data-lives), together with how to build the packages yourself.
 
@@ -161,6 +161,8 @@ What is kept of a deleted message:
 ## Likes on Twitter and Bluesky
 
 A card in **Manual review** that is only on Twitter or Bluesky has a **Like** button.
+
+You can also connect both accounts from **Accounts** in the left column, and disconnect Bluesky there.
 
 - **Bluesky:** the first press asks for your handle and an [app password](https://bsky.app/settings/app-passwords). The program checks them with Bluesky and keeps them in `config.json`. After that the button shows how many people liked the post and likes it as you. Each automatic favorites run also likes the Bluesky posts that are a trusted match of at least the automatic rule's similarity and have 10 or more likes.
 - **Twitter (X):** the button opens the program's own X window on the tweet. Sign in there once; it keeps the login in its own folder and presses X's heart for you. The count comes from FxTwitter. Nothing is liked automatically: X can restrict accounts that automate likes, so each tweet needs your press.

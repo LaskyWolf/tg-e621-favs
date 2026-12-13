@@ -9,7 +9,7 @@ and stops the backend when the window closes. The backend also starts this same 
 
 - **Windows:** run `TelegramLikeBot-Setup.exe`. It installs for your user only and needs no administrator rights.
   Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.
-- **Linux:** `flatpak install --user TelegramLikeBot.flatpak`, then start **Telegram Like bot** from the app menu.
+- **Linux:** `flatpak install --user TelegramLikeBot.flatpak`, then start **Merge all like** from the app menu.
 
 Both files are attached to each [release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest). The **Desktop** workflow builds them.
 

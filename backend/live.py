@@ -131,6 +131,13 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
             self.notice(f"Fur Affinity automatic favorites are off: {self.fa_off}")
         self.load_history()
 
+    def refresh_fa(self):
+        """Looks for a Fur Affinity login again, such as one just made in the program's own window."""
+        try:
+            self.fa, self.fa_off = furaffinity.Account(self.http, furaffinity.browser_login()), None
+        except furaffinity.Unavailable as error:
+            self.fa, self.fa_off = None, str(error)
+
     def load_previews(self):
         if not storage.PREVIEWS.exists():
             return
@@ -415,7 +422,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
                 await self.client.delete_messages(self.chat, [previous])
             except FAILURES as error:  # already deleted by hand, for example; the new reply still goes out
                 storage.log(f"The previous reply to Show in Telegram stays in {self.chat_name}: {error}")
-        sent = await self.client.send_message(self.chat, "↑ found with Telegram Like bot", reply_to=message)
+        sent = await self.client.send_message(self.chat, "↑ found with Merge all like", reply_to=message)
         self.pointer.write_text(f"{sent.id}\n", encoding="utf-8")
 
     def mark_fa_done(self, post, state="already"):

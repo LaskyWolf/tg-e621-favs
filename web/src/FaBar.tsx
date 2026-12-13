@@ -54,7 +54,7 @@ function Picking({ visible, page, faPicked, onPicked, onFaPick, onFavorite, onSk
         disabled={chosen.length === 0}
         onClick={() => {
           const what = `${number.format(posts.length)} Fur Affinity ${posts.length === 1 ? "post" : "posts"}`;
-          if (window.confirm(`Favorite ${what}? Your browser opens them 10 at a time; its Telegram Like bot script ` +
+          if (window.confirm(`Favorite ${what}? Your browser opens them 10 at a time; its Merge all like script ` +
                              "presses +Fav in each and closes the tab.")) {
             onFavorite(posts);
             onPicked(new Set());

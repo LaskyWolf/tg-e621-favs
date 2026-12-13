@@ -22,7 +22,7 @@
       try {
         return sessionStorage.getItem(`${key}${name}`);
       } catch (error) {
-        console.log("Telegram Like bot: no session storage, so the tab forgets it was opened by the program", error);
+        console.log("Merge all like: no session storage, so the tab forgets it was opened by the program", error);
         return null;
       }
     },
@@ -31,7 +31,7 @@
         if (value) sessionStorage.setItem(`${key}${name}`, value);
         else sessionStorage.removeItem(`${key}${name}`);
       } catch (error) {
-        console.log("Telegram Like bot: could not keep this tab's note", error);
+        console.log("Merge all like: could not keep this tab's note", error);
       }
     },
   };
@@ -55,7 +55,7 @@
   bar.style.cssText =
     "position:fixed;bottom:0;left:0;right:0;z-index:2147483647;padding:10px;background:#222;color:#fff;font:16px sans-serif;text-align:center;box-shadow:0 -2px 8px #0008";
   const say = (text, ...buttons) => {
-    bar.replaceChildren(`Telegram Like bot: ${text}`, ...buttons);
+    bar.replaceChildren(`Merge all like: ${text}`, ...buttons);
     if (!bar.isConnected) document.body.append(bar);
   };
   const button = (label, onClick) => {
@@ -105,7 +105,7 @@
         if (!page.includes(`/unfav/${post}/`)) throw new Error("no -Fav after +Fav");
         tell(orders, "fa-done", "favorited, the program knows", true);
       } catch (error) {
-        console.log("Telegram Like bot: +Fav failed", error);
+        console.log("Merge all like: +Fav failed", error);
         say("Fur Affinity didn't take the +Fav: press it yourself");
       }
     }, wait);
@@ -134,6 +134,6 @@
 
   if (!post) return;
   const orders = tabOrders();
-  if (!orders.token) return console.log("Telegram Like bot: this tab has no #tg-fav=… in its address, so the script leaves it alone");
+  if (!orders.token) return console.log("Merge all like: this tab has no #tg-fav=… in its address, so the script leaves it alone");
   choose(orders);
 })();

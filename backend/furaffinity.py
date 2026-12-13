@@ -71,6 +71,22 @@ async def browser_choice(post, action):
     return chosen_state(output if process.returncode == 0 else None, action)
 
 
+async def sign_in():
+    """Opens the Fur Affinity window on its login page; it closes once you are signed in."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *browser_command(), "0", "login", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError as error:
+        raise Unavailable("Fur Affinity's window is unavailable. Run npm ci --prefix fa-browser, then try again.") from error
+    output = await window_output(process)
+    try:
+        result = json.loads(output) if process.returncode == 0 else {}
+    except ValueError:
+        result = {}
+    if result.get("state") != "signed_in":
+        raise Unavailable(result.get("error") or "Fur Affinity's window closed before you signed in.")
+
+
 async def window_output(process, site="Fur Affinity"):
     """What the Fur Affinity window printed once it closed. A window still open after BROWSER_TIMEOUT, or
     when the request is cancelled, is closed first."""
@@ -169,8 +185,8 @@ def browser_login(folders=BROWSER_FOLDERS, windows=WINDOW_FOLDERS):
         if login:
             logins.append(login)
     if not logins:
-        raise Unavailable("Log in to furaffinity.net in Firefox or Zen, or press Favorite on FA once and sign in "
-                          "there, then restart this program.")
+        raise Unavailable("Sign in to Fur Affinity from Accounts in the left column, or log in to furaffinity.net "
+                          "in Firefox or Zen and restart this program.")
     newest = max(logins, key=lambda login: login["used"])
     return {"a": newest["a"], "b": newest["b"]}
 

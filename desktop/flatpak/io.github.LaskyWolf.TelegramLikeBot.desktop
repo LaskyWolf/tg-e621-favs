@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Telegram Like bot
+Name=Merge all like
 Comment=Find your Telegram pictures on e621 and favorite them
 Exec=telegram-like-bot
 Icon=io.github.LaskyWolf.TelegramLikeBot
