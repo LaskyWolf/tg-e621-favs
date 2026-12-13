@@ -1,5 +1,6 @@
 """The long jobs the page starts on a chat: checks, deleting from Telegram, and the one-time upkeep of old cards."""
 import asyncio
+import contextvars
 
 from telethon.tl.functions.messages import GetHistoryRequest
 from telethon.tl.types import InputMessagesFilterGif, InputMessagesFilterVideo
@@ -14,6 +15,7 @@ from services import FAILURES
 
 TELEGRAM_NO_COUNT = 2**31 - 1  # what Telegram sends as the message count when it has none to give
 BATCH = 100  # messages asked of Telegram at once
+SOURCE = contextvars.ContextVar("source", default="chat")  # which of the sources checked together this task counts for
 
 
 
@@ -26,6 +28,19 @@ def rechecked(searched, gone):
 
 class Jobs:
     """The part of Live that runs its jobs. Each job tells the page how it ended through notice() or stopped()."""
+
+    def counter(index):
+        """`total` (0) or `done` (1) of the source this task runs for, so sources checked together don't overwrite each other."""
+        def read(self):
+            return self.__dict__.get("counts_of", {}).get(SOURCE.get(), [None, None])[index]
+
+        def write(self, value):
+            self.__dict__.setdefault("counts_of", {}).setdefault(SOURCE.get(), [None, None])[index] = value
+
+        return property(read, write)
+
+    total, done = counter(0), counter(1)
+    del counter
 
     async def check(self, messages, **progress):
         """Looks up `messages` with the page's settings; `progress` says whether and where the run is kept."""
@@ -43,13 +58,14 @@ class Jobs:
             await self.check_videos()
 
     async def check_everything(self):
-        """The Telegram chat, then your Bluesky and X likes. A Stop ends the whole run; a site that can't be read says
-        why on the page and the next one still runs."""
-        await self.check_all()
-        for site in likes.SITES:
-            if asyncio.current_task().cancelling():
-                return
-            await self.import_likes(site)
+        """The Telegram chat and your Bluesky and X likes, all at the same time, each counting its own progress. A Stop
+        ends all of them; a site that can't be read says why on the page and the others go on."""
+        async def source(name, job):
+            SOURCE.set(name)
+            await job
+
+        await asyncio.gather(source("chat", self.check_all()),
+                             *(source(site, self.import_likes(site)) for site in likes.SITES))
 
     async def run(self):
         try:

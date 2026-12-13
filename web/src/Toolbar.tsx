@@ -93,7 +93,7 @@ function StartStop({ state, offline, workers, act }: ButtonProps) {
   }
   return (
     <button className="primary" onClick={() => act(() => start(workers, "everything"))} disabled={!state || offline}
-            title="Checks the Telegram chat, then your Twitter and Bluesky likes">
+            title="Checks the Telegram chat, then your Twitter and Bluesky likes, all at once">
       Start check
     </button>
   );

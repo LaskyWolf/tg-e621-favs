@@ -80,6 +80,7 @@ def add_board_routes(app, live, token, port, hub=None):
 
     def job(data, workers):
         """The job /api/start asked for, announced on the page."""
+        live.counts_of = {}  # a new job counts from zero, not on top of the sources of the last one
         if data.get("clear") is True:
             return clearing(data.get("limit"))
         if data.get("everything") is True:

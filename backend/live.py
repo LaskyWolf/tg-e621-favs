@@ -549,6 +549,11 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
         # made megabytes the page had to read before it showed anything.
         return changed if after != 0 else changed[-FIRST_PAGE:]
 
+    def sum_of(self, index):
+        """The total (0) or done (1) of every source running together, None while none has counted."""
+        values = [counts[index] for counts in self.__dict__.get("counts_of", {}).values() if counts[index] is not None]
+        return sum(values) if values else None
+
     def state(self, after):
         counts, to_clear = self.totals_now()
         return {
@@ -556,7 +561,7 @@ class Live(DuplicateLinks, TweetLikes, Jobs):
             "running": bool(self.task and not self.task.done()),
             "auto_running": bool(self.auto_task and not self.auto_task.done()),
             "workers": self.workers,
-            "total": self.total, "done": self.done, "position": storage.read_position(),
+            "total": self.sum_of(0), "done": self.sum_of(1), "position": storage.read_position(),
             "sauce": {"remaining": self.sauce.remaining, "off": self.sauce.off},
             "counts": counts, "notices": self.notices, "to_clear": to_clear,
             "auto_rule": auto_rule(), "job": self.job if self.task and not self.task.done() else None,

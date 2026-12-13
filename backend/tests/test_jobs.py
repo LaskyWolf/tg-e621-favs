@@ -113,32 +113,35 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.notices[-1], "The run stopped with an error: 'matches'")
         self.assertIsInstance(log_error.call_args.args[0], KeyError)  # its traceback goes to the log
 
-    async def test_check_everything_checks_the_chat_then_each_site_and_a_stop_ends_it_all(self):
-        order = []
+    async def test_check_everything_runs_the_chat_and_each_site_together_with_their_own_counts(self):
+        started = []
+        release = asyncio.Event()
 
         async def chat():
-            order.append("chat")
+            started.append("chat")
+            await release.wait()
 
         async def site(name):
-            order.append(name)
+            started.append(name)
+            await release.wait()
 
-        self.live.check_all, self.live.import_likes = chat, site
-        await jobs.Jobs.check_everything(self.live)
-        self.assertEqual(order, ["chat", "bluesky", "x"])
+        live = SimpleNamespace(check_all=chat, import_likes=site, counts_of={})
+        task = asyncio.create_task(jobs.Jobs.check_everything(live))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.assertEqual(sorted(started), ["bluesky", "chat", "x"])  # none waited for another
+        release.set()
+        await task
 
-        order.clear()
-
-        async def stopped_chat():
-            order.append("chat")
-            asyncio.current_task().cancel()
-            try:
-                await asyncio.sleep(0)
-            except asyncio.CancelledError:
-                pass  # check_all reports a Stop itself and returns
-
-        self.live.check_all = stopped_chat
-        await jobs.Jobs.check_everything(self.live)
-        self.assertEqual(order, ["chat"])
+    async def test_sources_checked_together_each_keep_their_own_total_and_done(self):
+        live = SimpleNamespace(counts_of={})
+        for name, total in (("chat", 10), ("x", 5)):
+            jobs.SOURCE.set(name)
+            jobs.Jobs.total.fset(live, total)
+            jobs.Jobs.done.fset(live, total - 1)
+        jobs.SOURCE.set("chat")
+        self.assertEqual((jobs.Jobs.total.fget(live), jobs.Jobs.done.fget(live)), (10, 9))
+        jobs.SOURCE.set("chat")
 
     async def test_check_all_checks_the_videos_after_the_new_messages_but_not_after_a_stop(self):
         order = []
