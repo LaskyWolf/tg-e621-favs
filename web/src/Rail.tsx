@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { ChatId, ChatInfo, Hub } from "./api";
 
 interface Props {
@@ -22,7 +22,7 @@ interface Props {
 interface Account {
   key: string;
   name: string;
-  tile: string;
+  tile: ReactNode;
   text: string;
   signedIn: boolean;
   onClick: () => void;
@@ -43,10 +43,17 @@ function ChatIcon({ chat }: { chat: ChatInfo }) {
   return <img className="chat-icon" alt="" src={`/api/hub/chat/${chat.id}/photo`} onError={() => setMissing(true)} />;
 }
 
+/** The old Twitter bird, which the X account is shown as. */
+const BIRD = (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+    <path d="M23.953 4.57a10 10 0 01-2.825.775 4.958 4.958 0 002.163-2.723c-.951.555-2.005.959-3.127 1.184a4.92 4.92 0 00-8.384 4.482C7.69 8.095 4.067 6.13 1.64 3.162a4.822 4.822 0 00-.666 2.475c0 1.71.87 3.213 2.188 4.096a4.904 4.904 0 01-2.228-.616v.06a4.923 4.923 0 003.946 4.827 4.996 4.996 0 01-2.212.085 4.936 4.936 0 004.604 3.417 9.867 9.867 0 01-6.102 2.105c-.39 0-.779-.023-1.17-.067a13.995 13.995 0 007.557 2.209c9.053 0 13.998-7.496 13.998-13.985 0-.21 0-.42-.015-.63A9.935 9.935 0 0024 4.59z" />
+  </svg>
+);
+
 const ACCOUNT_TILES = [
   { key: "bluesky", name: "Bluesky", tile: "B" },
   { key: "fa", name: "Fur Affinity", tile: "FA" },
-  { key: "x", name: "X", tile: "X" },
+  { key: "x", name: "Twitter", tile: BIRD },
 ] as const;
 
 /** What stays when the side column is closed: one icon per chat and per account, each opening what its full button does. */
@@ -78,7 +85,7 @@ function Accounts({ hub, onBluesky, onX, onFa, connecting }: Pick<Props, "hub" |
       text: hub.bluesky ? `@${hub.bluesky}` : "Connect" },
     { key: "fa", name: "Fur Affinity", tile: "FA", signedIn: Boolean(hub.fa), onClick: onFa, disabled: connecting === "fa",
       text: connecting === "fa" ? "Sign in in the window…" : hub.fa ? "Signed in" : "Sign in" },
-    { key: "x", name: "X", tile: "X", signedIn: Boolean(hub.x), onClick: onX, disabled: connecting === "x",
+    { key: "x", name: "Twitter", tile: BIRD, signedIn: Boolean(hub.x), onClick: onX, disabled: connecting === "x",
       text: connecting === "x" ? "Sign in in the window…" : hub.x ? "Signed in" : "Sign in" },
   ];
   return (

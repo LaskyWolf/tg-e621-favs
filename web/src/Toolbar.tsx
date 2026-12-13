@@ -93,13 +93,13 @@ function StartStop({ state, offline, workers, act }: ButtonProps) {
   }
   return (
     <button className="primary" onClick={() => act(() => start(workers, "everything"))} disabled={!state || offline}
-            title="Checks the Telegram chat, then your X and Bluesky likes">
+            title="Checks the Telegram chat, then your Twitter and Bluesky likes">
       Start check
     </button>
   );
 }
 
-/** One source on its own: the Telegram chat, then your X and Bluesky likes; their cards join this board under that Type. */
+/** One source on its own: the Telegram chat, then your Twitter and Bluesky likes; their cards join this board under that Type. */
 function Sources({ state, offline, workers, act }: ButtonProps) {
   const idle = Boolean(state) && !state?.running && !offline;
   return (
@@ -109,7 +109,7 @@ function Sources({ state, offline, workers, act }: ButtonProps) {
       </button>
       {(["x", "bluesky"] as const).map((site) => (
         <button key={site} onClick={() => act(() => start(workers, site))} disabled={!idle}>
-          {site === "x" ? "X" : "Bluesky"}
+          {site === "x" ? "Twitter" : "Bluesky"}
         </button>
       ))}
     </>

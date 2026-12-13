@@ -64,14 +64,14 @@ describe("Toolbar", () => {
     const fetch = serve({ "/api/": json(state()) });
     show(state());
     fireEvent.click(button("Telegram"));
-    fireEvent.click(button("X"));
+    fireEvent.click(button("Twitter"));
     fireEvent.click(button("Bluesky"));
     expect(sent(fetch, "/api/start")).toEqual([
       expect.objectContaining({ everything: false, misses: false }), expect.objectContaining({ likes: "x" }),
       expect.objectContaining({ likes: "bluesky" })]);
     cleanup();
     show(state({ running: true }));
-    expect(button("X").disabled).toBe(true);
+    expect(button("Twitter").disabled).toBe(true);
     expect(button("Telegram").disabled).toBe(true);
   });
 

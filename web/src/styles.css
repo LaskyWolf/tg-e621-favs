@@ -1771,7 +1771,7 @@ option:checked {
 }
 .rail .tile-bluesky { background: #1a73e8; }
 .rail .tile-fa { background: #c4552d; }
-.rail .tile-x { background: #000; box-shadow: inset 0 0 0 1px #555; }
+.rail .tile-x { background: #1d9bf0; }
 [data-platform="windows"] .rail .tile { border-radius: 50%; }
 .rail .pill {
   flex: none;

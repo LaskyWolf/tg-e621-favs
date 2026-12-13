@@ -49,7 +49,7 @@ export const kinds: [Kind, string][] = [
   ["video", "Videos"],
   ["other", "Other (links, tweets)"],
   ["bluesky", "Bluesky likes"],
-  ["x", "X likes"],
+  ["x", "Twitter likes"],
 ];
 
 /** The option saved under `key`, or the first of `options` when none is saved or storage is off. */

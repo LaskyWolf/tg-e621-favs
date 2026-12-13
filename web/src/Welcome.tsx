@@ -47,7 +47,7 @@ function LikesForm({ hub, busy, onHub, onRun, onContinue }: {
           <button type="button" onClick={() => setBluesky(true)} disabled={busy}>{hub.bluesky ? "Change" : "Connect"}</button>
         </li>
         <li>
-          <span><b>X</b><small>{hub.x ? "Signed in" : "Reads your Likes page in a window of this program"}</small></span>
+          <span><b>Twitter</b><small>{hub.x ? "Signed in" : "Reads your Likes page in a window of this program"}</small></span>
           <button type="button" onClick={() => void onRun(connectX)} disabled={busy}>{hub.x ? "Sign in again" : "Sign in"}</button>
         </li>
         <li>

@@ -25,7 +25,7 @@ describe("Rail", () => {
     fireEvent.click(screen.getByRole("button", { name: "Saved Messages" }));
     expect(props.onActivate).toHaveBeenCalledWith("me");
     fireEvent.click(screen.getByRole("button", { name: "Bluesky" }));
-    fireEvent.click(screen.getByRole("button", { name: "X" }));
+    fireEvent.click(screen.getByRole("button", { name: "Twitter" }));
     fireEvent.click(screen.getByRole("button", { name: "Fur Affinity" }));
     fireEvent.click(screen.getByRole("button", { name: "Choose chats" }));
     expect([props.onBluesky, props.onX, props.onFa, props.onChooseChats].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1]);
@@ -56,7 +56,7 @@ describe("Rail", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Fur Affinity.*Signed in$/ }));
     expect(onFa).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /^Bluesky.*@fox\.bsky\.social$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^X.*Signed in$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Twitter.*Signed in$/ }));
     expect(onBluesky).toHaveBeenCalled();
     expect(onX).toHaveBeenCalled();
   });
@@ -64,7 +64,7 @@ describe("Rail", () => {
   it("offers to connect accounts that are not", () => {
     show(true);
     expect(screen.getByRole("button", { name: /^Bluesky.*Connect$/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^X.*Sign in$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Twitter.*Sign in$/ })).toBeTruthy();
   });
 
   it("shows no names or sign-out when closed, and its toggle opens it", () => {
