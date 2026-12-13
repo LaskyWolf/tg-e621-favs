@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { Row } from "./api";
 
-export const PAGE = 200;
+export const PAGE = 100;
 
 /** Which of `visible` the wall shows, a page at a time. New cards join at the bottom, so a tab opens on its last
  * page and grows downward while a check runs; `newestFirst` opens on the first page instead. `reset` goes back to

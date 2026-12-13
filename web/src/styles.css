@@ -431,6 +431,11 @@ main {
   color: var(--ink);
   border-radius: 3px;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  /* A sheet far from the screen isn't drawn until it comes near, so a long wall stays light. Its pin and sticker
+     stick out of the paper: the clip margin keeps them whole. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+  overflow-clip-margin: 20px;
 }
 
 .sheet::before {
