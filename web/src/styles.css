@@ -1715,3 +1715,34 @@ option:checked {
 .sources small {
   opacity: 0.7;
 }
+
+/* Other: the card's rarer choices in a small menu above its button, so the card keeps to Add, Skip and Other. */
+.other {
+  position: relative;
+}
+
+.other-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: max-content;
+  padding: var(--space-2);
+  background: var(--sheet);
+  border: 1px solid #c8c2b4;
+  border-radius: var(--radius);
+  box-shadow: 0 6px 16px rgba(30, 15, 0, 0.35);
+}
+
+.other-menu .pen {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.viewer-actions .other-menu {
+  background: #1d1b19;
+  border-color: var(--line);
+}

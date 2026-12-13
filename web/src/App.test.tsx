@@ -106,7 +106,7 @@ describe("App", () => {
     const fetch = program(board, { "/api/choose": new Response("e621 is down", { status: 503 }) });
     render(<App />);
     await screen.findByRole("article");
-    choose(1, "Favorite on e621");
+    choose(1, "Add");
     expect(sheets()).toEqual(["Message 1: Favorited"]);
     expect(await screen.findByText(/Message #1 was put back: e621 is down/)).toBeTruthy();
     expect(sheets()).toEqual(["Message 1: To review"]);
@@ -123,7 +123,7 @@ describe("App", () => {
     });
     render(<App />);
     await screen.findByRole("article");
-    choose(1, "Skip e621");
+    choose(1, "Skip");
     await waitFor(() => expect(sheets()).toEqual(["Message 1: Skipped"]));
   });
 
@@ -135,10 +135,10 @@ describe("App", () => {
     });
     render(<App />);
     await screen.findByRole("article");
-    choose(1, "Favorite on FA ↗");
+    choose(1, "Add");
     expect(screen.getByRole("status").textContent).toContain("Waiting for Fur Affinity");
     expect(sheets()).toEqual(["Message 1: To review"]);
-    expect((screen.getByRole("button", { name: "Favorite on FA ↗" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled).toBe(true);
     answer(new Response("Fur Affinity asked for a sign-in", { status: 401 }));
     expect(await screen.findByText("Fur Affinity asked for a sign-in")).toBeTruthy();
     expect(screen.queryByText(/Waiting for Fur Affinity/)).toBeNull();

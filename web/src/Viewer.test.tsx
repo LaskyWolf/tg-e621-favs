@@ -216,14 +216,15 @@ describe("Viewer", () => {
     const viewer = () => within(screen.getByRole("dialog"));
     const mine = () => viewer().getAllByRole("img")[0].getAttribute("src");
     fireEvent.click(screen.getByRole("button", { name: "Show the pictures of message 1 larger" }));
-    fireEvent.click(viewer().getByRole("button", { name: "Favorite on e621" }));
+    fireEvent.click(viewer().getByRole("button", { name: "Add" }));
     expect(onChoose).toHaveBeenLastCalledWith(1, "7", undefined, "favorite");
     expect(mine()).toBe("/full/2");
+    fireEvent.click(viewer().getByRole("button", { name: "Other" }));
     fireEvent.click(viewer().getByRole("button", { name: "Undo e621 favorite" }));
     expect(onChoose).toHaveBeenLastCalledWith(2, "8", undefined, "undo");
     expect(mine()).toBe("/full/2");
     fireEvent.click(viewer().getByRole("button", { name: "Next card" }));
-    fireEvent.click(viewer().getByRole("button", { name: "Skip e621" }));
+    fireEvent.click(viewer().getByRole("button", { name: "Skip" }));
     expect(onChoose).toHaveBeenLastCalledWith(3, "9", undefined, "skip");
     // The last card has none after it, so its viewer stays open.
     expect(mine()).toBe("/full/3");

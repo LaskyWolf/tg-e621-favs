@@ -133,6 +133,8 @@ function WrongButton({ message, m, several, inViewer, small, onWrong }: {
   ) : notMine;
 }
 
+/** What a card asks, in three places: Add, Skip, and Other, which holds the rest (undo, "my picture", a second
+ * site's choices). With several matches, Add and Skip act on the first one that offers them. */
 function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = false }: {
   message: number;
   matches: Match[];
@@ -142,30 +144,52 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
   /** In the large view, a favorite or skip also opens the next card there. */
   inViewer?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   // On the card, only a match waiting for your yes asks here; the others' button is in the footer.
+  const wrong = onWrong ? matches.filter((m) => m.state !== "gone" && (inViewer || unconfirmed(m))) : [];
+  const items = matches.flatMap((m) => choicesOf(m).map((action) => ({ m, action })));
+  const add = items.find((item) => item.action === "favorite");
+  const skip = items.find((item) => item.action === "skip");
+  const rest = items.filter((item) => item !== add && item !== skip);
+  const several = (m: Match) => matches.filter((other) => onFa(other) === onFa(m)).length > 1;
+
+  function pen({ m, action }: { m: Match; action: Choice }, short?: string) {
+    const { label, title } = choiceText(action, m, several(m));
+    return (
+      <button
+        key={`${m.post}-${action}`}
+        className={`pen pen-${action}`}
+        disabled={faPending && onFa(m)}
+        title={title}
+        data-next={inViewer && action !== "undo" ? "" : undefined}
+        onClick={() => onChoose(message, m.post, m.site, action)}
+      >
+        {short ? `${short}${several(m) ? ` #${m.post}` : ""}` : label}
+      </button>
+    );
+  }
+
+  const hasOther = rest.length > 0 || wrong.length > 0;
   return (
     <span className="choices">
-      {onWrong && matches.filter((m) => m.state !== "gone" && (inViewer || unconfirmed(m))).map((m) => (
-        <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m} several={matches.length > 1}
-                     inViewer={inViewer} small={false} onWrong={onWrong} />
-      ))}
-      {matches.flatMap((m) =>
-        choicesOf(m).map((action) => {
-          const sameSite = matches.filter((other) => onFa(other) === onFa(m)).length > 1;
-          const { label, title } = choiceText(action, m, sameSite);
-          return (
-            <button
-              key={`${m.post}-${action}`}
-              className={`pen pen-${action}`}
-              disabled={faPending && onFa(m)}
-              title={title}
-              data-next={inViewer && action !== "undo" ? "" : undefined}
-              onClick={() => onChoose(message, m.post, m.site, action)}
-            >
-              {label}
-            </button>
-          );
-        }),
+      {add && pen(add, "Add")}
+      {skip && pen(skip, "Skip")}
+      {hasOther && (
+        <span className="other" role="presentation" onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setOpen(false)}
+              onKeyDown={(event) => event.key === "Escape" && setOpen(false)}>
+          <button className="pen pen-other" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}>
+            Other
+          </button>
+          {open && (
+            <span className="other-menu" role="presentation" onClick={() => setOpen(false)}>
+              {wrong.map((m) => (
+                <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m}
+                             several={matches.length > 1} inViewer={inViewer} small={false} onWrong={onWrong!} />
+              ))}
+              {rest.map((item) => pen(item))}
+            </span>
+          )}
+        </span>
       )}
     </span>
   );

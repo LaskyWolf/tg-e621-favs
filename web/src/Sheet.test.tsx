@@ -17,7 +17,15 @@ function show(card: Row, props: Partial<ComponentProps<typeof Sheet>> = {}) {
   return { onChoose, sheet: screen.getByRole("article") };
 }
 const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
-const choices = () => [...document.querySelectorAll(".choices button")].map((b) => b.textContent);
+const openOther = () => {
+  const other = screen.queryByRole("button", { name: "Other" });
+  if (other?.getAttribute("aria-expanded") === "false") fireEvent.click(other);
+};
+/** The card's choice buttons, with the Other menu opened. */
+const choices = () => {
+  openOther();
+  return [...document.querySelectorAll(".choices button")].map((b) => b.textContent);
+};
 
 afterEach(() => {
   cleanup();
@@ -34,17 +42,17 @@ describe("Sheet", () => {
     expect(within(sheet).getByRole("link", { name: "Open on e621" }).getAttribute("href")).toBe("https://e621.net/posts/7");
   });
 
-  it("offers Favorite and Skip on a waiting match, and sends the choice", () => {
+  it("offers Add and Skip on a waiting match, and sends the choice", () => {
     const { onChoose } = show(row(12, "would_favorite", { matches: [e621("7")] }));
-    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);
-    fireEvent.click(button("Skip e621"));
+    expect(choices()).toEqual(["Add", "Skip"]);
+    fireEvent.click(button("Skip"));
     expect(onChoose).toHaveBeenCalledWith(12, "7", undefined, "skip");
   });
 
   it("asks you to check a match whose post is already in your favorites but may be another picture", () => {
     show(row(12, "would_favorite", { matches: [e621("7", { trusted: false, in_favorites: true })] }));
     expect(screen.getByText("Already in your favorites: check it's your picture")).toBeTruthy();
-    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);
+    expect(choices()).toEqual(["Add", "Skip"]);
     cleanup();
     show(row(12, "already", { matches: [e621("7", { state: "already", in_favorites: true })] }));
     expect(screen.queryByText("Already in your favorites: check it's your picture")).toBeNull();  // you checked
@@ -52,10 +60,10 @@ describe("Sheet", () => {
 
   it("offers Undo on a favorite, and Favorite again after a skip or an undo", () => {
     show(row(1, "favorited", { matches: [e621("7", { state: "favorited" })] }));
-    expect(choices()).toEqual(["Undo e621 favorite"]);
+    expect(choices()).toEqual(["Other", "Undo e621 favorite"]);
     cleanup();
     show(row(1, "skipped", { matches: [e621("7", { state: "skipped" })] }));
-    expect(choices()).toEqual(["Favorite on e621"]);
+    expect(choices()).toEqual(["Add"]);
     cleanup();
     show(row(1, "already", { matches: [e621("7", { state: "already" })] }));
     expect(choices()).toEqual([]);
@@ -64,13 +72,13 @@ describe("Sheet", () => {
   it("lets you say a match isn't your picture, and take it back, from the card's footer", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7")] }), { onWrong });
-    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);  // the choices keep their place
+    expect(choices()).toEqual(["Add", "Skip"]);  // the choices keep their place
     fireEvent.click(button("Not my picture"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
     expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
-    expect(choices()).toEqual(["Favorite on e621", "Skip e621"]);  // you may still like the post
+    expect(choices()).toEqual(["Add", "Skip"]);  // you may still like the post
     fireEvent.click(button("My picture after all"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
     cleanup();
@@ -82,8 +90,10 @@ describe("Sheet", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });
     expect(screen.getByText("In your favorites, but is it your picture? The message stays in Telegram until you say")).toBeTruthy();
+    openOther();
     fireEvent.click(button("My picture"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, false);
+    openOther();
     fireEvent.click(button("Not my picture"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, true);
     cleanup();
@@ -93,19 +103,20 @@ describe("Sheet", () => {
 
   it("names the post number when two matches share a site", () => {
     show(row(1, "would_favorite", { matches: [e621("7"), e621("8")] }));
-    expect(choices()).toEqual(["Favorite on e621 #7", "Skip e621 #7", "Favorite on e621 #8", "Skip e621 #8"]);
+    expect(choices()).toEqual(["Add #7", "Skip #7", "Other", "Favorite on e621 #8", "Skip e621 #8"]);
   });
 
   it("lets a Fur Affinity favorite done by hand be recorded, and blocks FA while the FA window works", () => {
     const card = row(3, "would_favorite", { matches: [fa("70"), e621("8")] });
     show(card, { faPending: true });
-    expect(choices()).toEqual(["Favorite on e621", "Skip e621", "Favorite on FA ↗", "Skip FA", "Did it on FA"]);
+    expect(choices()).toEqual(["Add", "Skip", "Other", "Favorite on FA ↗", "Skip FA", "Did it on FA"]);
     expect(button("Favorite on FA ↗").disabled).toBe(true);
-    expect(button("Favorite on e621").disabled).toBe(false);
+    expect(button("Add").disabled).toBe(false);
   });
 
   it("records Did it on FA with the site", () => {
     const { onChoose } = show(row(3, "would_favorite", { matches: [fa("70")] }));
+    openOther();
     fireEvent.click(button("Did it on FA"));
     expect(onChoose).toHaveBeenCalledWith(3, "70", "furaffinity", "done");
     expect(screen.getByRole("link", { name: "Open on Fur Affinity" }).getAttribute("href"))
