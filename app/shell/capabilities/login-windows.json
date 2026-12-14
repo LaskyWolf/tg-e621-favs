@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "login-windows",
+  "description": "The Fur Affinity and X windows report what their page shows.",
+  "windows": ["fa", "x"],
+  "remote": {
+    "urls": [
+      "https://www.furaffinity.net/*",
+      "https://furaffinity.net/*",
+      "https://x.com/*",
+      "https://twitter.com/*",
+      "https://mobile.x.com/*"
+    ]
+  },
+  "permissions": ["allow-page-state"]
+}

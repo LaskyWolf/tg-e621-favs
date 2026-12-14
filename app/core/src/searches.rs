@@ -77,7 +77,7 @@ pub fn new_match(post: String, via: Via, score: f64, trusted: bool, site: Option
 }
 
 /// Whether a Fluffle result is a copy close enough to favorite without a person checking it.
-fn fluffle_trusted(row: &Row) -> bool {
+pub fn fluffle_trusted(row: &Row) -> bool {
     row.kind == "exact" && row.distance >= MIN_FLUFFLE_SCORE
 }
 
