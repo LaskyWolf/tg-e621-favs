@@ -20,12 +20,39 @@ impl Server {
     }
 }
 
-/// Starts the server on a free local port. Refuses at once when the page is not built, so the window says how to
+/// The port of the last start, kept so the page keeps its address: the window's saved choices (the chat rail,
+/// the sort, the filters) belong to one address, and a new port would open it with none.
+const PORT_FILE: &str = "port";
+
+/// Binds the port of the last start, or a free one when it is taken, and remembers it for the next start.
+async fn bind_port(data_dir: &std::path::Path) -> anyhow::Result<tokio::net::TcpListener> {
+    let file = data_dir.join(PORT_FILE);
+    let last = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse::<u16>().ok()).filter(|port| *port != 0);
+    let listener = match last {
+        Some(port) => match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("[developer] Port {port} of the last start is taken ({error}); the window opens without its saved choices.");
+                tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("no free local port")?
+            }
+        },
+        None => tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("no free local port")?,
+    };
+    let port = listener.local_addr()?.port();
+    if last != Some(port)
+        && let Err(error) = std::fs::write(&file, port.to_string())
+    {
+        eprintln!("[developer] The port could not be remembered in {}: {error}", file.display());
+    }
+    Ok(listener)
+}
+
+/// Starts the server on the port of the last start, or a free local port. Refuses at once when the page is not built, so the window says how to
 /// build it instead of showing an error page.
 pub async fn start_server<B: Browsers>(data_dir: PathBuf, web_dist: PathBuf, browsers: Arc<B>) -> anyhow::Result<Server> {
     let index = web_dist.join("index.html");
     anyhow::ensure!(index.exists(), "The page is not built: {} is missing. Run `npm ci && npm run build` in web/.", index.display());
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("no free local port")?;
+    let listener = bind_port(&data_dir).await?;
     let port = listener.local_addr()?.port();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(async move {
@@ -46,6 +73,18 @@ mod tests {
     use yiff_core::furaffinity::Cookies;
     use yiff_core::likes::LikeOutcome;
     use yiff_core::types::MatchState;
+
+    #[tokio::test]
+    async fn the_next_start_keeps_the_port_and_takes_another_when_it_is_busy() {
+        let dir = tempfile_dir("port");
+        let first = bind_port(&dir).await.unwrap().local_addr().unwrap().port();
+        let again = bind_port(&dir).await.unwrap();
+        assert_eq!(again.local_addr().unwrap().port(), first, "the window keeps its address");
+        let busy = bind_port(&dir).await.unwrap().local_addr().unwrap().port();
+        assert_ne!(busy, first, "a busy port gives way to a free one");
+        drop(again);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     async fn get_text(port: u16, path: &str) -> String {
         let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
