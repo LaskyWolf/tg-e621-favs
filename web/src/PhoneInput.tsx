@@ -71,7 +71,7 @@ export default function PhoneInput({ name, label }: { name: string; label: strin
     <div className="phone">
       <label className="phone-country">
         <span>Country</span>
-        <span className="phone-select">
+        <span className="phone-select" data-dial={dial ? `+${dial}` : "Choose"}>
           <Flag country={country} />
           <select value={country} required autoComplete="tel-country-code"
                   onChange={(event) => { setCountry(event.target.value as CountryCode); setTyped(""); }}>
@@ -84,7 +84,7 @@ export default function PhoneInput({ name, label }: { name: string; label: strin
       </label>
       <label className="phone-number">
         <span>{label}</span>
-        <span className="phone-field" data-dial={dial ? `+${dial}` : undefined}>
+        <span className="phone-field">
           <input type="tel" value={typed} onChange={(event) => type(event.target.value)}
                  placeholder={country === "IT" ? "333 000 0000" : undefined}
                  autoComplete="tel-national" required autoFocus />
