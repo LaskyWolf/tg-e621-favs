@@ -23,7 +23,7 @@ const countOf = (counts: Counts | undefined, f: Filter) =>
 
 /** The All card stands on the left, as tall as both rows. The first row: the main tabs, and under Manual review its Downloaded part, which shows only once that is open. The
  * second row: what was left out or went wrong. */
-const rows: Filter[][] = [["would_favorite", "favorites", "manual", "downloaded", "kept"], ["skipped", "undone", "failed"]];
+const rows: Filter[][] = [["would_favorite", "manual", "downloaded", "favorites", "kept"], ["skipped", "undone", "failed"]];
 const manualGroup: Filter[] = ["manual", "downloaded"];
 
 /** The tabs with cards in them, plus the open one. Each one shows how many cards it holds. */

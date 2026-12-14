@@ -358,7 +358,7 @@ describe("App", () => {
     await screen.findAllByRole("article");
     const pagers = () => screen.getAllByRole("navigation", { name: "Pages" });
     expect(pagers()).toHaveLength(2);
-    expect(within(pagers()[0]).getByRole("button", { current: "page" }).getAttribute("aria-label")).toBe("Page 3");
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("3");
     expect(screen.getAllByRole("article")).toHaveLength(100);
     expect(sheets()[0]).toBe("Message 151: No match");
     fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 1" }));
@@ -370,7 +370,7 @@ describe("App", () => {
     pick("Sort", "Oldest message first");
     expect(sheets()[0]).toBe("Message 1: No match");
     expect(sheets()).toHaveLength(100);
-    expect(within(pagers()[0]).getByRole("button", { current: "page" }).getAttribute("aria-label")).toBe("Page 1");
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
   });
 
   it("shows no page buttons when the cards fit on one page", async () => {

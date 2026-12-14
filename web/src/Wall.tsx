@@ -67,7 +67,7 @@ export function HistoryNote({ shown, history, loading = false, complete = false 
   );
 }
 
-/** One dot per page near the current one, the current one stretched, with arrows before and after. */
+/** Joined segments: an arrow, the page numbers near the current one, and an arrow. */
 function Pager({ paging, onPage }: { paging: ReturnType<typeof usePaging>; onPage: (page: number) => void }) {
   const { current, pages } = paging;
   return (
@@ -77,9 +77,10 @@ function Pager({ paging, onPage }: { paging: ReturnType<typeof usePaging>; onPag
         page === null ? (
           <span key={`gap-${i}`} className="pager-gap" aria-hidden="true">…</span>
         ) : (
-          <button key={page} className={`dot${page === current ? " on" : ""}`} onClick={() => onPage(page)}
-                  aria-current={page === current ? "page" : undefined} aria-label={`Page ${page + 1}`}
-                  title={`Page ${page + 1}`} />
+          <button key={page} className={page === current ? "on" : ""} onClick={() => onPage(page)}
+                  aria-current={page === current ? "page" : undefined} aria-label={`Page ${page + 1}`}>
+            {page + 1}
+          </button>
         ))}
       <button onClick={() => onPage(current + 1)} disabled={current === pages - 1} aria-label="Next page">›</button>
     </nav>
