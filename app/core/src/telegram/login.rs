@@ -65,7 +65,7 @@ fn sent_by(info: &Value) -> String {
     let to = phone.as_deref().unwrap_or("your phone");
     match info["type"]["@type"].as_str().unwrap_or_default() {
         "authenticationCodeTypeTelegramMessage" => {
-            "Telegram sent the code as a message from \"Telegram\" in the Telegram app on your other devices.".into()
+            format!("Telegram sent the code for {to} as a message from \"Telegram\" in the Telegram app on your other devices.")
         }
         "authenticationCodeTypeSms" | "authenticationCodeTypeSmsWord" | "authenticationCodeTypeSmsPhrase" => {
             format!("Telegram sent the code by SMS to {to}.")
