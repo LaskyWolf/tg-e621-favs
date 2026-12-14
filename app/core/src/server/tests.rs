@@ -405,8 +405,9 @@ async fn a_refusal_reaches_the_page_as_text_and_a_mistyped_phone_can_be_entered_
     assert!(text.contains("phone"), "{text}");
     assert_eq!(rig.post_json("/api/hub/phone", json!({"phone": "+39 123"})).await["step"], "code");
     assert_eq!(rig.post_json("/api/hub/restart", json!({})).await["step"], "phone");
-    assert!(rig.session(0).closed.load(Ordering::SeqCst)); // TDLib has no way back: it starts again
-    assert_eq!(lock(&rig.sessions).len(), 2);
+    assert_eq!(rig.post_json("/api/hub/phone", json!({"phone": "+39 456"})).await["step"], "code");
+    assert_eq!(lock(&rig.session(0).codes).as_slice(), ["+39 123", "+39 456"]);
+    assert_eq!(lock(&rig.sessions).len(), 1);
 }
 
 #[tokio::test]

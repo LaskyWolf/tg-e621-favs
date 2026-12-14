@@ -155,6 +155,8 @@ struct Inner {
     /// chat → its profile picture, or None; kept for the session since a picture rarely changes.
     photos: HashMap<i64, Option<Vec<u8>>>,
     live: Option<Arc<Live>>,
+    /// The page asked for another number while Telegram waits for a code: show the phone step.
+    new_number: bool,
 }
 
 pub struct Hub {
@@ -237,6 +239,7 @@ impl Hub {
             "keys"
         } else {
             match inner.session.as_ref().map(|session| session.login_state()) {
+                Some(LoginState::Code | LoginState::Password { .. }) if inner.new_number => "phone",
                 Some(LoginState::Code) => "code",
                 Some(LoginState::Password { .. }) => "password",
                 _ if inner.account.is_none() => "phone",
@@ -367,12 +370,11 @@ impl Hub {
         self.load_now().await;
     }
 
-    /// Back to asking for the phone number, for example after a mistyped one. TDLib has no way back, so it restarts.
+    /// Back to asking for the phone number, for example after a mistyped one. TDLib keeps waiting for the code
+    /// until a new number arrives.
     pub async fn start_over(&self) {
         let _step = self.steps.lock().await;
-        self.drop_session().await;
-        let opened = self.open_session().await;
-        lock(&self.inner).problem = opened.err().map(|error| error.0);
+        lock(&self.inner).new_number = true;
     }
 
     /// Stops the board and Telegram: the program is quitting.
@@ -470,6 +472,7 @@ impl Hub {
             return Err(refused("Enter your phone number, with the country code."));
         }
         self.session()?.send_phone(phone).await.map_err(telegram_refusal)?;
+        lock(&self.inner).new_number = false;
         Ok(())
     }
 

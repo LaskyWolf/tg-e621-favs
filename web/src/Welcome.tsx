@@ -4,6 +4,7 @@ import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import telegramIcon from "./icons/telegram.svg";
 import xIcon from "./icons/x.svg";
+import PhoneInput from "./PhoneInput";
 import ChatPicker, { type Props } from "./ChatPicker";
 import ConnectBluesky from "./ConnectBluesky";
 import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendPassword, sendPhone, startOver, type Hub } from "./api";
@@ -199,10 +200,7 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
       <form onSubmit={submit((form) => sendPhone(field(form, "phone")))}>
         <h1>Sign in to Telegram</h1>
         <p className="lead">Telegram sends a code to the Telegram app on your phone. The login stays on this computer.</p>
-        <label>
-          <span>Phone number, with the country code</span>
-          <input name="phone" type="tel" placeholder="+39 333 000 0000" autoComplete="tel" required />
-        </label>
+        <PhoneInput name="phone" label="Phone number" />
         <button className="primary" disabled={busy}>Send the code</button>
       </form>
     );

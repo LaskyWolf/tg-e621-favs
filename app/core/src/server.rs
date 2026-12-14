@@ -282,6 +282,6 @@ async fn log_out(State(app): State<App>) -> Result<Json<Value>, Response> {
 }
 
 /// The value of a header as text, for the routes that read one.
-fn header_text<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&'a str> {
+fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name)?.to_str().ok()
 }

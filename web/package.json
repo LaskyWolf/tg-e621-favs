@@ -9,6 +9,8 @@
     "coverage": "vitest run --coverage.enabled --coverage.include=src/**/*.{ts,tsx} --coverage.exclude=src/main.tsx --coverage.exclude=src/testing.ts --coverage.reporter=lcov --coverage.reporter=text --coverage.reportsDirectory=coverage"
   },
   "dependencies": {
+    "country-flag-icons": "^1.6.20",
+    "libphonenumber-js": "^1.13.18",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -23,7 +23,7 @@ describe("Root", () => {
   it("shows the welcome screen until the setup is done", async () => {
     serve({ "/api/hub": json(hub({ step: "phone" })) });
     render(<Root />);
-    expect(await screen.findByLabelText("Phone number, with the country code")).toBeTruthy();
+    expect(await screen.findByLabelText("Phone number")).toBeTruthy();
   });
 
   it("opens the board of the active chat", async () => {
@@ -80,6 +80,6 @@ describe("Root", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign out (Ann)" }));
     expect(sent(fetch, "/api/hub/logout")).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Sign out (Ann)" }));
-    expect(await screen.findByLabelText("Phone number, with the country code")).toBeTruthy();
+    expect(await screen.findByLabelText("Phone number")).toBeTruthy();
   });
 });

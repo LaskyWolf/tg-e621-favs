@@ -81,10 +81,19 @@ describe("Welcome sign-in", () => {
     const fetch = reply(hub({ step: "code" }));
     const onHub = vi.fn<(hub: Hub) => void>();
     render(<Welcome hub={hub({ step: "phone" })} onHub={onHub} />);
-    fireEvent.change(screen.getByLabelText("Phone number, with the country code"), { target: { value: "+39 1" } });
+    fireEvent.change(screen.getByLabelText("Country"), { target: { value: "IT" } });
+    fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "3713456255" } });
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe("371 345 6255");
     fireEvent.click(screen.getByRole("button", { name: "Send the code" }));
     await waitFor(() => expect(onHub).toHaveBeenCalledWith(hub({ step: "code" })));
-    expect(sentTo(fetch)).toEqual([["/api/hub/phone", { phone: "+39 1" }]]);
+    expect(sentTo(fetch)).toEqual([["/api/hub/phone", { phone: "+393713456255" }]]);
+  });
+
+  it("picks the country from a pasted number with its code", () => {
+    render(<Welcome hub={hub({ step: "phone" })} onHub={vi.fn<(hub: Hub) => void>()} />);
+    fireEvent.change(screen.getByLabelText("Phone number"), { target: { value: "+44 7400 123456" } });
+    expect((screen.getByLabelText("Country") as HTMLSelectElement).value).toBe("GB");
+    expect((screen.getByLabelText("Phone number") as HTMLInputElement).value).toBe("7400 123456");
   });
 
   it("goes back to the phone number from the code", async () => {

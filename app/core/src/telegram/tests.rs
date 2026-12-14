@@ -176,16 +176,15 @@ async fn a_number_without_an_account_says_so() {
 }
 
 #[tokio::test]
-async fn log_out_and_start_over_come_back_to_the_phone_step() {
+async fn log_out_comes_back_to_the_phone_step_and_a_new_number_replaces_a_mistyped_one() {
     let mut rig = Rig::new(READY, READY, nothing).await;
     rig.client.log_out().await.unwrap();
     assert_eq!(rig.client.login_state(), LoginState::Phone);
     assert_eq!(rig.fakes.lock().unwrap().len(), 2);
     assert_eq!(rig.sent(0).last().unwrap()["@type"], "logOut");
     rig.client.send_phone("+391234").await.unwrap();
-    rig.client.start_over().await.unwrap();
-    assert_eq!(rig.client.login_state(), LoginState::Phone);
-    assert_eq!(rig.sent(1).last().unwrap()["@type"], "close");
+    assert_eq!(rig.client.send_phone("+391234").await.unwrap(), LoginState::Code); // asked again from the code step
+    assert_eq!(rig.sent(1).iter().filter(|sent| sent["@type"] == "setAuthenticationPhoneNumber").count(), 2);
 }
 
 #[tokio::test]

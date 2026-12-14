@@ -185,23 +185,23 @@ impl TelegramClient {
     /// One login step: sends the request, then waits for the state to move on. A wrong code or password is an error
     /// and the state stays where it was.
     async fn step(&self, expected: &str, request: Value) -> Result<LoginState> {
-        let before = self.login_state();
-        if before.step() != expected {
+        let (before, seen) = {
+            let status = self.status.borrow();
+            (status.login.clone(), status.login_updates)
+        };
+        // TDLib takes a new phone number while it waits for the code or the password: that is how a mistyped
+        // number is corrected.
+        let new_number = expected == "phone" && matches!(before, LoginState::Code | LoginState::Password { .. });
+        if before.step() != expected && !new_number {
             return Err(Error::other(format!("Telegram is not waiting for the {expected} now.")));
         }
         self.transport.send(request).await?; // not `call`: a wait Telegram asks for goes to the person, not to sleep
-        let now = wait_for(&self.status, LOGIN_WAIT, |status| status.login != before).await?.login;
+        let now = wait_for(&self.status, LOGIN_WAIT, |status| status.login_updates > seen).await?.login;
         match now {
             LoginState::Registration => Err(Error::other("This phone number has no Telegram account yet. Create it in the Telegram app first.")),
             LoginState::Unsupported => Err(Error::other("Telegram asked for a login step this program cannot do (e-mail or QR confirmation).")),
             state => Ok(state),
         }
-    }
-
-    /// Back to asking for the phone number, for example after a mistyped one. Restarts TDLib: it has no way back.
-    pub async fn start_over(&mut self) -> Result<()> {
-        self.stop().await;
-        self.reopen().await
     }
 
     /// Logs this device out of Telegram, forgets the session and reopens TDLib at the phone step.

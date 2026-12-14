@@ -56,10 +56,11 @@ async fn start(State(app): State<App>, body: Bytes) -> Answer {
     let live = app.live()?;
     let answer = live.start(&request);
     // The rule sent with auto-favoriting stays for the next start.
-    if request.rule.is_some() && (request.auto || request.nuke) {
-        if let Err(error) = app.hub.keep_rule(&live.auto_rule()) {
-            live.notice(error.0);
-        }
+    if request.rule.is_some()
+        && (request.auto || request.nuke)
+        && let Err(error) = app.hub.keep_rule(&live.auto_rule())
+    {
+        live.notice(error.0);
     }
     answer.map(Json).map_err(IntoResponse::into_response)
 }

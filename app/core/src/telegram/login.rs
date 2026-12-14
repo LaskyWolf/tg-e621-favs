@@ -79,17 +79,22 @@ impl Connection {
 pub(super) struct Status {
     pub login: LoginState,
     pub connection: Connection,
+    /// How many login updates arrived: a new number moves Code to Code, which only this shows.
+    pub login_updates: u64,
 }
 
 impl Status {
     pub(super) fn new() -> Status {
-        Status { login: LoginState::Starting, connection: Connection::Connecting }
+        Status { login: LoginState::Starting, connection: Connection::Connecting, login_updates: 0 }
     }
 
     /// Applies one update; others are ignored.
     pub(super) fn apply(&mut self, update: &Value) {
         match update["@type"].as_str() {
-            Some("updateAuthorizationState") => self.login = LoginState::from_json(&update["authorization_state"]),
+            Some("updateAuthorizationState") => {
+                self.login = LoginState::from_json(&update["authorization_state"]);
+                self.login_updates += 1;
+            }
             Some("updateConnectionState") => self.connection = Connection::from_json(&update["state"]),
             _ => {}
         }
@@ -121,6 +126,6 @@ mod tests {
         status.apply(&json!({"@type": "updateAuthorizationState", "authorization_state": {"@type": "authorizationStateReady"}}));
         status.apply(&json!({"@type": "updateConnectionState", "state": {"@type": "connectionStateWaitingForNetwork"}}));
         status.apply(&json!({"@type": "updateNewChat"}));
-        assert_eq!(status, Status { login: LoginState::Ready, connection: Connection::WaitingForNetwork });
+        assert_eq!(status, Status { login: LoginState::Ready, connection: Connection::WaitingForNetwork, login_updates: 1 });
     }
 }

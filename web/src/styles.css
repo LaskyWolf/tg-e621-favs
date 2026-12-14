@@ -1352,6 +1352,60 @@ button.pics:disabled {
 .welcome-card .banner {
   margin: 0;
 }
+/* Phone: country picker with its flag, then the number with the country code drawn in front. */
+.phone {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.phone-select,
+.phone-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.phone-flag {
+  position: absolute;
+  left: var(--space-3);
+  display: flex;
+  width: 20px;
+  pointer-events: none;
+}
+.phone-flag img {
+  width: 20px;
+  height: 14px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.welcome-card .phone select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3) 0 40px;
+  font: inherit;
+  color: var(--text);
+  background: var(--hole);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.phone-field[data-dial]::before {
+  content: attr(data-dial);
+  position: absolute;
+  left: var(--space-3);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.welcome-card .phone-field[data-dial] input {
+  width: 100%;
+  padding-left: 52px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+@media (max-width: 480px) {
+  .phone {
+    grid-template-columns: 1fr;
+  }
+}
 .welcome .actions {
   display: flex;
   justify-content: flex-end;
