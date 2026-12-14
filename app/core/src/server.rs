@@ -217,9 +217,7 @@ fn hub_routes() -> Router<App> {
 }
 
 async fn hub_state(State(app): State<App>) -> Json<Value> {
-    if let Err(error) = app.hub.catch_up().await {
-        eprintln!("[developer] Telegram is signed in but its account name could not be read: {}", error.0);
-    }
+    app.hub.catch_up().await;
     Json(app.hub.state())
 }
 

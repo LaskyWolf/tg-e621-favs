@@ -290,6 +290,13 @@ async fn filtered_listing_pages_until_telegram_has_no_more() {
 }
 
 #[tokio::test]
+async fn the_whole_chat_is_counted_from_its_history_because_tdlib_counts_only_by_kind() {
+    let rig = Rig::new(READY, READY, history_script(&[])).await;
+    assert_eq!(rig.client.message_count(CHAT, None).await.unwrap(), 250);
+    assert!(rig.requests("getChatMessageCount").is_empty());
+}
+
+#[tokio::test]
 async fn deleting_sends_tdlib_ids_for_everybody() {
     let rig = Rig::new(READY, READY, |request: &Value, updates: &broadcast::Sender<Value>| match request["@type"].as_str() {
         Some("deleteMessages") => ok(),

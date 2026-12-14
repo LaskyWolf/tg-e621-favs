@@ -533,16 +533,19 @@ impl Hub {
 
     /// A QR scan finishes the sign-in on Telegram's side, with no request from the page: the first `/api/hub`
     /// after it finishes the sign-in here.
-    pub async fn catch_up(&self) -> Result<(), HubError> {
+    /// A failure shows on the welcome screen as the problem, as at start.
+    pub async fn catch_up(&self) {
         let session = {
             let inner = lock(&self.inner);
             match &inner.session {
                 Some(session) if inner.account.is_none() && session.login_state() == LoginState::Ready => session.clone(),
-                _ => return Ok(()),
+                _ => return,
             }
         };
         let _step = self.steps.lock().await;
-        self.signed_in(&*session).await
+        if let Err(error) = self.signed_in(&*session).await {
+            lock(&self.inner).problem = Some(error.0);
+        }
     }
 
     pub async fn send_password(&self, password: &str) -> Result<(), HubError> {
