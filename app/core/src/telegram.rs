@@ -40,6 +40,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub const MAX_CHATS: usize = 500;
 /// TDLib answers at most this many messages at once.
 const PAGE: usize = 100;
+const CHAT_LISTS: [&str; 2] = ["chatListMain", "chatListArchive"];
 const LOGIN_WAIT: Duration = Duration::from_secs(30);
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
 const SEND_WAIT: Duration = Duration::from_secs(30);
@@ -315,16 +316,10 @@ impl TelegramClient {
     /// in Telegram's own order. At most `MAX_CHATS` besides Saved Messages.
     pub async fn chats(&self) -> Result<Vec<Chat>> {
         let saved = self.me_chat().await?;
+        self.load_chat_lists().await?;
         let mut ids: Vec<i64> = Vec::new();
-        for list in ["chatListMain", "chatListArchive"] {
+        for list in CHAT_LISTS {
             let list = json!({"@type": list});
-            // Each loadChats brings up to 100 more into TDLib's memory; 404 says all are there.
-            for _ in 0..=MAX_CHATS / PAGE {
-                match self.call(json!({"@type": "loadChats", "chat_list": list, "limit": PAGE})).await {
-                    Err(Error::Telegram { code: 404, .. }) => break,
-                    other => other.map(|_| ())?,
-                }
-            }
             let known = self.call(json!({"@type": "getChats", "chat_list": list, "limit": MAX_CHATS})).await?;
             ids.extend(known["chat_ids"].as_array().into_iter().flatten().filter_map(Value::as_i64));
         }
@@ -528,6 +523,21 @@ impl TelegramClient {
         }
     }
 
+    /// Brings the account's chats (the archive too, up to `MAX_CHATS` each) into TDLib's memory.
+    async fn load_chat_lists(&self) -> Result<()> {
+        for list in CHAT_LISTS {
+            let list = json!({"@type": list});
+            // Each loadChats brings up to 100 more; 404 says all are there.
+            for _ in 0..=MAX_CHATS / PAGE {
+                match self.call(json!({"@type": "loadChats", "chat_list": list, "limit": PAGE})).await {
+                    Err(Error::Telegram { code: 404, .. }) => break,
+                    other => other.map(|_| ())?,
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Makes TDLib load a chat, once: it answers only for chats it knows.
     async fn ensure(&self, chat_id: i64) -> Result<()> {
         if self.loaded.lock().map_err(poisoned)?.contains(&chat_id) {
@@ -535,7 +545,14 @@ impl TelegramClient {
         }
         // A user's number is also the id of the private chat with them, which may be new to this session.
         let request = if chat_id > 0 { json!({"@type": "createPrivateChat", "user_id": chat_id, "force": false}) } else { json!({"@type": "getChat", "chat_id": chat_id}) };
-        self.call(request).await?;
+        match self.call(request.clone()).await {
+            // A new TDLib database knows a group only after its chat lists are loaded.
+            Err(error) if error.code() == Some("Chat not found") => {
+                self.load_chat_lists().await?;
+                self.call(request).await?;
+            }
+            other => other.map(|_| ())?,
+        }
         self.loaded.lock().map_err(poisoned)?.insert(chat_id);
         Ok(())
     }

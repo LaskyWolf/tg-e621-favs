@@ -461,3 +461,22 @@ async fn the_database_key_is_made_once_and_kept_private() {
 async fn tdlib_answers_with_its_version() {
     assert!(library_version().await.unwrap().starts_with("1."));
 }
+
+#[tokio::test]
+async fn a_saved_chat_opens_on_a_new_telegram_database() {
+    // A new TDLib database knows no group until its chat lists are loaded: getChat answers "Chat not found" until then.
+    let listed = Arc::new(AtomicUsize::new(0));
+    let seen = listed.clone();
+    let rig = Rig::new(READY, READY, move |request: &Value, updates: &broadcast::Sender<Value>| match request["@type"].as_str() {
+        Some("loadChats") => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Telegram { code: 404, message: "Not Found".into() })
+        }
+        Some("getChat") if seen.load(Ordering::SeqCst) == 0 => Err(Error::Telegram { code: 400, message: "Chat not found".into() }),
+        Some("getChat") => Ok(json!({"@type": "chat", "photo": null})),
+        _ => nothing(request, updates),
+    })
+    .await;
+    assert_eq!(rig.client.chat_photo(CHAT).await.unwrap(), None);
+    assert_eq!(listed.load(Ordering::SeqCst), 2, "main list and archive");
+}

@@ -8,7 +8,8 @@
     const state = {
       load,
       url: location.href,
-      links: Array.from(document.links, (link) => link.href),
+      // Fur Affinity replaces Array.from with one that ignores the mapping function, so it would send the elements.
+      links: [...document.links].map((link) => link.href),
       users: text.match(/([\d,]+)\s+registered\b/i)?.[1] ?? null,
       text: text.slice(0, 20000),
     };

@@ -54,6 +54,8 @@ impl Locked<'_> {
             .inner_size(960.0, 740.0)
             .data_directory(self.profile.clone())
             .initialization_script(self.script)
+            // Sites list the cameras at login; inside Flatpak that alone pops up the system's camera dialog.
+            .initialization_script_for_all_frames("delete Navigator.prototype.mediaDevices;")
             .on_navigation(move |url| site_page(url, hosts))
             .on_new_window(|_, _| NewWindowResponse::Deny)
             .on_download(|_, _| false)
