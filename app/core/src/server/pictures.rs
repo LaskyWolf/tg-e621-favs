@@ -23,6 +23,8 @@ pub(super) fn routes() -> Router<App> {
         .route("/full/{message}", get(full))
         .route("/video/{message}", get(video))
         .route("/e621/{post}", get(e621_preview))
+        .route("/e621/{post}/moving", get(e621_moving))
+        .route("/e621/{post}/gif", get(e621_gif))
         .route("/fa/{post}", get(fa_image))
         .route("/fluffle/{*path}", get(fluffle_thumb))
         .route("/api/zip-selection", post(zip_selection))
@@ -81,6 +83,18 @@ async fn video(State(app): State<App>, Path(message): Path<String>, headers: Hea
 async fn e621_preview(State(app): State<App>, Path(post): Path<String>, Query(query): Query<Vec<(String, String)>>) -> Result<Response, Response> {
     let large = query.iter().any(|(key, value)| key == "size" && value == "large");
     Ok(image(app.live()?.e621_preview(&post, large).await))
+}
+
+/// What an e621 post plays: `{"video": {"url"}}`, `{"gif": {"url", "seconds"}}`, or null for a still picture.
+async fn e621_moving(State(app): State<App>, Path(post): Path<String>) -> Result<Response, Response> {
+    Ok(match app.live()?.e621_moving(&post).await {
+        Ok(moving) => Json(moving).into_response(),
+        Err(error) => error.into_response(),
+    })
+}
+
+async fn e621_gif(State(app): State<App>, Path(post): Path<String>) -> Result<Response, Response> {
+    Ok(image(app.live()?.e621_gif(&post).await))
 }
 
 /// A Fluffle thumbnail, fetched here so the browser's blockers can't stop it.

@@ -103,17 +103,33 @@ describe("Viewer", () => {
     expect(video.getAttribute("poster")).toBe("/full/1");
     act(() => vi.advanceTimersByTime(30_000));
     expect(screen.getByRole("alert").textContent).toContain("Telegram hasn't sent the video yet");
-    fireEvent.loadedData(video);
+    fireEvent.playing(video);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText("Your video · from Telegram")).toBeTruthy();
     fireEvent.error(video);
     expect(screen.getByRole("alert").textContent).toContain("The video can't be played");
   });
 
+  it("plays the e621 post's video beside yours, both starting together", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    serve({ "/e621/7/moving": json({ video: { url: "https://static1.e621.net/v.mp4" } }) });
+    show({ video: 1 });
+    const found = await screen.findByLabelText("e621 post 7, playing");
+    expect(found.getAttribute("src")).toBe("https://static1.e621.net/v.mp4");
+    fireEvent.canPlay(screen.getByLabelText("Your video"));
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.canPlay(found);
+    expect(play).toHaveBeenCalledTimes(2);
+    fireEvent.ended(found);
+    expect(play).toHaveBeenCalledTimes(2); // it waits for yours
+    fireEvent.ended(screen.getByLabelText("Your video"));
+    expect(play).toHaveBeenCalledTimes(4);
+  });
+
   it("keeps waiting no longer once the video has started", () => {
     vi.useFakeTimers();
     show({ video: 1 });
-    fireEvent.loadedData(screen.getByLabelText("Your video"));
+    fireEvent.playing(screen.getByLabelText("Your video"));
     act(() => vi.advanceTimersByTime(60_000));
     expect(screen.queryByRole("alert")).toBeNull();
   });

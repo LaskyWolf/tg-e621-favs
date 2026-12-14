@@ -348,7 +348,7 @@ mod tests {
     }
 
     fn files(preview: &str, large: &str) -> PostFiles {
-        PostFiles { favorited: false, score: 0, preview: Some(preview.into()), large: Some(large.into()) }
+        PostFiles { favorited: false, score: 0, preview: Some(preview.into()), large: Some(large.into()), moving: None }
     }
 
     #[test]

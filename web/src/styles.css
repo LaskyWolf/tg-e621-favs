@@ -1048,12 +1048,20 @@ button.pics:disabled {
 }
 
 /* Double-click, Ctrl + wheel or a touchpad pinch magnifies the pictures; moving the pointer looks around. */
-.viewer-pics img {
+.viewer-pics img,
+.viewer-pics video {
   cursor: zoom-in;
   transform: scale(var(--zoom, 1));
 }
-.viewer-pics img[style*="--zoom"] {
+.viewer-pics img[style*="--zoom"],
+.viewer-pics video[style*="--zoom"] {
   cursor: zoom-out;
+}
+.viewer-wait {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: var(--text-muted);
 }
 
 .viewer img,

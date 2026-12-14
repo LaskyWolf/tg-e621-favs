@@ -157,6 +157,15 @@ export async function fetchText(message: number): Promise<MessageText> {
   return response.json() as Promise<MessageText>;
 }
 
+/** What an e621 post plays: its video, its GIF with how long one round lasts, or null for a still picture. */
+export type Moving = { video: { url: string } } | { gif: { url: string; seconds: number | null } } | null;
+
+export async function fetchMoving(post: string): Promise<Moving> {
+  const response = await fetch(`/e621/${post}/moving`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return response.json() as Promise<Moving>;
+}
+
 /** Every card with the number, also ones too old to have come with the page. */
 export async function findRows(wanted: string): Promise<Row[]> {
   const response = await fetch(`/api/find?q=${encodeURIComponent(wanted)}`);

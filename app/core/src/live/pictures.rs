@@ -61,6 +61,8 @@ pub(crate) struct Caches {
     e621: Limited<String, Image>,
     fluffle: Limited<String, Image>,
     fa_images: HashMap<String, Option<String>>,
+    /// The moving file of each e621 post the viewer played, None for a still one.
+    moving: HashMap<String, Option<crate::e621::Moving>>,
     fa_down_until: Option<Instant>,
     fa_turn: Arc<tokio::sync::Mutex<()>>,
 }
@@ -74,6 +76,7 @@ impl Default for Caches {
             e621: Limited::new(CACHE_SIZE),
             fluffle: Limited::new(CACHE_SIZE),
             fa_images: HashMap::new(),
+            moving: HashMap::new(),
             fa_down_until: None,
             fa_turn: Arc::default(),
         }
@@ -253,6 +256,33 @@ impl Live {
         let image = self.fetch_image(&url).await.map_err(|_| down())?;
         lock(&self.caches).e621.insert(url, image.clone());
         Ok(image)
+    }
+
+    /// The video or GIF of an e621 post, for the viewer to play beside yours; None for a still picture.
+    pub async fn e621_moving(&self, post: &str) -> Result<Option<crate::e621::Moving>, PictureError> {
+        if post.is_empty() || !post.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(PictureError::NotFound(String::new()));
+        }
+        if let Some(known) = lock(&self.caches).moving.get(post) {
+            return Ok(known.clone());
+        }
+        let asked = [post.to_owned()];
+        let found = self.services.e621.posts(&asked).await.map_err(|error| {
+            eprintln!("[developer] e621 gave no file of post {post}: {error:#}");
+            PictureError::Unavailable("e621 isn't answering. Reload the page later.".into())
+        })?;
+        let moving = found.get(post).and_then(|files| files.moving.clone());
+        lock(&self.caches).moving.insert(post.to_owned(), moving.clone());
+        Ok(moving)
+    }
+
+    /// The GIF of an e621 post, fetched here: e621 lets only its own site read it, and the viewer reads it to play it
+    /// in step with yours. Not kept, since a GIF can weigh tens of megabytes.
+    pub async fn e621_gif(&self, post: &str) -> Result<Image, PictureError> {
+        let Some(crate::e621::Moving::Gif { url, .. }) = self.e621_moving(post).await? else {
+            return Err(PictureError::NotFound("This post is no GIF".into()));
+        };
+        self.fetch_image(&url).await.map_err(|_| PictureError::Unavailable("e621 isn't answering. Reload the page later.".into()))
     }
 
     async fn fetch_image(&self, url: &str) -> Result<Image> {

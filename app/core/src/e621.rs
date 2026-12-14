@@ -21,6 +21,31 @@ pub struct PostFiles {
     pub score: i64,
     pub preview: Option<String>,
     pub large: Option<String>,
+    /// The moving file of a video or GIF post; None for a still picture.
+    pub moving: Option<Moving>,
+}
+
+/// The file a video or GIF post plays.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Moving {
+    /// An H.264 copy when e621 made one, which every web view plays, else the original file.
+    Video { url: String },
+    /// A GIF and how long one round of it lasts.
+    Gif { url: String, seconds: Option<f64> },
+}
+
+fn moving_of(files: &Value) -> Option<Moving> {
+    let text = |value: &Value| value.as_str().filter(|url| !url.is_empty()).map(str::to_owned);
+    let video = &files["video"];
+    if video["has"].as_bool() == Some(true) {
+        let url = text(&video["variants"]["mp4"]["url"]).or_else(|| text(&video["original"]["url"]))?;
+        return Some(Moving::Video { url });
+    }
+    (files["meta"]["ext"].as_str() == Some("gif"))
+        .then(|| text(&files["original"]["url"]))
+        .flatten()
+        .map(|url| Moving::Gif { url, seconds: files["meta"]["duration"].as_f64() })
 }
 
 /// A string that must be present in `value[key]` but may be null.
@@ -44,6 +69,7 @@ pub fn post_files(found: &Value) -> Result<PostFiles> {
         score: stats["score"]["total"].as_i64().context("e621 sent no score")?,
         preview,
         large,
+        moving: moving_of(&found["files"]),
     })
 }
 
@@ -161,6 +187,21 @@ mod tests {
 
     fn account(server: &MockServer, pause: Duration) -> E621Account {
         E621Account::with_base(Client::new(), &server.uri(), "fake-user", "fake-key", pause, vec![Duration::ZERO; 3])
+    }
+
+    #[test]
+    fn a_video_plays_its_h264_copy_a_gif_its_file_and_a_still_picture_nothing() {
+        let mut post = e621_post(1);
+        assert_eq!(post_files(&post).unwrap().moving, None);
+        post["files"]["video"] = json!({"has": true, "original": {"url": "v.webm"}, "variants": {"mp4": {"url": "v.mp4"}}});
+        assert_eq!(post_files(&post).unwrap().moving, Some(Moving::Video { url: "v.mp4".into() }));
+        post["files"]["video"]["variants"] = json!({});
+        assert_eq!(post_files(&post).unwrap().moving, Some(Moving::Video { url: "v.webm".into() }));
+        let mut gif = e621_post(2);
+        gif["files"]["meta"] = json!({"ext": "gif", "duration": 7.0});
+        gif["files"]["original"]["url"] = json!("g.gif");
+        assert_eq!(post_files(&gif).unwrap().moving, Some(Moving::Gif { url: "g.gif".into(), seconds: Some(7.0) }));
+        assert_eq!(serde_json::to_value(post_files(&gif).unwrap().moving).unwrap(), json!({"gif": {"url": "g.gif", "seconds": 7.0}}));
     }
 
     #[test]

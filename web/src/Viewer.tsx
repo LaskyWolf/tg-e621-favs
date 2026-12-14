@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { fetchText, messageOf, showInTelegram, type Match, type MessageText } from "./api";
+import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { fetchMoving, fetchText, messageOf, showInTelegram, type Match, type MessageText, type Moving } from "./api";
+import { SyncedGif, SyncedVideo, Together, TogetherContext } from "./Moving";
 import { Fallback, fromLine, picturesOf } from "./Pictures";
-import { siteName } from "./sites";
+import { onFa, siteName } from "./sites";
 
 /** The full-size version of an image the sheet shows small. */
 function large(src: string): string {
@@ -22,32 +23,37 @@ function fetchNext(dialog: HTMLDialogElement | null) {
 /** Magnifies every picture in the viewer by `scale` (1 to 8; 1 resets) around the point under the pointer, so
  * both pictures show the same spot side by side. */
 function zoomAt(event: { target: EventTarget | null; clientX: number; clientY: number }, scale: number) {
-  const target = event.target as HTMLImageElement;
+  const target = event.target as HTMLElement;
   // The frame around the picture is never scaled. With the origin at the pointer's share of it, the spot under
   // the pointer stays put while the rest grows around it.
   const box = (target.parentElement ?? target).getBoundingClientRect();
   const zoom = Math.min(8, Math.max(1, scale));
   const x = ((event.clientX - box.left) / box.width) * 100;
   const y = ((event.clientY - box.top) / box.height) * 100;
-  for (const image of target.closest(".viewer-pics")?.querySelectorAll<HTMLImageElement>("img") ?? []) {
+  for (const image of target.closest(".viewer-pics")?.querySelectorAll<HTMLElement>("img, video") ?? []) {
     if (zoom === 1) image.style.removeProperty("--zoom");
     else image.style.setProperty("--zoom", String(zoom));
     image.style.transformOrigin = `${x}% ${y}%`;
+    // A video's controls would grow with it and cover the picture; they come back when the zoom is reset.
+    if (image instanceof HTMLVideoElement && image.dataset.controls !== undefined) image.controls = zoom === 1;
   }
 }
 
 /** The zoom of a viewer picture, or "" when it isn't zoomed. */
-const zoomOf = (image: HTMLImageElement) => image.style.getPropertyValue("--zoom");
+const zoomOf = (image: HTMLElement) => image.style.getPropertyValue("--zoom");
+const zoomable = (target: EventTarget | null): target is HTMLElement =>
+  target instanceof HTMLImageElement || target instanceof HTMLVideoElement;
 
 /** A double-click zooms in on a picture, or back out. */
 function toggleZoom(event: MouseEvent) {
-  if (!(event.target instanceof HTMLImageElement)) return;
+  if (!zoomable(event.target)) return;
+  event.preventDefault(); // a video would go full screen
   zoomAt(event, zoomOf(event.target) ? 1 : 3);
 }
 
 /** A zoomed picture follows the pointer. */
 function followPointer(event: MouseEvent) {
-  if (event.target instanceof HTMLImageElement && zoomOf(event.target)) zoomAt(event, Number(zoomOf(event.target)));
+  if (zoomable(event.target) && zoomOf(event.target)) zoomAt(event, Number(zoomOf(event.target)));
 }
 
 /** The open button of the card before (-1) or after (1) the one this viewer belongs to, if there is one. */
@@ -104,7 +110,7 @@ function useModalZoom(dialog: RefObject<HTMLDialogElement | null>) {
     // A touchpad pinch reaches the page as a wheel turn with Ctrl held, like Ctrl + mouse wheel. React's wheel
     // listener can't stop the window from zooming the whole page, so this one is added by hand.
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || !(event.target instanceof HTMLImageElement)) return;
+      if (!event.ctrlKey || !zoomable(event.target)) return;
       event.preventDefault();
       zoomAt(event, Number(zoomOf(event.target) || 1) * Math.exp(-event.deltaY / 200));
     };
@@ -130,20 +136,21 @@ function VideoPlayer({ message, poster }: { message: number; poster: string }) {
   }, [started]);
   return (
     <figure>
-      <video
-        src={`/video/${message}`}
-        poster={poster}
-        controls
-        autoPlay
-        loop
-        aria-label="Your video"
-        onLoadedData={() => {
-          setStarted(true);
-          setProblem(null);
-        }}
-        onError={() =>
-          setProblem("The video can't be played: Telegram no longer has the message, or didn't answer.")}
-      />
+      <span className="pic-frame">
+        <SyncedVideo
+          id="yours"
+          src={`/video/${message}`}
+          poster={poster}
+          label="Your video"
+          controls
+          onPlaying={() => {
+            setStarted(true);
+            setProblem(null);
+          }}
+          onProblem={() =>
+            setProblem("The video can't be played: Telegram no longer has the message, or didn't answer.")}
+        />
+      </span>
       <figcaption>{problem ? <span role="alert">{problem}</span> : "Your video · from Telegram"}</figcaption>
     </figure>
   );
@@ -218,6 +225,56 @@ function Yours({ mine, video, gone }: { mine: string; video?: number; gone: bool
       </figcaption>
     </figure>
   );
+}
+
+/** The e621 post's own video or GIF beside your video, played in step with it; its still picture when the post
+ * doesn't move or can't be played. */
+function FoundMoving({ match, matches }: { match: Match; matches: Match[] }) {
+  const together = useContext(TogetherContext);
+  const [moving, setMoving] = useState<Moving | undefined>(undefined);
+  const still = useCallback(() => setMoving(null), []);
+  useEffect(() => {
+    let current = true;
+    fetchMoving(match.post).then(
+      (found) => {
+        if (current) setMoving(found);
+      },
+      (problem: unknown) => {
+        console.warn(`[developer] e621 post ${match.post} gave no moving file:`, problem);
+        if (current) setMoving(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [match.post]);
+  useEffect(() => {
+    if (moving === null) together?.leave("found");
+  }, [moving, together]);
+  const caption = <figcaption>From e621 #{match.post}</figcaption>;
+  if (moving === undefined) return <figure><span className="viewer-wait" role="status">Asking e621…</span></figure>;
+  if (moving && "video" in moving) {
+    return (
+      <figure>
+        <span className="pic-frame">
+          <SyncedVideo id="found" src={moving.video.url} label={`e621 post ${match.post}, playing`} onProblem={still} />
+        </span>
+        {caption}
+      </figure>
+    );
+  }
+  if (moving && "gif" in moving) {
+    return (
+      <figure>
+        <span className="pic-frame">
+          <SyncedGif id="found" post={match.post} seconds={moving.gif.seconds} alt={`e621 post ${match.post}, playing`}
+                     onProblem={still} />
+        </span>
+        {caption}
+      </figure>
+    );
+  }
+  return <Found match={match} matches={matches} />;
 }
 
 function Found({ match, matches }: { match: Match; matches: Match[] }) {
@@ -375,6 +432,9 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
   useEffect(() => fetchNext(dialog.current), []);
+  // Your video, and the e621 post's own video or GIF when it has one, start and start over together.
+  const playsBeside = video !== undefined && match !== undefined && !onFa(match);
+  const [together] = useState(() => new Together(playsBeside ? ["yours", "found"] : ["yours"]));
   return (
     // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
     // extras on top of the buttons.
@@ -396,10 +456,12 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
         ✕
       </button>
       <ShowInTelegram message={message} />
-      <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
-        {mine && <Yours mine={mine} video={video} gone={gone} />}
-        {match && <Found match={match} matches={matches} />}
-      </div>
+      <TogetherContext.Provider value={together}>
+        <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
+          {mine && <Yours mine={mine} video={video} gone={gone} />}
+          {match && (playsBeside ? <FoundMoving match={match} matches={matches} /> : <Found match={match} matches={matches} />)}
+        </div>
+      </TogetherContext.Provider>
       {actions && <div className="viewer-actions">{actions}</div>}
       <TextOfMessage message={message} />
       <StepButtons dialog={dialog} />
