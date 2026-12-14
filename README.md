@@ -13,10 +13,10 @@ Yiff 'Em All reads the pictures and links you saved in Telegram, finds each one 
 
 ## Install
 
-Download the latest build from the [releases page](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
+Download the latest build from the [releases page](https://github.com/LaskyWolf/yiff-em-all/releases/latest):
 
 - **Windows:** run the installer. It is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-- **Linux:** `flatpak install --user TelegramLikeBot.flatpak`.
+- **Linux:** `flatpak install --user TelegramLikeBot.flatpak`, or make `TelegramLikeBot.AppImage` executable and run it.
 
 Open the app and follow the welcome screen. Your keys and sessions stay on your computer.
 

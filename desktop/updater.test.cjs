@@ -12,7 +12,7 @@ const release = (tag, asset = {}) => ({
   json: async () => ({
     tag_name: tag,
     assets: [{ name: "TelegramLikeBot-Setup.exe", digest: `sha256:${DIGEST}`,
-      browser_download_url: "https://github.com/LaskyWolf/tg-e621-favs/releases/download/x/TelegramLikeBot-Setup.exe", ...asset }],
+      browser_download_url: "https://github.com/LaskyWolf/yiff-em-all/releases/download/x/TelegramLikeBot-Setup.exe", ...asset }],
   }),
 });
 

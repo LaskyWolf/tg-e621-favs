@@ -34,3 +34,5 @@ linux:
   target: dir
   executableName: telegram-like-bot
   icon: build-resources/icon.png
+appImage:
+  artifactName: TelegramLikeBot.${ext}

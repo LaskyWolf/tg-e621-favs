@@ -6,7 +6,7 @@ const { join } = require("node:path");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
-const REPO = "LaskyWolf/tg-e621-favs";
+const REPO = "LaskyWolf/yiff-em-all";
 const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const INSTALLER = "TelegramLikeBot-Setup.exe";
 

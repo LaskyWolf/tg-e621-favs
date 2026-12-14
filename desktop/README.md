@@ -11,7 +11,7 @@ and stops the backend when the window closes. The backend also starts this same 
   Windows SmartScreen may warn because the installer is not code-signed: choose More info, then Run anyway.
 - **Linux:** `flatpak install --user TelegramLikeBot.flatpak`, then start **Yiff 'Em All** from the app menu.
 
-Both files are attached to each [release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest). The **Desktop** workflow builds them.
+Both files are attached to each [release](https://github.com/LaskyWolf/yiff-em-all/releases/latest). The **Desktop** workflow builds them.
 
 ## Updates
 
@@ -31,6 +31,7 @@ The backend writes only inside this folder (its `TLB_DATA` variable): login, set
 |---|---|
 | Windows | `%APPDATA%\TelegramLikeBot\data` |
 | Flatpak | `~/.var/app/io.github.LaskyWolf.TelegramLikeBot/config/TelegramLikeBot/data` |
+| AppImage | `~/.config/TelegramLikeBot/data` |
 
 The Fur Affinity window keeps its own login next to it, in `tg-e621-favs-fur-affinity`.
 Uninstalling the Flatpak keeps the data; add `--delete-data` to remove it.
@@ -41,6 +42,16 @@ Build the page first (needs Node.js 22.12 or newer):
 
 ```bash
 npm ci --prefix web && npm run build --prefix web
+```
+
+### Linux AppImage
+
+Build the backend with PyInstaller on the Linux you want to run it on (it must not be newer than your oldest target), then:
+
+```bash
+pip install -r requirements.txt -r desktop/requirements-build.txt
+pyinstaller --noconfirm --distpath desktop/build/backend --workpath desktop/build/pyi desktop/backend.spec
+cd desktop && npm ci && npx electron-builder --linux AppImage   # writes dist/TelegramLikeBot.AppImage
 ```
 
 ### Linux Flatpak

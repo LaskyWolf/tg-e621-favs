@@ -12,8 +12,6 @@ Reads the images and links in your Telegram Saved Messages, or in another chat o
 - Downloads the pictures only on Twitter or Bluesky, or found nowhere, as a zip.
 - Works with several chats, each with its own progress.
 
-The repository is still named `tg-e621-favs`.
-
 ## What it understands
 
 | In the message | What happens |
@@ -30,7 +28,7 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 
 ## Install
 
-Download the installer from the [latest release](https://github.com/LaskyWolf/tg-e621-favs/releases/latest):
+Download the installer from the [latest release](https://github.com/LaskyWolf/yiff-em-all/releases/latest):
 
 - **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
 - **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Yiff 'Em All* from the menu.
@@ -157,7 +155,7 @@ What is kept of a deleted message:
 - Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites). `--apply` never favorites on Fur Affinity.
 - A Fur Affinity link in a message becomes a Fur Affinity card without any search.
 - To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Did it on FA** on the card to record it with one click. **Favorite on FA** works too: it opens the window, finds the favorite you made and records it as already in favorites.
-- To choose from the tabs themselves, open [fa-autofav.user.js](https://github.com/LaskyWolf/tg-e621-favs/raw/main/fa-autofav.user.js) and confirm the install in Violentmonkey or Tampermonkey. The tabs the program opens tell the script where to find it, so it works with the installed app and from source. In Chrome, Edge or Brave, also turn on *Allow User Scripts* in the extension's details. The script acts only on the tabs the program opened, and never presses +Fav itself in those that button opened. A bar at the bottom of the tab tells you what to do: press **+Fav** on a picture you like, and the program moves its card to **Favorited**; press **Skip** in the bar on one you don't, and the card is skipped. A post already in your favorites is recorded as soon as its tab opens; press **-Fav** there if you don't want it, and it is skipped. Pressing +Fav after Skip still counts as a favorite. A submission Fur Affinity no longer has is recorded as deleted from the site.
+- To choose from the tabs themselves, open [fa-autofav.user.js](https://github.com/LaskyWolf/yiff-em-all/raw/main/fa-autofav.user.js) and confirm the install in Violentmonkey or Tampermonkey. The tabs the program opens tell the script where to find it, so it works with the installed app and from source. In Chrome, Edge or Brave, also turn on *Allow User Scripts* in the extension's details. The script acts only on the tabs the program opened, and never presses +Fav itself in those that button opened. A bar at the bottom of the tab tells you what to do: press **+Fav** on a picture you like, and the program moves its card to **Favorited**; press **Skip** in the bar on one you don't, and the card is skipped. A post already in your favorites is recorded as soon as its tab opens; press **-Fav** there if you don't want it, and it is skipped. Pressing +Fav after Skip still counts as a favorite. A submission Fur Affinity no longer has is recorded as deleted from the site.
 - To choose many at once, press **Pick Fur Affinity cards** on the **To review** tab: it shows only the Fur Affinity cards. Click the sheets you want, or **Pick all on this page**, then **Favorite on FA**. With the script installed, your browser opens the picked posts 10 at a time; in each tab the script checks that fewer than 15,000 users are online, presses +Fav after a few seconds, tells the program and closes the tab. A tab stuck on a Cloudflare check or a login waits for you, and after two minutes the next post takes its place. **Stop** opens no more. **Skip the … not picked** skips the cards on the page you left unpicked. The script runs in your own logged-in browser, and Fur Affinity's rules on automation still apply to you.
 
 ## Likes on Twitter and Bluesky
