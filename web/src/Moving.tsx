@@ -26,9 +26,10 @@ export class Together {
   }
 
   /** A player that can't play, or turned out to be a still picture, stops holding the others back. */
+  /** The others start over if they were only waiting for this one; one still loading is left to start when ready. */
   leave(key: string) {
     this.players.delete(key);
-    this.startIf((player) => player.done || !player.ready);
+    if ([...this.players.values()].some((player) => player.done)) this.startIf((player) => player.done || !player.ready);
   }
 
   /** Only a player's first "ready" counts: a video says it again after every restart. */
@@ -190,7 +191,10 @@ export function SyncedGif({ id, post, seconds, alt, onProblem }: {
       .then((buffer) => {
         if (!current) return;
         const { bytes, ms } = playOnce(new Uint8Array(buffer));
-        setGif({ blob: new Blob([bytes], { type: "image/gif" }), ms: ms || (seconds ?? 0) * 1000 });
+        const round = ms || (seconds ?? 0) * 1000;
+        // With no length to wait for it would start over without pause: its still picture stands in.
+        if (round <= 0) throw new Error("the GIF has no frames to play");
+        setGif({ blob: new Blob([bytes], { type: "image/gif" }), ms: round });
       })
       .catch((problem: unknown) => {
         console.warn(`[developer] e621 GIF ${post} could not be read:`, problem);

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { playOnce, Together } from "./Moving";
+import { loopingGif } from "./testing";
 
 describe("Together", () => {
   it("starts each as it can play, starts all over when a later one is ready, and again once all are done", () => {
@@ -35,6 +36,17 @@ describe("Together", () => {
     expect(waiting).not.toHaveBeenCalled();
   });
 
+  it("doesn't start one still loading when the other leaves", () => {
+    const together = new Together();
+    const yours = vi.fn<() => void>();
+    together.join("yours", yours);
+    together.join("found", vi.fn<() => void>());
+    together.leave("found");
+    expect(yours).not.toHaveBeenCalled();
+    together.ready("yours");
+    expect(yours).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the waiting one start over when the other fails", () => {
     const together = new Together();
     const yours = vi.fn<() => void>();
@@ -52,16 +64,8 @@ describe("Together", () => {
 });
 
 describe("playOnce", () => {
-  // A 1×1 GIF that loops forever: header, screen with no colour table, NETSCAPE loop block, then two frames of
-  // 50 ms and 0 ms.
-  const frame = (delay: number) => [0x21, 0xf9, 4, 0, delay, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 1, 0];
-  const gif = new Uint8Array([
-    ...[0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0],
-    ...[0x21, 0xff, 11, ...[..."NETSCAPE2.0"].map((c) => c.charCodeAt(0)), 3, 1, 0, 0, 0],
-    ...frame(5), ...frame(0), 0x3b,
-  ]);
-
   it("adds up one round, counting a frame with no delay as 100 ms, and stops the GIF looping", () => {
+    const gif = loopingGif();
     const { bytes, ms } = playOnce(gif);
     expect(ms).toBe(150);
     expect(String.fromCharCode(...bytes.subarray(16, 24))).toBe("XETSCAPE");

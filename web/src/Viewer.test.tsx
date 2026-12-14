@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Choice, Match } from "./api";
 import Sheet from "./Sheet";
-import { json, row, serve, sent, state } from "./testing";
+import { json, loopingGif, row, serve, sent, state } from "./testing";
 import Viewer from "./Viewer";
 
 type OnChoose = (message: number, post: string, site: Match["site"], action: Choice) => void;
@@ -124,6 +124,120 @@ describe("Viewer", () => {
     expect(play).toHaveBeenCalledTimes(3); // it waits for yours
     fireEvent.ended(screen.getByLabelText("Your video"));
     expect(play).toHaveBeenCalledTimes(5);
+  });
+
+  describe("a video beside the e621 post", () => {
+    const yours = () => screen.getByLabelText("Your video");
+    let play: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    });
+
+    it("plays alone and loops when there is no match", () => {
+      const fetch = serve({});
+      show({ video: 1, match: undefined, matches: [] });
+      fireEvent.canPlay(yours());
+      fireEvent.ended(yours());
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("/moving"))).toBe(false);
+    });
+
+    it("plays at once beside a still picture and loops without waiting for it", async () => {
+      serve({ "/e621/7/moving": json(null) });
+      show({ video: 1 });
+      fireEvent.canPlay(yours());
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("status").textContent).toBe("Asking e621…");
+      await screen.findByText(/From e621 #7/);
+      expect(screen.queryByText("Asking e621…")).toBeNull();
+      fireEvent.ended(yours());
+      expect(play).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the still picture when e621 can't be asked", async () => {
+      serve({ "/e621/7/moving": new Response("e621 is down", { status: 502 }) });
+      show({ video: 1 });
+      await screen.findByText(/From e621 #7/);
+      fireEvent.canPlay(yours());
+      fireEvent.ended(yours());
+      expect(play).toHaveBeenCalledTimes(2);
+    });
+
+    it("goes back to the still picture and lets yours loop alone when the e621 video can't play", async () => {
+      serve({ "/e621/7/moving": json({ video: { url: "https://static1.e621.net/v.mp4" } }) });
+      show({ video: 1 });
+      const found = await screen.findByLabelText("e621 post 7, playing");
+      fireEvent.canPlay(yours());
+      fireEvent.canPlay(found);
+      fireEvent.ended(yours()); // waits for the e621 side…
+      expect(play).toHaveBeenCalledTimes(3);
+      fireEvent.error(found); // …which fails, so yours starts over alone
+      expect(screen.queryByLabelText("e621 post 7, playing")).toBeNull();
+      expect(play).toHaveBeenCalledTimes(4);
+    });
+
+    it("pauses and resumes the other video, and an end of round pauses nothing", async () => {
+      const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
+      serve({ "/e621/7/moving": json({ video: { url: "https://static1.e621.net/v.mp4" } }) });
+      show({ video: 1 });
+      const found = await screen.findByLabelText("e621 post 7, playing");
+      fireEvent.canPlay(yours());
+      fireEvent.canPlay(found);
+      Object.defineProperty(found, "paused", { configurable: true, value: false });
+      fireEvent.pause(yours());
+      expect(pause).toHaveBeenCalledTimes(1);
+      Object.defineProperty(found, "paused", { configurable: true, value: true });
+      play.mockClear();
+      fireEvent.play(yours());
+      expect(play).toHaveBeenCalledTimes(1);
+      Object.defineProperty(yours(), "ended", { configurable: true, value: true });
+      fireEvent.pause(yours());
+      expect(pause).toHaveBeenCalledTimes(1);
+    });
+
+    it("zooms both videos together", async () => {
+      serve({ "/e621/7/moving": json({ video: { url: "https://static1.e621.net/v.mp4" } }) });
+      show({ video: 1 });
+      const found = await screen.findByLabelText("e621 post 7, playing");
+      fireEvent.doubleClick(yours(), { clientX: 50, clientY: 25 });
+      expect([yours(), found].map((video) => video.style.getPropertyValue("--zoom"))).toEqual(["3", "3"]);
+    });
+
+    it("plays the e621 GIF once per round, and restarts it with yours", async () => {
+      vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: vi.fn<(blob: Blob) => string>(() => "blob:gif"), revokeObjectURL: vi.fn<(url: string) => void>() }));
+      serve({
+        "/e621/7/moving": json({ gif: { url: "https://static1.e621.net/g.gif", seconds: 0.15 } }),
+        "/e621/7/gif": new Response(loopingGif()),
+      });
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      show({ video: 1 });
+      fireEvent.canPlay(yours());
+      const gif = await screen.findByAltText("e621 post 7, playing");
+      expect(gif.getAttribute("src")).toBe("blob:gif");
+      expect(play).toHaveBeenCalledTimes(2); // yours started over with the GIF
+      act(() => vi.advanceTimersByTime(150)); // the GIF's round is over: it waits for yours
+      expect(play).toHaveBeenCalledTimes(2);
+      fireEvent.ended(yours());
+      expect(play).toHaveBeenCalledTimes(3);
+    });
+
+    it("shows the still picture when the GIF can't be read or has no frames", async () => {
+      serve({
+        "/e621/7/moving": json({ gif: { url: "https://static1.e621.net/g.gif", seconds: null } }),
+        "/e621/7/gif": new Response(loopingGif([])),
+      });
+      show({ video: 1 });
+      await waitFor(() => expect(screen.queryByText("Loading the GIF…")).toBeNull());
+      expect(screen.queryByAltText("e621 post 7, playing")).toBeNull();
+      expect(screen.getByText(/e621 #7/)).toBeTruthy();
+    });
+
+    it("doesn't ask e621 for a Fur Affinity match", () => {
+      const fetch = serve({});
+      const fa = { ...match, site: "furaffinity" as const };
+      show({ video: 1, match: fa, matches: [fa] });
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("/moving"))).toBe(false);
+    });
   });
 
   it("keeps waiting no longer once the video has started", () => {
