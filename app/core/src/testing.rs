@@ -134,6 +134,8 @@ pub struct Fake {
     pub fail_history: AtomicBool,
     /// Reading a page of messages never answers, as a long chat does while a test stops the job.
     pub hang_history: AtomicBool,
+    /// Listing the history never ends, like paging a big backlog in TDLib.
+    pub hang_listing: AtomicBool,
     pub page_reads: AtomicUsize,
     pub fail_messages: AtomicBool,
     pub fail_count: AtomicBool,
@@ -199,6 +201,9 @@ impl Telegram for Arc<Fake> {
     async fn history(&self, _chat: i64, min_id: i64) -> ChatResult<Box<dyn Pages>> {
         if self.fail_history.load(Ordering::SeqCst) {
             return Err(Fake::lost());
+        }
+        if self.hang_listing.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
         }
         Ok(Box::new(Page(lock(&self.messages).values().filter(|message| message.id > min_id).cloned().collect(), Arc::clone(self))))
     }

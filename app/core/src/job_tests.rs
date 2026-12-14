@@ -569,3 +569,12 @@ async fn show_in_telegram_replies_and_removes_the_previous_reply() {
     assert_eq!(env.telegram.deleted(), [9001]);
     assert_eq!(live.show_in_telegram(77).await.unwrap_err().status(), 404);
 }
+
+#[tokio::test]
+async fn opening_a_chat_does_not_wait_for_its_history() {
+    let env = Env::new().await;
+    env.telegram.hang_listing.store(true, Ordering::SeqCst);
+    let live = env.live();
+    tokio::time::timeout(std::time::Duration::from_secs(5), live.open()).await.expect("open waited for the history").unwrap();
+    live.shutdown().await;
+}

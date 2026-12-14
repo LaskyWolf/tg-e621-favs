@@ -250,8 +250,9 @@ impl Live {
 
     /// Reads where the chat stands, as opening it does, and starts the upkeep of old cards beside the page.
     pub async fn open(self: &Arc<Self>) -> Result<()> {
-        let counter = self.counter();
-        self.refresh_progress(&counter).await?;
+        // Counting lists every message after the saved position: minutes for a big backlog, so it runs beside the page.
+        let (live, counter) = (Arc::clone(self), self.counter());
+        self.later("Counting the messages to check", async move { live.refresh_progress(&counter).await.map(drop) });
         let live = Arc::clone(self);
         let marked = self.gifs_marked();
         self.later("Looking at the older cards", async move {
