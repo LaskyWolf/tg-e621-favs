@@ -71,6 +71,9 @@ mod tests {
         async fn x_sign_in(&self) -> anyhow::Result<()> {
             unreachable!()
         }
+        async fn x_likes(&self, _tweets: tokio::sync::mpsc::Sender<Vec<String>>) -> anyhow::Result<()> {
+            unreachable!()
+        }
         async fn x_like(&self, _tweet_url: &str) -> anyhow::Result<crate::x::LikeOutcome> {
             unreachable!()
         }

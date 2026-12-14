@@ -27,12 +27,16 @@ pub enum LikeOutcome {
 }
 
 /// What the page script reports (scripts/x.js).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 struct State {
     liked: Option<bool>,
     missing: bool,
     #[serde(rename = "signedOut")]
     signed_out: bool,
+    path: String,
+    nav: Vec<Option<String>>,
+    articles: Vec<Vec<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -136,12 +140,96 @@ async fn set_like(app: &AppHandle, tweet_url: &str, action: Action) -> anyhow::R
     }
 }
 
+/// Most likes one import reads.
+const MOST_LIKES: usize = 5000;
+/// Scrolls that bring nothing new before the end of the list is taken to be reached.
+const STILL_ROUNDS: u32 = 8;
+const SCROLL: &str = "window.scrollBy(0, window.innerHeight * 0.9)";
+
+/// Your profile link among the side menu's links: the one that is a bare account name.
+fn profile_path(nav: &[Option<String>]) -> Option<String> {
+    const OTHER: [&str; 5] = ["/home", "/explore", "/notifications", "/messages", "/settings"];
+    nav.iter().flatten().find(|href| {
+        href.strip_prefix('/').is_some_and(|name| (1..=15).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+            && !OTHER.contains(&href.as_str())
+    }).cloned()
+}
+
+/// The number of the post an article shows: its first link that ends at a number, not a quote or photo inside it.
+fn article_tweet(links: &[Option<String>]) -> Option<String> {
+    links.iter().flatten().find_map(|href| {
+        let id = href.strip_prefix('/')?.split_once("/status/")?.1;
+        (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !href[1..].split_once('/')?.0.is_empty()).then(|| id.to_string())
+    })
+}
+
+/// Reads the Likes page round by round, X keeping only the nearby posts on the page.
+#[derive(Default)]
+struct Likes {
+    found: std::collections::HashSet<String>,
+    still: u32,
+}
+
+impl Likes {
+    /// The tweet numbers in `articles` not seen before, in page order.
+    fn round(&mut self, articles: &[Vec<Option<String>>]) -> Vec<String> {
+        let fresh: Vec<String> = articles.iter().filter_map(|links| article_tweet(links)).filter(|id| self.found.insert(id.clone())).collect();
+        self.still = if fresh.is_empty() { self.still + 1 } else { 0 };
+        fresh
+    }
+
+    fn finished(&self) -> bool {
+        self.still >= STILL_ROUNDS || self.found.len() >= MOST_LIKES
+    }
+}
+
+/// Scrolls your Likes page in a window and sends the tweet numbers as they appear, newest first, until the end of the
+/// list. Returns Ok when the list ended or when `tweets` was dropped (the caller has seen enough); the window closes.
+pub async fn likes(app: &AppHandle, tweets: tokio::sync::mpsc::Sender<Vec<String>>) -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+    let mut session = window(app, "https://x.com/home").open(app)?;
+    let mut latest = State::default();
+    let look = async |session: &mut crate::locked::Session, latest: &mut State, span: Duration| -> anyhow::Result<()> {
+        let until = Instant::now() + span;
+        while Instant::now() < until {
+            if let Some(value) = session.next().await? {
+                match serde_json::from_value(value) {
+                    Ok(state) => *latest = state,
+                    Err(error) => eprintln!("[developer] X window sent an unreadable report: {error}"),
+                }
+            }
+        }
+        Ok(())
+    };
+    let mut profile = None;
+    for _ in 0..60 {
+        look(&mut session, &mut latest, Duration::from_secs(1)).await?;
+        profile = profile_path(&latest.nav);
+        if profile.is_some() {
+            break;
+        }
+    }
+    let profile = profile.context("Sign in to X first: Sign in on X in the left column.")?;
+    session.window.navigate(Url::parse(&format!("https://x.com{profile}/likes"))?)?;
+    let mut likes = Likes::default();
+    while !likes.finished() {
+        look(&mut session, &mut latest, Duration::from_millis(1200)).await?;
+        // Reports from before the page changed show another path and no posts: they count as a still round.
+        let fresh = likes.round(if latest.path.ends_with("/likes") { &latest.articles } else { &[] });
+        if !fresh.is_empty() && tweets.send(fresh).await.is_err() {
+            return Ok(());
+        }
+        session.window.eval(SCROLL)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn state(liked: Option<bool>) -> State {
-        State { liked, missing: false, signed_out: false }
+        State { liked, ..State::default() }
     }
 
     #[test]
@@ -176,6 +264,43 @@ mod tests {
             progress = next;
         }
         assert!(next_step(&state(Some(false)), Action::Like, progress).unwrap_err().to_string().contains("did not confirm"));
+    }
+
+    fn links(items: &[&str]) -> Vec<Option<String>> {
+        items.iter().map(|s| Some(s.to_string())).collect()
+    }
+
+    #[test]
+    fn finds_your_profile_link_in_the_menu() {
+        let nav = links(&["/home", "/explore", "/notifications", "/messages", "/someone_1", "/settings"]);
+        assert_eq!(profile_path(&nav), Some("/someone_1".into()));
+        assert_eq!(profile_path(&links(&["/home", "/i/bookmarks", "/a/b"])), None);
+        assert_eq!(profile_path(&links(&["/this_name_is_too_long"])), None);
+        assert_eq!(profile_path(&[None]), None);
+    }
+
+    #[test]
+    fn takes_the_post_itself_not_a_quote_inside_it() {
+        let own = links(&["/a", "/a/status/10", "/b/status/99", "/a/status/10/photo/1"]);
+        assert_eq!(article_tweet(&own), Some("10".into()));
+        assert_eq!(article_tweet(&links(&["/a/status/10/photo/1", "/b/status/5"])), Some("5".into()));
+        assert_eq!(article_tweet(&links(&["/a", "/status/7", "/a/status/x"])), None);
+        assert_eq!(article_tweet(&[None]), None);
+    }
+
+    #[test]
+    fn stops_after_still_rounds_or_the_limit() {
+        let mut likes = Likes::default();
+        assert_eq!(likes.round(&[links(&["/a/status/1"]), links(&["/b/status/2"])]), ["1", "2"]);
+        assert_eq!(likes.round(&[links(&["/a/status/2"]), links(&["/c/status/3"])]), ["3"]);
+        for _ in 0..STILL_ROUNDS {
+            assert!(!likes.finished());
+            assert!(likes.round(&[links(&["/a/status/1"])]).is_empty());
+        }
+        assert!(likes.finished());
+        let mut big = Likes::default();
+        big.found.extend((0..MOST_LIKES).map(|n| n.to_string()));
+        assert!(big.finished());
     }
 
     #[test]
