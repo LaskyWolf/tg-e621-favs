@@ -105,6 +105,17 @@ describe("Welcome sign-in", () => {
     expect(sentTo(fetch)).toEqual([["/api/hub/restart", {}]]);
   });
 
+  it("says where the code went and asks for it another way", async () => {
+    const fetch = reply(hub({ step: "code", code_sent_by: "Telegram is calling +39 333.", code_other_way: false }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    render(<Welcome hub={hub({ step: "code", code_sent_by: "Telegram sent the code by SMS to +39 333.", code_other_way: true })}
+                    onHub={onHub} />);
+    expect(screen.getByText("Telegram sent the code by SMS to +39 333.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send it another way" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalled());
+    expect(sentTo(fetch)).toEqual([["/api/hub/code-again", {}]]);
+  });
+
   it("sends the two-step password", async () => {
     const fetch = reply(hub({ step: "chats" }));
     const onHub = vi.fn<(hub: Hub) => void>();

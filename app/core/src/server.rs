@@ -206,6 +206,7 @@ fn hub_routes() -> Router<App> {
         .route("/api/hub/x", post(hub_step))
         .route("/api/hub/phone", post(hub_step))
         .route("/api/hub/code", post(hub_step))
+        .route("/api/hub/code-again", post(hub_step))
         .route("/api/hub/password", post(hub_step))
         .route("/api/hub/choose", post(hub_step))
         .route("/api/hub/activate", post(hub_step))
@@ -253,6 +254,7 @@ async fn hub_step(State(app): State<App>, uri: axum::http::Uri, body: Bytes) -> 
         "x" => hub.connect_x().await,
         "phone" => hub.send_phone(&text(&data, "phone")).await,
         "code" => hub.send_code(&text(&data, "code")).await,
+        "code-again" => hub.send_code_another_way().await,
         "password" => hub.send_password(&text(&data, "password")).await,
         "choose" => {
             let ids = data.get("ids").and_then(Value::as_array).cloned().unwrap_or_default();

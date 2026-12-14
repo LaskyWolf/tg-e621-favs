@@ -153,12 +153,12 @@ async fn login_goes_phone_then_code_then_password() {
     let client = &rig.client;
     assert!(client.send_phone("  ").await.unwrap_err().to_string().contains("Enter your phone number"));
     assert!(client.send_code("12345").await.unwrap_err().to_string().contains("not waiting for the code"));
-    assert_eq!(client.send_phone(" +391234 ").await.unwrap(), LoginState::Code);
+    assert!(matches!(client.send_phone(" +391234 ").await.unwrap(), LoginState::Code { .. }));
     assert_eq!(rig.requests("setAuthenticationPhoneNumber")[0]["phone_number"], "+391234");
 
     let wrong = client.send_code("00000").await.unwrap_err();
     assert_eq!(wrong.to_string(), "That code is wrong. Check the Telegram app and try again.");
-    assert_eq!(client.login_state(), LoginState::Code);
+    assert!(matches!(client.login_state(), LoginState::Code { .. }));
     assert_eq!(client.send_code(" 12345 ").await.unwrap(), LoginState::Password { hint: "pet".into() });
     assert_eq!(rig.requests("checkAuthenticationCode").last().unwrap()["code"], "12345");
 
@@ -183,7 +183,7 @@ async fn log_out_comes_back_to_the_phone_step_and_a_new_number_replaces_a_mistyp
     assert_eq!(rig.fakes.lock().unwrap().len(), 2);
     assert_eq!(rig.sent(0).last().unwrap()["@type"], "logOut");
     rig.client.send_phone("+391234").await.unwrap();
-    assert_eq!(rig.client.send_phone("+391234").await.unwrap(), LoginState::Code); // asked again from the code step
+    assert!(matches!(rig.client.send_phone("+391234").await.unwrap(), LoginState::Code { .. })); // asked again from the code step
     assert_eq!(rig.sent(1).iter().filter(|sent| sent["@type"] == "setAuthenticationPhoneNumber").count(), 2);
 }
 

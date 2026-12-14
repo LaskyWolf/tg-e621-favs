@@ -7,7 +7,7 @@ import xIcon from "./icons/x.svg";
 import PhoneInput from "./PhoneInput";
 import ChatPicker, { type Props } from "./ChatPicker";
 import ConnectBluesky from "./ConnectBluesky";
-import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendPassword, sendPhone, startOver, type Hub } from "./api";
+import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendCodeAnotherWay, sendPassword, sendPhone, startOver, type Hub } from "./api";
 
 const STEPS = ["Keys", "Accounts", "Chats"];
 const stepNumber = { keys: 0, phone: 1, code: 1, password: 1, chats: 2, ready: 2 } as const;
@@ -208,13 +208,16 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
     body = (
       <form onSubmit={submit((form) => sendCode(field(form, "code")))}>
         <h1>Enter the login code</h1>
-        <p className="lead">Look for a message from Telegram in the Telegram app.</p>
+        <p className="lead">{hub.code_sent_by ?? "Look for a message from Telegram in the Telegram app."}</p>
         <label>
           <span>Login code</span>
           <input name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
         </label>
         <div className="actions">
           <button className="primary" disabled={busy}>Sign in</button>
+          {hub.code_other_way && (
+            <button type="button" onClick={() => void run(sendCodeAnotherWay)} disabled={busy}>Send it another way</button>
+          )}
           <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use another number</button>
         </div>
       </form>

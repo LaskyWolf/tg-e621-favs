@@ -44,6 +44,11 @@ struct FakeSession {
     engine: Arc<Fake>,
 }
 
+/// The code step; `again` marks the code asked for a second time.
+fn sms(again: bool) -> LoginState {
+    LoginState::Code { sent_by: if again { "by a call".into() } else { "by SMS".into() }, other_way: !again }
+}
+
 #[async_trait]
 impl Session for FakeSession {
     fn login_state(&self) -> LoginState {
@@ -52,8 +57,13 @@ impl Session for FakeSession {
 
     async fn send_phone(&self, phone: &str) -> telegram::Result<LoginState> {
         lock(&self.codes).push(phone.to_owned());
-        *lock(&self.state) = LoginState::Code;
-        Ok(LoginState::Code)
+        *lock(&self.state) = sms(false);
+        Ok(sms(false))
+    }
+
+    async fn send_code_another_way(&self) -> telegram::Result<LoginState> {
+        *lock(&self.state) = sms(true);
+        Ok(sms(true))
     }
 
     async fn send_code(&self, code: &str) -> telegram::Result<LoginState> {
@@ -403,7 +413,10 @@ async fn a_refusal_reaches_the_page_as_text_and_a_mistyped_phone_can_be_entered_
     let (status, text) = status_and_text(rig.post("/api/hub/phone", json!({"phone": ""})).await).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(text.contains("phone"), "{text}");
-    assert_eq!(rig.post_json("/api/hub/phone", json!({"phone": "+39 123"})).await["step"], "code");
+    let code = rig.post_json("/api/hub/phone", json!({"phone": "+39 123"})).await;
+    assert_eq!((&code["step"], &code["code_sent_by"], &code["code_other_way"]), (&json!("code"), &json!("by SMS"), &json!(true)));
+    let again = rig.post_json("/api/hub/code-again", json!({})).await;
+    assert_eq!((&again["code_sent_by"], &again["code_other_way"]), (&json!("by a call"), &json!(false)));
     assert_eq!(rig.post_json("/api/hub/restart", json!({})).await["step"], "phone");
     assert_eq!(rig.post_json("/api/hub/phone", json!({"phone": "+39 456"})).await["step"], "code");
     assert_eq!(lock(&rig.session(0).codes).as_slice(), ["+39 123", "+39 456"]);

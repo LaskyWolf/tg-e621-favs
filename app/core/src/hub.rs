@@ -61,6 +61,7 @@ pub trait Session: Send + Sync {
     /// Each step returns the next one; a wrong code or password is an error and the step stays.
     async fn send_phone(&self, phone: &str) -> telegram::Result<LoginState>;
     async fn send_code(&self, code: &str) -> telegram::Result<LoginState>;
+    async fn send_code_another_way(&self) -> telegram::Result<LoginState>;
     async fn send_password(&self, password: &str) -> telegram::Result<LoginState>;
     async fn account(&self) -> telegram::Result<telegram::Account>;
     /// The chat number of Saved Messages.
@@ -91,6 +92,10 @@ impl Session for Client {
 
     async fn send_code(&self, code: &str) -> telegram::Result<LoginState> {
         self.0.send_code(code).await
+    }
+
+    async fn send_code_another_way(&self) -> telegram::Result<LoginState> {
+        self.0.send_code_another_way().await
     }
 
     async fn send_password(&self, password: &str) -> telegram::Result<LoginState> {
@@ -239,16 +244,22 @@ impl Hub {
             "keys"
         } else {
             match inner.session.as_ref().map(|session| session.login_state()) {
-                Some(LoginState::Code | LoginState::Password { .. }) if inner.new_number => "phone",
-                Some(LoginState::Code) => "code",
+                Some(LoginState::Code { .. } | LoginState::Password { .. }) if inner.new_number => "phone",
+                Some(LoginState::Code { .. }) => "code",
                 Some(LoginState::Password { .. }) => "password",
                 _ if inner.account.is_none() => "phone",
                 _ if chats.as_array().is_none_or(Vec::is_empty) => "chats",
                 _ => "ready",
             }
         };
+        let (code_sent_by, code_other_way) = match inner.session.as_ref().map(|session| session.login_state()) {
+            Some(LoginState::Code { sent_by, other_way }) => (Some(sent_by), other_way),
+            _ => (None, false),
+        };
         json!({
             "step": step,
+            "code_sent_by": code_sent_by,
+            "code_other_way": code_other_way,
             "problem": inner.problem,
             "account": inner.account,
             "chats": chats,
@@ -482,6 +493,12 @@ impl Hub {
         if session.send_code(code).await.map_err(telegram_refusal)? == LoginState::Ready {
             self.remember_account(&*session).await?;
         }
+        Ok(())
+    }
+
+    pub async fn send_code_another_way(&self) -> Result<(), HubError> {
+        let _step = self.steps.lock().await;
+        self.session()?.send_code_another_way().await.map_err(telegram_refusal)?;
         Ok(())
     }
 

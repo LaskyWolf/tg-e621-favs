@@ -172,6 +172,11 @@ impl TelegramClient {
         self.step("phone", json!({"@type": "setAuthenticationPhoneNumber", "phone_number": phone, "settings": null})).await
     }
 
+    /// Asks Telegram to send the login code another way (SMS, a call). Returns the new `Code` step.
+    pub async fn send_code_another_way(&self) -> Result<LoginState> {
+        self.step("code", json!({"@type": "resendAuthenticationCode", "reason": null})).await
+    }
+
     /// Returns the next step: `Password` when two-step verification is on, else `Ready`.
     pub async fn send_code(&self, code: &str) -> Result<LoginState> {
         self.step("code", json!({"@type": "checkAuthenticationCode", "code": code.trim()})).await
@@ -191,7 +196,7 @@ impl TelegramClient {
         };
         // TDLib takes a new phone number while it waits for the code or the password: that is how a mistyped
         // number is corrected.
-        let new_number = expected == "phone" && matches!(before, LoginState::Code | LoginState::Password { .. });
+        let new_number = expected == "phone" && matches!(before, LoginState::Code { .. } | LoginState::Password { .. });
         if before.step() != expected && !new_number {
             return Err(Error::other(format!("Telegram is not waiting for the {expected} now.")));
         }

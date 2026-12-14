@@ -11,8 +11,9 @@ pub enum LoginState {
     Starting,
     /// Needs the phone number.
     Phone,
-    /// Needs the code Telegram sent to the phone (or the Telegram app).
-    Code,
+    /// Needs the code Telegram sent. `sent_by` says where, in a sentence; `other_way` is true when Telegram can send
+    /// it another way (`resendAuthenticationCode`).
+    Code { sent_by: String, other_way: bool },
     /// Needs the two-step-verification password.
     Password { hint: String },
     /// The number has no Telegram account yet. Signing up is not supported: use the Telegram app.
@@ -31,7 +32,7 @@ impl LoginState {
         match self {
             LoginState::Starting => "starting",
             LoginState::Phone => "phone",
-            LoginState::Code => "code",
+            LoginState::Code { .. } => "code",
             LoginState::Password { .. } => "password",
             LoginState::Registration => "registration",
             LoginState::Ready => "ready",
@@ -45,12 +46,42 @@ impl LoginState {
         match state["@type"].as_str().unwrap_or_default() {
             "authorizationStateWaitTdlibParameters" | "authorizationStateLoggingOut" | "authorizationStateClosing" => LoginState::Starting,
             "authorizationStateWaitPhoneNumber" => LoginState::Phone,
-            "authorizationStateWaitCode" => LoginState::Code,
+            "authorizationStateWaitCode" => {
+                let info = &state["code_info"];
+                LoginState::Code { sent_by: sent_by(info), other_way: info["next_type"].is_object() }
+            }
             "authorizationStateWaitPassword" => LoginState::Password { hint: state["password_hint"].as_str().unwrap_or_default().to_string() },
             "authorizationStateWaitRegistration" => LoginState::Registration,
             "authorizationStateReady" => LoginState::Ready,
             "authorizationStateClosed" => LoginState::Closed,
             _ => LoginState::Unsupported,
+        }
+    }
+}
+
+/// Where Telegram sent the login code, from a TDLib `authenticationCodeInfo`.
+fn sent_by(info: &Value) -> String {
+    let phone = info["phone_number"].as_str().filter(|phone| !phone.is_empty()).map(|phone| format!("+{}", phone.trim_start_matches('+')));
+    let to = phone.as_deref().unwrap_or("your phone");
+    match info["type"]["@type"].as_str().unwrap_or_default() {
+        "authenticationCodeTypeTelegramMessage" => {
+            "Telegram sent the code as a message from \"Telegram\" in the Telegram app on your other devices.".into()
+        }
+        "authenticationCodeTypeSms" | "authenticationCodeTypeSmsWord" | "authenticationCodeTypeSmsPhrase" => {
+            format!("Telegram sent the code by SMS to {to}.")
+        }
+        "authenticationCodeTypeCall" => format!("Telegram is calling {to} to read you the code."),
+        "authenticationCodeTypeFlashCall" | "authenticationCodeTypeMissedCall" => {
+            format!("Telegram will call {to}: the last digits of the calling number are the code.")
+        }
+        "authenticationCodeTypeFragment" => "Telegram sent the code to your number on fragment.com.".into(),
+        // Delivered to Telegram's official phone apps through Firebase, which no other program can receive.
+        "authenticationCodeTypeFirebaseAndroid" | "authenticationCodeTypeFirebaseIos" => {
+            "Telegram wants to send the code in a way only its official phone app can receive. Ask for it another way.".into()
+        }
+        other => {
+            eprintln!("[developer] Telegram sent the login code in an unknown way: {other}");
+            "Telegram sent a code. Look in the Telegram app and in your SMS.".into()
         }
     }
 }
@@ -118,6 +149,19 @@ mod tests {
         assert_eq!(step("authorizationStateWaitEmailAddress"), "unsupported");
         let hinted = LoginState::from_json(&json!({"@type": "authorizationStateWaitPassword", "password_hint": "pet"}));
         assert_eq!(hinted, LoginState::Password { hint: "pet".into() });
+    }
+
+    #[test]
+    fn the_code_step_says_where_the_code_went_and_whether_it_can_come_another_way() {
+        let wait = |kind: &str, next: Value| LoginState::from_json(&json!({"@type": "authorizationStateWaitCode",
+            "code_info": {"phone_number": "393331234567", "type": {"@type": kind}, "next_type": next}}));
+        assert_eq!(wait("authenticationCodeTypeSms", json!({"@type": "authenticationCodeTypeCall"})),
+                   LoginState::Code { sent_by: "Telegram sent the code by SMS to +393331234567.".into(), other_way: true });
+        let LoginState::Code { sent_by, other_way } = wait("authenticationCodeTypeFirebaseAndroid", Value::Null) else { panic!() };
+        assert!(sent_by.contains("Ask for it another way"), "{sent_by}");
+        assert!(!other_way);
+        let LoginState::Code { sent_by, .. } = wait("authenticationCodeTypeTelegramMessage", Value::Null) else { panic!() };
+        assert!(sent_by.contains("Telegram app"), "{sent_by}");
     }
 
     #[test]

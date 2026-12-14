@@ -396,6 +396,10 @@ export interface Hub {
   x?: boolean;
   /** Fur Affinity favorites by the program are on: it found a login. */
   fa?: boolean;
+  /** At the code step: where Telegram sent the code, in a sentence. */
+  code_sent_by?: string | null;
+  /** At the code step: Telegram can send the code another way. */
+  code_other_way?: boolean;
 }
 
 export async function fetchHub(): Promise<Hub> {
@@ -423,6 +427,7 @@ export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
 export const startOver = () => hubSend("restart");
+export const sendCodeAnotherWay = () => hubSend("code-again");
 export const retryHub = () => hubSend("retry");
 /** CSS variables for the rail and toolbar from the desktop's color scheme (KDE); empty elsewhere. */
 export async function fetchDesktopColors(): Promise<Record<string, string>> {
