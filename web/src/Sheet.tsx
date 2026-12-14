@@ -336,7 +336,10 @@ interface Props {
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
 function hang(message: number): CSSProperties {
-  return { "--tilt": `${(((message * 37) % 7) - 3) * 0.45}deg`, "--drop": `${(((message * 53) % 5) - 2) * 3}px` } as CSSProperties;
+  // A multiplicative hash spreads neighbouring messages apart, so the wall shows no repeating pattern.
+  const spread = (Math.imul(message, 0x9e3779b1) >>> 0) / 2 ** 32;
+  const tilt = (spread * 6 - 3).toFixed(2);
+  return { "--tilt": `${tilt}deg`, "--drop": `${(((message * 53) % 5) - 2) * 3}px` } as CSSProperties;
 }
 
 /** The sheet's paper: its outcome, whether it is left out of the download, and in a zip tab, a click on it (not on
