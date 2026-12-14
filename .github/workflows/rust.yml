@@ -98,6 +98,9 @@ jobs:
       - name: AppImage and .deb
         run: npx --yes "$TAURI_CLI" build --ci --bundles appimage,deb
         working-directory: app/shell
+        # linuxdeploy copies the program's libraries into the AppImage, and libtdjson is only found here.
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/app/tdlib/lib
       - name: Name the files
         run: |
           mkdir -p dist

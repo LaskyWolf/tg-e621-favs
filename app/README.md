@@ -51,6 +51,6 @@ GitHub runs them on every push and pull request (`.github/workflows/tests.yml` a
 
 The **Rust app** workflow (`.github/workflows/rust.yml`) builds `Yiff-Em-All.AppImage`, `Yiff-Em-All.flatpak` and `Yiff-Em-All-Setup.exe` as workflow artifacts. Run it from the Actions tab, or locally:
 
-- **AppImage:** `cd app/shell && npx @tauri-apps/cli build --bundles appimage,deb`.
+- **AppImage:** `cd app/shell && LD_LIBRARY_PATH=$PWD/../tdlib/lib npx @tauri-apps/cli build --bundles appimage,deb`. The library path lets the AppImage take TDLib in.
 - **Flatpak:** put the `.deb` and `libtdjson.so.*` in `app/flatpak/input/`, then run `app/flatpak/build.sh`.
 - **Windows installer:** `cd app/shell && npx @tauri-apps/cli build --bundles nsis`, with `tdjson.dll` next to the program (see `rust.yml`).
