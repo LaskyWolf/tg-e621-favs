@@ -1474,15 +1474,21 @@ button.pics:disabled {
 :root {
   --cork: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.85'%20numOctaves%3D'3'%20seed%3D'3'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.1568627450980392%200%200%200%200%200.08627450980392157%200%200%200%200%200.03137254901960784%200%200%200%202.2%20-0.9'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.35'%20numOctaves%3D'3'%20seed%3D'9'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.7843137254901961%200%200%200%200%200.6078431372549019%200%200%200%200%200.39215686274509803%200%200%200%201.8%20-0.7'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'1.4'%20numOctaves%3D'3'%20seed%3D'5'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.1568627450980392%200%200%200%200%200.08627450980392157%200%200%200%200%200.03137254901960784%200%200%200%201.6%20-0.55'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),#8a6036;
 }
-body {
-  background: var(--cork);
-  background-attachment: fixed;
-}
+/* The cork and its shading are layers of their own that stay still: a fixed background would be painted again on
+   every frame of a scroll, which WebKit does on the processor. */
+body::before,
 body::after {
   content: "";
   position: fixed;
   inset: 0;
   pointer-events: none;
+  will-change: transform;
+}
+body::before {
+  z-index: -1;
+  background: var(--cork);
+}
+body::after {
   background: radial-gradient(ellipse at 55% 40%, transparent 50%, rgba(30, 15, 0, 0.5));
 }
 .shell {
