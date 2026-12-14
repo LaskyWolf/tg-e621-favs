@@ -87,6 +87,15 @@ describe("Sheet", () => {
     expect(screen.queryByRole("button", { name: /Not my picture/ })).toBeNull();  // its message is gone already
   });
 
+  it("keeps one Not my picture button and puts the other matches' in the … menu", () => {
+    const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
+    show(row(12, "would_favorite", { matches: [e621("7"), e621("8"), e621("9")] }), { onWrong });
+    expect(screen.getAllByRole("button", { name: /^Not my picture/ }).map((b) => b.textContent)).toEqual(["Not my picture #7"]);
+    fireEvent.click(button("More options"));
+    fireEvent.click(button("Not my picture #9"));
+    expect(onWrong).toHaveBeenCalledWith(12, "9", undefined, true);
+  });
+
   it("asks whether a probable match in your favorites is your picture, on the card itself", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });

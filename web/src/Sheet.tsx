@@ -193,6 +193,14 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
     return entries;
   });
   const wrong = onWrong ? matches.filter((m) => m.state !== "gone" && !asks(m)) : [];
+  // Only the likeliest match keeps its own "not my picture" button; the others wait in "…".
+  const moreWrong: Entry[] = wrong.slice(1).map((m) => ({
+    key: `${m.site ?? "e621"}-${m.post}-wrong`, next: inViewer && !m.wrong,
+    label: `${m.wrong ? "My picture after all" : "Not my picture"} #${m.post}`,
+    title: m.wrong ? "It is your picture after all: the match counts again"
+      : "The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it",
+    run: () => onWrong!(message, m.post, m.site, !m.wrong),
+  }));
   const names = targets.map((m) => `${asks(m) ? "keeps" : "favorites"} ${site(m)} #${m.post}`).join(", ");
 
   return (
@@ -210,12 +218,12 @@ function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = fa
           Skip
         </button>
       )}
-      {wrong.map((m) => (
+      {wrong.slice(0, 1).map((m) => (
         <WrongButton key={`${m.site ?? "e621"}-${m.post}-wrong`} message={message} m={m} several={matches.length > 1}
                      inViewer={inViewer} onWrong={onWrong!} />
       ))}
       {others.length > 0 && <Menu name="Other" entries={others} />}
-      {more.length > 0 && <Menu name="…" label="More options" entries={more} />}
+      {more.length + moreWrong.length > 0 && <Menu name="…" label="More options" entries={[...moreWrong, ...more]} />}
     </span>
   );
 }
