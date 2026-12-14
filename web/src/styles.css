@@ -1108,22 +1108,120 @@ button.pics:disabled {
   margin: 0;
 }
 
-/* Welcome screen and chat bar */
+/* Welcome screen and chat bar: a con badge on its lanyard, and the check-in desk below it */
 .welcome {
   min-height: 100vh;
   display: grid;
   align-content: start;
   justify-items: center;
   gap: var(--space-6);
-  padding: var(--space-8) var(--space-4);
+  padding: var(--space-6) var(--space-4);
+  background: var(--ground);
+}
+.badge-holder {
+  display: grid;
+  justify-items: center;
+}
+.lanyard {
+  width: 64px;
+  height: 72px;
+  margin-bottom: -40px;
+  background: repeating-linear-gradient(90deg, var(--red) 0 8px, var(--red-ink) 8px 16px);
+  clip-path: polygon(0 0, 100% 0, 70% 100%, 30% 100%);
+}
+.badge {
+  width: min(360px, 100%);
+  border-radius: 14px;
+  background: var(--sheet);
+  color: var(--ink);
+  overflow: hidden;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45), 0 24px 48px rgba(0, 0, 0, 0.35);
+  transform-origin: 50% -40px;
+  animation: badge-swing 2.4s var(--ease-out);
+}
+/* The slot the lanyard clip goes through. */
+.badge::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 8px;
+  margin: var(--space-3) auto 0;
+  border-radius: 4px;
+  background: var(--ground);
+}
+@keyframes badge-swing {
+  0% { rotate: 5deg; }
+  30% { rotate: -3deg; }
+  60% { rotate: 1.5deg; }
+  100% { rotate: 0deg; }
+}
+.badge header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--space-3);
+  padding: 10px 20px;
+  background: #c4372a;
+  color: #fff;
+  text-transform: uppercase;
+}
+.badge header b {
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+.badge header small {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.badge-who {
+  display: grid;
+  padding: 18px 20px var(--space-2);
+}
+.badge-who b {
+  font-size: 26px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.badge-who b.empty {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.badge-who small {
+  color: var(--ink-muted);
+}
+.badge-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) 20px var(--space-4);
+}
+.badge-sites li {
+  padding: 4px 10px;
+  border-radius: 16px;
+  border: 1px dashed #b9b4a8;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 300ms var(--ease-out), color 300ms var(--ease-out);
+}
+.badge-sites li.on {
+  border: 1px solid transparent;
+  background: var(--blue);
+  color: #fff;
 }
 .steps {
   display: flex;
-  gap: var(--space-6);
+  gap: var(--space-5);
   list-style: none;
   margin: 0;
-  padding: 0;
-  color: var(--text-muted);
+  padding: var(--space-3) 20px;
+  border-top: 1px dashed #d6d1c4;
+  color: var(--ink-muted);
+  font-size: 12px;
 }
 .steps li {
   display: flex;
@@ -1133,17 +1231,26 @@ button.pics:disabled {
 .steps b {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--line);
+  border: 1px solid #b9b4a8;
+  font-size: 11px;
+}
+.steps svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .steps [aria-current="step"] {
-  color: var(--text);
+  color: var(--ink);
+  font-weight: 700;
 }
 .steps [aria-current="step"] b {
-  background: var(--red);
-  border-color: var(--red);
+  background: #c4372a;
+  border-color: #c4372a;
   color: #fff;
 }
 .steps .done b {
@@ -1151,12 +1258,16 @@ button.pics:disabled {
   border-color: var(--blue);
   color: #fff;
 }
+@media (prefers-reduced-motion: reduce) {
+  .badge { animation: none; }
+}
 .welcome-card {
-  width: min(560px, 100%);
-  background: var(--sheet);
-  color: var(--ink);
-  border-radius: var(--radius);
-  padding: var(--space-6);
+  width: min(460px, 100%);
+  background: var(--bar);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: var(--space-5);
 }
 .welcome-card form,
 .welcome-card > :not(form) {
@@ -1165,52 +1276,78 @@ button.pics:disabled {
 }
 .welcome-card h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 .welcome-card .lead,
 .welcome-card .hint,
 .welcome-card small {
-  color: var(--ink-muted);
+  color: var(--text-muted);
   margin: 0;
 }
 .welcome-card a {
-  color: var(--red-ink);
+  color: var(--text);
+  text-underline-offset: 3px;
 }
 .welcome-card label {
   display: grid;
-  gap: var(--space-1);
+  gap: 6px;
+}
+.welcome-card label > span:first-child {
+  font-size: 12px;
+  font-weight: 600;
 }
 .welcome-card fieldset {
   display: grid;
   gap: var(--space-3);
-  border: 1px solid var(--sheet-rule);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: var(--space-4);
 }
+.welcome-card legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
 .welcome-card input:not([type="checkbox"]) {
   font: inherit;
-  min-height: 38px;
+  min-height: 40px;
   padding: 0 var(--space-3);
-  border: 1px solid #aab3c2;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
-  color: var(--ink);
+  background: var(--hole);
+  color: var(--text);
+}
+.welcome-card input:not([type="checkbox"]):focus {
+  outline: none;
+  border-color: var(--text-muted);
+  box-shadow: 0 0 0 3px rgba(236, 234, 228, 0.1);
 }
 .welcome-card button {
-  color: var(--ink);
-  background: #e6e2d8;
-  border-color: #b9b4a7;
+  color: var(--text);
+  background: none;
+  border-color: var(--line);
+}
+.welcome-card button:hover:not(:disabled) {
+  border-color: var(--text-muted);
 }
 .welcome-card button.primary {
-  background: var(--red);
-  border-color: var(--red-ink);
+  justify-self: end;
+  background: #c4372a;
+  border-color: #c4372a;
   color: #fff;
+  font-weight: 600;
+}
+.welcome-card button.primary:hover:not(:disabled) {
+  background: var(--red-ink);
+  border-color: var(--red-ink);
 }
 .welcome-card .banner {
   margin: 0;
 }
 .welcome .actions {
   display: flex;
+  justify-content: flex-end;
   gap: var(--space-3);
 }
 .chat-list {
@@ -1219,7 +1356,7 @@ button.pics:disabled {
   padding: 0;
   max-height: 320px;
   overflow: auto;
-  border: 1px solid var(--sheet-rule);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 .chat-list label {
@@ -1230,13 +1367,13 @@ button.pics:disabled {
   cursor: pointer;
 }
 .chat-list label.picked {
-  background: #fbe4df;
+  background: rgba(216, 64, 47, 0.18);
 }
 .chat-list .chat-name {
   flex: 1;
 }
 .chat-list .chat-kind {
-  color: var(--ink-muted);
+  color: var(--text-muted);
   font-size: 0.85em;
 }
 .welcome-card label.check {

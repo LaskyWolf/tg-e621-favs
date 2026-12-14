@@ -8,18 +8,45 @@ const stepNumber = { keys: 0, phone: 1, code: 1, password: 1, chats: 2, ready: 2
 const ACCOUNTS_STEP = 1;
 const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
 
-function Steps({ step, likes }: { step: Hub["step"]; likes: boolean }) {
-  const here = likes ? ACCOUNTS_STEP : stepNumber[step];
+/** The con badge above the form: who is checking in, which sites are connected, and the setup steps. */
+function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
+  const here = likes ? ACCOUNTS_STEP : stepNumber[hub.step];
+  const sites = [
+    ["Telegram", hub.step === "chats" || hub.step === "ready"],
+    ["e621", Boolean(hub.e621_user)],
+    ["Bluesky", Boolean(hub.bluesky)],
+    ["Twitter", hub.x],
+    ["Fur Affinity", hub.fa],
+  ] as const;
   return (
-    <ol className="steps" aria-label="Setup steps">
-      {STEPS.map((name, index) => (
-        <li key={name} aria-current={index === here ? "step" : undefined}
-            className={index < here ? "done" : undefined}>
-          <b aria-hidden="true">{index < here ? "✓" : index + 1}</b>
-          {name}
-        </li>
-      ))}
-    </ol>
+    <div className="badge-holder">
+      <div className="lanyard" aria-hidden="true" />
+      <div className="badge">
+        <header><b>Yiff 'Em All</b><small>Attendee</small></header>
+        <div className="badge-who">
+          <b className={hub.account ? undefined : "empty"}>{hub.account ?? "Your name here"}</b>
+          <small>{hub.e621_user ? `e621: ${hub.e621_user}` : "Fill in the desk below to check in"}</small>
+        </div>
+        <ul className="badge-sites" aria-label="Connected sites">
+          {sites.map(([name, on]) => (
+            <li key={name} className={on ? "on" : undefined}>
+              {name}<span className="visually-hidden">{on ? ": connected" : ": not connected"}</span>
+            </li>
+          ))}
+        </ul>
+        <ol className="steps" aria-label="Setup steps">
+          {STEPS.map((name, index) => (
+            <li key={name} aria-current={index === here ? "step" : undefined}
+                className={index < here ? "done" : undefined}>
+              <b aria-hidden="true">{index < here
+                ? <svg viewBox="0 0 24 24" width="12" height="12"><path d="M5 12l5 5 9-10" /></svg>
+                : index + 1}</b>
+              {name}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
   );
 }
 
@@ -208,7 +235,7 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
 
   return (
     <main className="welcome">
-      <Steps step={hub.step} likes={likes} />
+      <Badge hub={hub} likes={likes} />
       <section className="welcome-card">
         {body}
         {error && <p className="banner" role="alert">{error}</p>}
