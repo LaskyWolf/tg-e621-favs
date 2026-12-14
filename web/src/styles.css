@@ -1193,6 +1193,7 @@ button.pics:disabled {
 }
 .badge-sites {
   display: flex;
+  justify-content: center;
   gap: var(--space-2);
   list-style: none;
   margin: 0;
