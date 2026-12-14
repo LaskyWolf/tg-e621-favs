@@ -4,10 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.105"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
 
 [build-dependencies]
 tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
-
-[dev-dependencies]
-tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
