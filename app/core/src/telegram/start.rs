@@ -97,7 +97,18 @@ pub(super) fn prepare(directory: &Path, key_file: &Path) -> std::io::Result<Stri
 /// TDLib's version, read from the library itself: proves that it is linked and runs.
 pub async fn library_version() -> std::result::Result<String, String> {
     let tdlib = Tdlib::open(&std::env::temp_dir().join("tdlib-version-check.log"));
+    let mut updates = tdlib.updates();
     let answer = tdlib.send(json!({"@type": "getOption", "name": "version"})).await;
+    // A client left open makes TDLib abort the process when it exits.
+    let _ = tdlib.send(json!({"@type": "close"})).await;
+    let closed = async {
+        while let Ok(update) = updates.recv().await {
+            if update["authorization_state"]["@type"] == "authorizationStateClosed" {
+                break;
+            }
+        }
+    };
+    let _ = timeout(CLOSE_WAIT, closed).await;
     tdlib.shutdown().await;
     match answer {
         Ok(value) if value["@type"] == "optionValueString" => Ok(value["value"].as_str().unwrap_or_default().to_string()),
