@@ -8,16 +8,11 @@ interface Player {
   done: boolean;
 }
 
-/** Plays the moving pictures of a viewer in step: all start once every one can play, each plays one round, and when
- * the longest is done they all start over together. A lone one loops on its own. */
+/** Plays the moving pictures of a viewer in step: each plays one round, and when the longest is done they all start
+ * over together. A lone one loops on its own. One that becomes ready later, such as the e621 side of your video,
+ * starts everyone over with it instead of making the others wait. */
 export class Together {
   private players = new Map<string, Player>();
-
-  /** `expected`: the pictures that may still join, such as one still asking whether it moves; nothing starts while
-   * one of them neither joined nor left. */
-  constructor(expected: string[] = []) {
-    for (const key of expected) this.players.set(key, { start: () => undefined, ready: false, done: false });
-  }
 
   /** Pausing or resuming one picture does the same to the others that are still playing their round. */
   hold(key: string, paused: boolean) {
@@ -33,31 +28,33 @@ export class Together {
   /** A player that can't play, or turned out to be a still picture, stops holding the others back. */
   leave(key: string) {
     this.players.delete(key);
-    this.startIf((player) => player.ready && (player.done || !this.started));
+    this.startIf((player) => player.done || !player.ready);
   }
 
+  /** Only a player's first "ready" counts: a video says it again after every restart. */
   ready(key: string) {
     const player = this.players.get(key);
-    if (player) player.ready = true;
-    if (!this.started) this.startIf((other) => other.ready);
+    if (!player || player.ready) return;
+    player.ready = true;
+    if (!this.startIf((other) => other.ready)) player.start();
   }
 
   finished(key: string) {
     const player = this.players.get(key);
     if (player) player.done = true;
-    this.startIf((other) => other.done);
+    // One still loading has no round to wait for.
+    this.startIf((other) => other.done || !other.ready);
   }
 
-  private started = false;
-
-  private startIf(all: (player: Player) => boolean) {
+  /** Starts every player over when `all` holds for each; false when it doesn't. */
+  private startIf(all: (player: Player) => boolean): boolean {
     const players = [...this.players.values()];
-    if (players.length === 0 || !players.every(all)) return;
-    this.started = true;
+    if (players.length === 0 || !players.every(all)) return false;
     for (const player of players) {
       player.done = false;
       player.start();
     }
+    return true;
   }
 }
 

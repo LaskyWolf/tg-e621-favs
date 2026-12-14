@@ -2,20 +2,22 @@ import { describe, expect, it, vi } from "vitest";
 import { playOnce, Together } from "./Moving";
 
 describe("Together", () => {
-  it("starts once all can play, and starts over once all are done", () => {
-    const together = new Together(["yours", "found"]);
+  it("starts each as it can play, starts all over when a later one is ready, and again once all are done", () => {
+    const together = new Together();
     const yours = vi.fn<() => void>();
     const found = vi.fn<() => void>();
     together.join("yours", yours);
     together.ready("yours");
-    expect(yours).not.toHaveBeenCalled(); // the e621 side still has to join
+    expect(yours).toHaveBeenCalledTimes(1); // it doesn't wait for the e621 side
     together.join("found", found);
     together.ready("found");
-    expect([yours.mock.calls.length, found.mock.calls.length]).toEqual([1, 1]);
+    expect([yours.mock.calls.length, found.mock.calls.length]).toEqual([2, 1]);
+    together.ready("yours"); // said again after its restart
+    expect(yours).toHaveBeenCalledTimes(2);
     together.finished("found"); // the shorter one waits
-    expect(yours).toHaveBeenCalledTimes(1);
+    expect(yours).toHaveBeenCalledTimes(2);
     together.finished("yours");
-    expect([yours.mock.calls.length, found.mock.calls.length]).toEqual([2, 2]);
+    expect([yours.mock.calls.length, found.mock.calls.length]).toEqual([3, 2]);
   });
 
   it("pauses and resumes the others that are still playing their round", () => {
@@ -33,15 +35,19 @@ describe("Together", () => {
     expect(waiting).not.toHaveBeenCalled();
   });
 
-  it("goes on alone when the other side turns out to be a still picture or fails", () => {
-    const together = new Together(["yours", "found"]);
+  it("lets the waiting one start over when the other fails", () => {
+    const together = new Together();
     const yours = vi.fn<() => void>();
     together.join("yours", yours);
+    together.join("found", vi.fn<() => void>());
     together.ready("yours");
-    together.leave("found");
-    expect(yours).toHaveBeenCalledTimes(1);
+    together.ready("found");
     together.finished("yours");
-    expect(yours).toHaveBeenCalledTimes(2); // alone, it loops
+    expect(yours).toHaveBeenCalledTimes(2); // alone at first, then with the other
+    together.leave("found");
+    expect(yours).toHaveBeenCalledTimes(3);
+    together.finished("yours");
+    expect(yours).toHaveBeenCalledTimes(4); // alone, it loops
   });
 });
 

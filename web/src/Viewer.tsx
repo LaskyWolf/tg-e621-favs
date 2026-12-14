@@ -432,9 +432,9 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
   useEffect(() => fetchNext(dialog.current), []);
-  // Your video, and the e621 post's own video or GIF when it has one, start and start over together.
+  // Your video, and the e621 post's own video or GIF when it has one, start over together.
   const playsBeside = video !== undefined && match !== undefined && !onFa(match);
-  const [together] = useState(() => new Together(playsBeside ? ["yours", "found"] : ["yours"]));
+  const [together] = useState(() => new Together());
   return (
     // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
     // extras on top of the buttons.

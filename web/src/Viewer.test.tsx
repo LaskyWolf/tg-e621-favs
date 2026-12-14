@@ -110,20 +110,20 @@ describe("Viewer", () => {
     expect(screen.getByRole("alert").textContent).toContain("The video can't be played");
   });
 
-  it("plays the e621 post's video beside yours, both starting together", async () => {
+  it("plays the e621 post's video beside yours, starting both over once it is ready", async () => {
     const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     serve({ "/e621/7/moving": json({ video: { url: "https://static1.e621.net/v.mp4" } }) });
     show({ video: 1 });
     const found = await screen.findByLabelText("e621 post 7, playing");
     expect(found.getAttribute("src")).toBe("https://static1.e621.net/v.mp4");
     fireEvent.canPlay(screen.getByLabelText("Your video"));
-    expect(play).not.toHaveBeenCalled();
+    expect(play).toHaveBeenCalledTimes(1); // yours doesn't wait
     fireEvent.canPlay(found);
-    expect(play).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(3); // both start over together
     fireEvent.ended(found);
-    expect(play).toHaveBeenCalledTimes(2); // it waits for yours
+    expect(play).toHaveBeenCalledTimes(3); // it waits for yours
     fireEvent.ended(screen.getByLabelText("Your video"));
-    expect(play).toHaveBeenCalledTimes(4);
+    expect(play).toHaveBeenCalledTimes(5);
   });
 
   it("keeps waiting no longer once the video has started", () => {
