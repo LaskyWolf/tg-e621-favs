@@ -1440,8 +1440,12 @@ button.pics:disabled {
 }
 .welcome .actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-3);
+}
+.welcome .actions button {
+  white-space: nowrap;
 }
 .chat-list {
   list-style: none;
