@@ -224,7 +224,8 @@ fn history_script(missing: &'static [i64]) -> impl Fn(&Value, &broadcast::Sender
     move |request, updates| match request["@type"].as_str() {
         Some("getChatHistory") => {
             let (from, limit) = (request["from_message_id"].as_i64().unwrap(), request["limit"].as_u64().unwrap() as usize);
-            let newest = if from == 0 { 250 } else { (from >> 20) - 1 };
+            // Like TDLib with offset 0, a page starts at `from` itself.
+            let newest = if from == 0 { 250 } else { from >> 20 };
             let page: Vec<Value> = (1..=newest).rev().take(limit).map(text_message).collect();
             Ok(json!({"@type": "messages", "total_count": page.len(), "messages": page}))
         }

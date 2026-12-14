@@ -542,7 +542,11 @@ impl Hub {
                 _ => return,
             }
         };
-        let _step = self.steps.lock().await;
+        // A busy step lock means a login or the start is finishing the sign-in already: the page asks again soon.
+        let Ok(_step) = self.steps.try_lock() else { return };
+        if lock(&self.inner).account.is_some() {
+            return; // finished while this waited for the lock
+        }
         if let Err(error) = self.signed_in(&*session).await {
             lock(&self.inner).problem = Some(error.0);
         }

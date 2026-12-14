@@ -349,7 +349,9 @@ impl TelegramClient {
         let (mut ids, mut from) = (Vec::new(), 0);
         'pages: loop {
             let page = self.call(json!({"@type": "getChatHistory", "chat_id": chat_id, "from_message_id": from, "offset": 0, "limit": PAGE, "only_local": false})).await?;
-            let sent: Vec<i64> = page["messages"].as_array().into_iter().flatten().filter_map(|message| message["id"].as_i64()).collect();
+            // With offset 0 a page starts at `from` itself: only older numbers are new, and none means the end.
+            let sent: Vec<i64> = page["messages"].as_array().into_iter().flatten().filter_map(|message| message["id"].as_i64())
+                .filter(|id| from == 0 || *id < from).collect();
             let Some(&oldest) = sent.last() else { break };
             for id in sent {
                 if id <= floor {
