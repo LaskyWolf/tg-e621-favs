@@ -1,8 +1,9 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { fetchMoving, fetchText, messageOf, showInTelegram, type Match, type MessageText, type Moving } from "./api";
+import { fetchMoving, type Match, type Moving } from "./api";
 import { SyncedGif, SyncedVideo, Together, TogetherContext } from "./Moving";
 import { Fallback, fromLine, picturesOf } from "./Pictures";
 import { onFa, siteName } from "./sites";
+import { ShowInTelegram, TextOfMessage } from "./ViewerText";
 
 /** The full-size version of an image the sheet shows small. */
 function large(src: string): string {
@@ -156,62 +157,6 @@ function VideoPlayer({ message, poster }: { message: number; poster: string }) {
   );
 }
 
-function ShowInTelegram({ message }: { message: number }) {
-  const [shown, setShown] = useState<string | null>(null);
-  const show = () => {
-    setShown("Sending…");
-    showInTelegram(message).then(
-      () => setShown("Open the chat in Telegram and tap the quote in the newest message."),
-      (problem: unknown) => setShown(messageOf(problem)),
-    );
-  };
-  return (
-    <p className="viewer-telegram">
-      <button onClick={show}>Show in Telegram</button>
-      {shown && <span role="status">{shown}</span>}
-    </p>
-  );
-}
-
-/** The message's own text and links under the pictures, such as the artist's name or the source; nothing when it
- * has neither. */
-function TextOfMessage({ message }: { message: number }) {
-  const [found, setFound] = useState<MessageText | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    fetchText(message).then(
-      (text) => {
-        if (current) setFound(text);
-      },
-      (error: unknown) => {
-        if (current) setProblem(messageOf(error));
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [message]);
-  if (problem) return <p className="viewer-text muted">{problem}</p>;
-  if (!found || (!found.text && found.links.length === 0)) return null;
-  return (
-    <section className="viewer-text" aria-label="The message's text">
-      {found.text && <p>{found.text}</p>}
-      {found.links.length > 0 && (
-        <ul>
-          {found.links.map((link) => (
-            <li key={link}>
-              <a href={link} target="_blank" rel="noreferrer">
-                {link}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
 /** The person's own picture: their video playing, the still left of a deleted one, or their image. */
 function Yours({ mine, video, gone }: { mine: string; video?: number; gone: boolean }) {
   if (video !== undefined) return <VideoPlayer message={video} poster={large(mine)} />;
@@ -227,54 +172,52 @@ function Yours({ mine, video, gone }: { mine: string; video?: number; gone: bool
   );
 }
 
-/** The e621 post's own video or GIF beside your video, played in step with it; its still picture when the post
- * doesn't move or can't be played. */
-function FoundMoving({ match, matches }: { match: Match; matches: Match[] }) {
+/** The e621 post's own video or GIF, null when it has none or it can't be played, undefined while e621 is asked;
+ * and a function that falls back to its still picture. */
+function useMovingOf(post: Match["post"]) {
   const together = useContext(TogetherContext);
   const [moving, setMoving] = useState<Moving | undefined>(undefined);
   const still = useCallback(() => setMoving(null), []);
   useEffect(() => {
     let current = true;
-    fetchMoving(match.post).then(
+    fetchMoving(post).then(
       (found) => {
         if (current) setMoving(found);
       },
       (problem: unknown) => {
-        console.warn(`[developer] e621 post ${match.post} gave no moving file:`, problem);
+        console.warn(`[developer] e621 post ${post} gave no moving file:`, problem);
         if (current) setMoving(null);
       },
     );
     return () => {
       current = false;
     };
-  }, [match.post]);
+  }, [post]);
   useEffect(() => {
     if (moving === null) together?.leave("found");
   }, [moving, together]);
-  const caption = <figcaption>From e621 #{match.post}</figcaption>;
-  if (moving === undefined) return <figure><span className="viewer-wait" role="status">Asking e621…</span></figure>;
-  if (moving && "video" in moving) {
-    return (
-      <figure>
-        <span className="pic-frame">
-          <SyncedVideo id="found" src={moving.video.url} label={`e621 post ${match.post}, playing`} onProblem={still} />
-        </span>
-        {caption}
-      </figure>
-    );
-  }
-  if (moving && "gif" in moving) {
-    return (
-      <figure>
-        <span className="pic-frame">
-          <SyncedGif id="found" post={match.post} seconds={moving.gif.seconds} alt={`e621 post ${match.post}, playing`}
-                     onProblem={still} />
-        </span>
-        {caption}
-      </figure>
-    );
-  }
-  return <Found match={match} matches={matches} />;
+  return [moving, still] as const;
+}
+
+/** The e621 post's own video or GIF beside your video, played in step with it; its still picture when the post
+ * doesn't move or can't be played. */
+function FoundMoving({ match, matches }: { match: Match; matches: Match[] }) {
+  const [file, still] = useMovingOf(match.post);
+  if (file === undefined) return <figure><span className="viewer-wait" role="status">Asking e621…</span></figure>;
+  if (!file) return <Found match={match} matches={matches} />;
+  const label = `e621 post ${match.post}, playing`;
+  return (
+    <figure>
+      <span className="pic-frame">
+        {"video" in file ? (
+          <SyncedVideo id="found" src={file.video.url} label={label} onProblem={still} />
+        ) : (
+          <SyncedGif id="found" post={match.post} seconds={file.gif.seconds} alt={label} onProblem={still} />
+        )}
+      </span>
+      <figcaption>From e621 #{match.post}</figcaption>
+    </figure>
+  );
 }
 
 function Found({ match, matches }: { match: Match; matches: Match[] }) {
@@ -292,6 +235,60 @@ function Found({ match, matches }: { match: Match; matches: Match[] }) {
         </figure>
       )}
     />
+  );
+}
+
+/** What Compare says about the two pictures. */
+function Verdict({ kind, original }: { kind: "checked" | "same" | "moving" | "alike"; original: number }) {
+  const verdicts = {
+    checked: (
+      <>
+        <strong>The same picture, as you said.</strong> This copy goes from Telegram with message #{original}, once
+        you favorite or skip that one.
+      </>
+    ),
+    same: (
+      <>
+        <strong>Same file.</strong> Message #{original} already holds this very picture, so this copy can go.
+      </>
+    ),
+    moving: (
+      <>
+        <strong>They only look alike.</strong> These are single frames of two videos, so neither can go because of
+        them. If they differ, press They are different: both stay, unrelated from then on.
+      </>
+    ),
+    alike: (
+      <>
+        <strong>They only look alike.</strong> Check the faces, colours, text and size. If anything differs, press
+        They are different: both stay, unrelated from then on. If they are the same, press They are the same:
+        nothing happens now, and this copy goes with message #{original} once you favorite or skip that one.
+      </>
+    ),
+  };
+  return verdicts[kind];
+}
+
+/** A Compare button, shown when its action is given, that closes the dialog before running it. */
+function CloseThen({ close, run, className, title, children }: {
+  close: () => void;
+  run?: () => void;
+  className?: string;
+  title?: string;
+  children: ReactNode;
+}) {
+  if (!run) return null;
+  return (
+    <button
+      className={className}
+      title={title}
+      onClick={() => {
+        close();
+        run();
+      }}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -334,27 +331,7 @@ export function Compare({ mine, message, original, same, checked = false, moving
         ✕
       </button>
       <p className={`compare-verdict compare-${same ? "same" : "alike"}`}>
-        {checked ? (
-          <>
-            <strong>The same picture, as you said.</strong> This copy goes from Telegram with message #{original}, once
-            you favorite or skip that one.
-          </>
-        ) : same ? (
-          <>
-            <strong>Same file.</strong> Message #{original} already holds this very picture, so this copy can go.
-          </>
-        ) : moving ? (
-          <>
-            <strong>They only look alike.</strong> These are single frames of two videos, so neither can go because of
-            them. If they differ, press They are different: both stay, unrelated from then on.
-          </>
-        ) : (
-          <>
-            <strong>They only look alike.</strong> Check the faces, colours, text and size. If anything differs, press
-            They are different: both stay, unrelated from then on. If they are the same, press They are the same:
-            nothing happens now, and this copy goes with message #{original} once you favorite or skip that one.
-          </>
-        )}
+        <Verdict original={original} kind={checked ? "checked" : same ? "same" : moving ? "moving" : "alike"} />
       </p>
       <div className="viewer-pics">
         <figure>
@@ -371,39 +348,14 @@ export function Compare({ mine, message, original, same, checked = false, moving
         </figure>
       </div>
       <p className="compare-actions">
-        {onDelete && (
-          <button
-            className="compare-delete"
-            onClick={() => {
-              close();
-              onDelete();
-            }}
-          >
-            Delete #{message} from Telegram
-          </button>
-        )}
-        {onDifferent && (
-          <button
-            title="Both stay, and the two cards are no longer linked"
-            onClick={() => {
-              close();
-              onDifferent();
-            }}
-          >
-            They are different
-          </button>
-        )}
-        {onSame && (
-          <button
-            title="Nothing happens now: this copy goes from Telegram with the older card once you favorite or skip it"
-            onClick={() => {
-              close();
-              onSame();
-            }}
-          >
-            They are the same
-          </button>
-        )}
+        <CloseThen className="compare-delete" close={close} run={onDelete}>Delete #{message} from Telegram</CloseThen>
+        <CloseThen title="Both stay, and the two cards are no longer linked" close={close} run={onDifferent}>
+          They are different
+        </CloseThen>
+        <CloseThen title="Nothing happens now: this copy goes from Telegram with the older card once you favorite or skip it"
+                   close={close} run={onSame}>
+          They are the same
+        </CloseThen>
         {same && onDelete && <button onClick={close}>Not now</button>}
       </p>
     </dialog>
@@ -427,13 +379,33 @@ interface Props {
   onClose: () => void;
 }
 
+/** A click on the backdrop closes the dialog; a choice marked `data-next` also opens the next card. */
+function clickIn(event: MouseEvent, dialog: HTMLDialogElement | null) {
+  if (event.target === dialog) dialog.close();
+  else if ((event.target as Element).closest(".viewer-actions [data-next]")) stepTo(dialog, 1);
+}
+
+/** Your picture beside what the card found, or the one of them there is. */
+function Pictures({ mine, match, matches, video, gone }: Pick<Props, "mine" | "match" | "video"> & {
+  matches: Match[];
+  gone: boolean;
+}) {
+  // Your video, and the e621 post's own video or GIF when it has one, start over together.
+  const playsBeside = video !== undefined && match !== undefined && !onFa(match);
+  const Shown = playsBeside ? FoundMoving : Found;
+  return (
+    <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
+      {mine && <Yours mine={mine} video={video} gone={gone} />}
+      {match && <Shown match={match} matches={matches} />}
+    </div>
+  );
+}
+
 /** Both pictures of a card, larger, in a modal dialog. */
 export default function Viewer({ mine, match, matches = [], video, gone = false, message, actions, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   useModalZoom(dialog);
   useEffect(() => fetchNext(dialog.current), []);
-  // Your video, and the e621 post's own video or GIF when it has one, start over together.
-  const playsBeside = video !== undefined && match !== undefined && !onFa(match);
   const [together] = useState(() => new Together());
   return (
     // A click on the backdrop closes the dialog, as Escape and the Close button do; the arrow keys and zoom are
@@ -444,10 +416,7 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
       className="viewer"
       aria-label="Both pictures, larger"
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialog.current) dialog.current.close();
-        else if ((event.target as Element).closest(".viewer-actions [data-next]")) stepTo(dialog.current, 1);
-      }}
+      onClick={(event) => clickIn(event, dialog.current)}
       onDoubleClick={toggleZoom}
       onMouseMove={followPointer}
       onKeyDown={(event) => stepToNeighbour(event, dialog.current)}
@@ -457,10 +426,7 @@ export default function Viewer({ mine, match, matches = [], video, gone = false,
       </button>
       <ShowInTelegram message={message} />
       <TogetherContext.Provider value={together}>
-        <div className={`viewer-pics${mine && match ? "" : " viewer-one"}`}>
-          {mine && <Yours mine={mine} video={video} gone={gone} />}
-          {match && (playsBeside ? <FoundMoving match={match} matches={matches} /> : <Found match={match} matches={matches} />)}
-        </div>
+        <Pictures mine={mine} match={match} matches={matches} video={video} gone={gone} />
       </TogetherContext.Provider>
       {actions && <div className="viewer-actions">{actions}</div>}
       <TextOfMessage message={message} />

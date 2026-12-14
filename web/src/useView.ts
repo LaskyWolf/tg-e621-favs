@@ -36,6 +36,12 @@ export function useLeftOut() {
   return { leftOut, keepLeftOut, onToggle };
 }
 
+const outcomesOf = (key: string) => (key === "all" ? "all" : (key.split(",") as Outcome[]));
+
+/** Whether the page holds every card the view of `key` can show. */
+const completeOf = (loaded: ReadonlySet<string>, key: string | null, filter: Filter) =>
+  loaded.has("all") || (key === null ? filter !== "all" : loaded.has(key));
+
 /** Asks the program, once each, for the cards a view lacks (see missingFor) and adds them to `rows`. `key` names
  * them: "all", or the outcomes joined by commas, or null when nothing is missing. `loading` is true until they
  * are in, unless asking failed; `complete` is true once the page holds every card the view can show. */
@@ -47,7 +53,7 @@ function useMissing(key: string | null, filter: Filter, setRows: Dispatch<SetSta
   useEffect(() => {
     if (covered || key === null) return;
     let current = true;
-    fetchTabRows(key === "all" ? "all" : (key.split(",") as Outcome[])).then(
+    fetchTabRows(outcomesOf(key)).then(
       (found) => {
         // Kept even when the view changed meanwhile: the cards belong on the board all the same.
         setRows((rows) => [...mergeRows(rows, found)].sort((a, b) => a.seq - b.seq));
@@ -65,7 +71,7 @@ function useMissing(key: string | null, filter: Filter, setRows: Dispatch<SetSta
   }, [covered, key, setRows, setError]);
   return {
     loading: !covered && failed !== key,
-    complete: loaded.has("all") || (key === null ? filter !== "all" : loaded.has(key)),
+    complete: completeOf(loaded, key, filter),
   };
 }
 

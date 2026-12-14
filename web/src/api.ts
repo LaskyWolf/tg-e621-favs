@@ -300,14 +300,24 @@ export interface Copy {
   note: "same file" | "looks alike" | null;
 }
 
+type Duplicate = Row["duplicate"];
+
+/** Whether two copies of one older message are the same file: only when both are. */
+const bothSame = (mine: Duplicate, theirs: Duplicate): boolean | null =>
+  mine && theirs && mine.of === theirs.of ? mine.same && theirs.same : null;
+
+/** Whether `other`'s picture is the same file as `row`'s (true), a look-alike (false), or not tied to it (null). */
+function sameFile(row: Row, other: Row | undefined, message: number): boolean | null {
+  const mine = row.duplicate, theirs = other?.duplicate;
+  if (theirs?.of === row.message) return theirs.same;
+  if (mine?.of === message) return mine.same;
+  return bothSame(mine, theirs);
+}
+
 /** How `other`'s picture relates to `row`'s, from the duplicate links the program made. Two copies of one older
  * message are the same file only when both are. */
 export function copyOf(row: Row, other: Row | undefined, message: number): Copy {
-  const mine = row.duplicate, theirs = other?.duplicate;
-  const same = theirs?.of === row.message ? theirs.same
-    : mine?.of === message ? mine.same
-    : mine && theirs && mine.of === theirs.of ? mine.same && theirs.same
-    : null;
+  const same = sameFile(row, other, message);
   return { message, note: same === null ? null : same ? "same file" : "looks alike" };
 }
 
@@ -338,20 +348,24 @@ const closeness = (match: Match) =>
 
 const best = (values: number[]) => (values.length ? Math.max(...values) : null);
 
+/** When a message was saved, in ms; its number when the date is missing, as message numbers grow with time too. */
+function when(row: Row): number {
+  const time = row.date ? Date.parse(row.date) : NaN;
+  return Number.isNaN(time) ? row.message : time;
+}
+
+const sortKeys: Record<Sort, (row: Row, copiesOf: Map<number, number[]>) => number | null> = {
+  newest: (row) => when(row),
+  oldest: (row) => -when(row),
+  chosen: (row) => row.chosen ?? null,
+  score: (row) => best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score]))),
+  similar: (row) => best(row.matches.map(closeness)),
+  copies: (row, copiesOf) => 1 + (copiesOf.get(row.message)?.length ?? 0),
+};
+
 /** The cards in `sort` order, ties keeping their order. `copiesOf` maps a message to its other messages. */
 export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]>): Row[] {
-  const key = (row: Row): number | null => {
-    if (sort === "newest" || sort === "oldest") {
-      const time = row.date ? Date.parse(row.date) : NaN;
-      const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
-      return sort === "newest" ? when : -when;
-    }
-    if (sort === "chosen") return row.chosen ?? null;
-    if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
-    if (sort === "similar") return best(row.matches.map(closeness));
-    return 1 + (copiesOf.get(row.message)?.length ?? 0);
-  };
-  const keyed = rows.map((row) => ({ row, key: key(row) }));
+  const keyed = rows.map((row) => ({ row, key: sortKeys[sort](row, copiesOf) }));
   keyed.sort((a, b) => (a.key === null ? (b.key === null ? 0 : 1) : b.key === null ? -1 : b.key - a.key));
   return keyed.map(({ row }) => row);
 }
@@ -367,16 +381,25 @@ export const unconfirmed = (m: Match): boolean =>
 /** Whether a match puts the picture in your favorites; mirrors outcomes.saved. */
 const saved = (m: Match): boolean => (m.state === "favorited" || m.state === "already") && !m.wrong && !unconfirmed(m);
 
+/** Whether a match counts towards the card's outcome. A Fur Affinity match still to favorite doesn't, once the
+ * picture is in your e621 favorites. */
+const counts = (m: Match, inFavorites: boolean): boolean =>
+  !m.wrong && !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites);
+
+/** A card's outcome from its matches; mirrors outcomes.outcome_of. */
+function outcomeOf(matches: Match[]): Outcome {
+  const inFavorites = matches.some((m) => !m.site && saved(m));
+  const asking = !matches.some(saved);
+  const counted = matches.filter((m) => counts(m, inFavorites))
+    .map((m) => (asking && unconfirmed(m) ? "would_favorite" : m.state));
+  return outcomeOrder.find((state) => counted.includes(state)) ?? "no_match";
+}
+
 /** The row as the server will return it after a successful choice; mirrors outcomes.outcome_of. */
 export function predict(row: Row, post: string, site: Match["site"], action: Choice): Row {
   const matches = row.matches.map((m) =>
     m.post === post && (m.site ?? null) === (site ?? null) ? { ...m, state: stateAfter[action] } : m);
-  const inFavorites = matches.some((m) => !m.site && saved(m));
-  const asking = !matches.some(saved);
-  const counted = matches.filter((m) => !m.wrong && !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites))
-    .map((m) => (asking && unconfirmed(m) ? "would_favorite" : m.state));
-  const outcome = outcomeOrder.find((state) => counted.includes(state)) ?? "no_match";
-  return { ...row, matches, outcome };
+  return { ...row, matches, outcome: outcomeOf(matches) };
 }
 
 /** Where the welcome screen is: what it still needs from the person before the board can open. */

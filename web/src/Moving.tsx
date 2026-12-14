@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface Player {
   start: () => void;
@@ -70,7 +70,8 @@ function useTogether(together: Together | null, key: string, start: () => void, 
     latest.current = start;
     latestHold.current = hold;
   });
-  useEffect(() => {
+  // Joined before the browser can send the picture's first event: a "ready" from one not yet in the group is lost.
+  useLayoutEffect(() => {
     together?.join(key, () => latest.current(), canHold ? (paused) => latestHold.current?.(paused) : undefined);
     return () => together?.leave(key);
   }, [together, key, canHold]);
@@ -132,34 +133,59 @@ export function SyncedVideo({ id, src, poster, label, controls = false, onProble
 /** How long a GIF frame with no delay, or one under 20 ms, shows: web views slow those down to 100 ms. */
 const SLOW_FRAME_MS = 100;
 
+/** Where the next block starts, after the sub-blocks that start at `at`. */
+function skipBlocks(bytes: Uint8Array, at: number) {
+  while (at < bytes.length && bytes[at] !== 0) at += bytes[at] + 1;
+  return at + 1;
+}
+
+/** The size of the colour table a GIF's `flags` byte announces. */
+const table = (flags: number) => ((flags & 0x80) !== 0 ? 3 * 2 ** ((flags & 0x07) + 1) : 0);
+
+/** How long the frame of the graphic control block at `at` shows, in ms. */
+function frameMs(bytes: Uint8Array, at: number) {
+  const delay = (bytes[at + 4] | (bytes[at + 5] << 8)) * 10;
+  return delay < 20 ? SLOW_FRAME_MS : delay;
+}
+
+/** Reads the extension block at `at`, renaming a loop block in place: where the next block starts, and how long the
+ * frame it times shows (0 for any other block). */
+function readExtension(bytes: Uint8Array, at: number): { next: number; ms: number } {
+  const label = bytes[at + 1];
+  const name = String.fromCharCode(...bytes.subarray(at + 3, at + 11));
+  if (label === 0xff && (name === "NETSCAPE" || name === "ANIMEXTS")) bytes[at + 3] = 0x58; // "X"
+  return { next: skipBlocks(bytes, at + 2), ms: label === 0xf9 ? frameMs(bytes, at) : 0 };
+}
+
 /** A copy of `gif` that plays one round and stops on its last frame, and how long that round lasts in ms. The
  * NETSCAPE block that makes a GIF loop is renamed, so web views no longer read it. */
 export function playOnce(gif: Uint8Array<ArrayBuffer>): { bytes: Uint8Array<ArrayBuffer>; ms: number } {
   const bytes = gif.slice();
-  const skipBlocks = (at: number) => {
-    while (at < bytes.length && bytes[at] !== 0) at += bytes[at] + 1;
-    return at + 1;
-  };
-  const table = (flags: number) => ((flags & 0x80) !== 0 ? 3 * 2 ** ((flags & 0x07) + 1) : 0);
   let at = 13 + table(bytes[10]);
   let ms = 0;
   while (at < bytes.length && bytes[at] !== 0x3b) {
     if (bytes[at] === 0x21) {
-      const label = bytes[at + 1];
-      if (label === 0xf9) {
-        const delay = (bytes[at + 4] | (bytes[at + 5] << 8)) * 10;
-        ms += delay < 20 ? SLOW_FRAME_MS : delay;
-      }
-      const name = String.fromCharCode(...bytes.subarray(at + 3, at + 11));
-      if (label === 0xff && (name === "NETSCAPE" || name === "ANIMEXTS")) bytes[at + 3] = 0x58; // "X"
-      at = skipBlocks(at + 2);
+      const extension = readExtension(bytes, at);
+      ms += extension.ms;
+      at = extension.next;
     } else if (bytes[at] === 0x2c) {
-      at = skipBlocks(at + 10 + table(bytes[at + 9]) + 1);
+      at = skipBlocks(bytes, at + 10 + table(bytes[at + 9]) + 1);
     } else {
       break; // damaged: play what was read
     }
   }
   return { bytes, ms };
+}
+
+/** Fetches an e621 GIF made to play one round, and how long that round lasts in ms. Fails when it has no length to
+ * wait for: it would start over without pause, so its still picture stands in. */
+async function loadGif(post: string, seconds: number | null): Promise<{ blob: Blob; ms: number }> {
+  const response = await fetch(`/e621/${post}/gif`);
+  if (!response.ok) throw new Error(`The program answered ${response.status}`);
+  const { bytes, ms } = playOnce(new Uint8Array(await response.arrayBuffer()));
+  const round = ms || (seconds ?? 0) * 1000;
+  if (round <= 0) throw new Error("the GIF has no frames to play");
+  return { blob: new Blob([bytes], { type: "image/gif" }), ms: round };
 }
 
 /** An e621 GIF that plays in step with your video: one round, then it waits on its last frame. */
@@ -183,23 +209,15 @@ export function SyncedGif({ id, post, seconds, alt, onProblem }: {
   });
   useEffect(() => {
     let current = true;
-    fetch(`/e621/${post}/gif`)
-      .then((response) => {
-        if (!response.ok) throw new Error(`The program answered ${response.status}`);
-        return response.arrayBuffer();
-      })
-      .then((buffer) => {
-        if (!current) return;
-        const { bytes, ms } = playOnce(new Uint8Array(buffer));
-        const round = ms || (seconds ?? 0) * 1000;
-        // With no length to wait for it would start over without pause: its still picture stands in.
-        if (round <= 0) throw new Error("the GIF has no frames to play");
-        setGif({ blob: new Blob([bytes], { type: "image/gif" }), ms: round });
-      })
-      .catch((problem: unknown) => {
+    loadGif(post, seconds).then(
+      (found) => {
+        if (current) setGif(found);
+      },
+      (problem: unknown) => {
         console.warn(`[developer] e621 GIF ${post} could not be read:`, problem);
         if (current) onProblem();
-      });
+      },
+    );
     return () => {
       current = false;
       clearTimeout(timer.current);

@@ -16,9 +16,8 @@ const QR_CHECK_MS = 2000;
 const ACCOUNTS_STEP = 1;
 const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
 
-/** The con badge above the form: who is checking in, which sites are connected, and the setup steps. */
-function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
-  const here = likes ? ACCOUNTS_STEP : stepNumber[hub.step];
+/** Which sites are connected, as icons on the badge. */
+function SiteList({ hub }: { hub: Hub }) {
   const sites = [
     ["Telegram", telegramIcon, hub.step === "chats" || hub.step === "ready"],
     ["e621", e621Icon, Boolean(hub.e621_user)],
@@ -26,6 +25,37 @@ function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
     ["Twitter", xIcon, hub.x],
     ["Fur Affinity", faIcon, hub.fa],
   ] as const;
+  return (
+    <ul className="badge-sites" aria-label="Connected sites">
+      {sites.map(([name, icon, on]) => (
+        <li key={name} className={on ? "on" : undefined} title={`${name}: ${on ? "connected" : "not connected"}`}>
+          <span className="site-icon" style={{ maskImage: `url("${icon}")` }} aria-hidden="true" />
+          <span className="visually-hidden">{name}: {on ? "connected" : "not connected"}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The setup steps, with the ones done ticked and the current one marked. */
+function StepList({ here }: { here: number }) {
+  return (
+    <ol className="steps" aria-label="Setup steps">
+      {STEPS.map((name, index) => (
+        <li key={name} aria-current={index === here ? "step" : undefined}
+            className={index < here ? "done" : undefined}>
+          <b aria-hidden="true">{index < here
+            ? <svg viewBox="0 0 24 24" width="12" height="12"><path d="M5 12l5 5 9-10" /></svg>
+            : index + 1}</b>
+          {name}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** The con badge above the form: who is checking in, which sites are connected, and the setup steps. */
+function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
   return (
     <div className="badge-holder">
       <div className="lanyard" aria-hidden="true" />
@@ -35,36 +65,50 @@ function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
           <b className={hub.account ? undefined : "empty"}>{hub.account ?? "Your name here"}</b>
           <small>{hub.e621_user ? `e621: ${hub.e621_user}` : "Fill in the desk below to check in"}</small>
         </div>
-        <ul className="badge-sites" aria-label="Connected sites">
-          {sites.map(([name, icon, on]) => (
-            <li key={name} className={on ? "on" : undefined} title={`${name}: ${on ? "connected" : "not connected"}`}>
-              <span className="site-icon" style={{ maskImage: `url("${icon}")` }} aria-hidden="true" />
-              <span className="visually-hidden">{name}: {on ? "connected" : "not connected"}</span>
-            </li>
-          ))}
-        </ul>
-        <ol className="steps" aria-label="Setup steps">
-          {STEPS.map((name, index) => (
-            <li key={name} aria-current={index === here ? "step" : undefined}
-                className={index < here ? "done" : undefined}>
-              <b aria-hidden="true">{index < here
-                ? <svg viewBox="0 0 24 24" width="12" height="12"><path d="M5 12l5 5 9-10" /></svg>
-                : index + 1}</b>
-              {name}
-            </li>
-          ))}
-        </ol>
+        <SiteList hub={hub} />
+        <StepList here={likes ? ACCOUNTS_STEP : stepNumber[hub.step]} />
       </div>
     </div>
   );
 }
 
 type Submit = (task: (form: HTMLFormElement) => Promise<Hub>) => (event: FormEvent<HTMLFormElement>) => void;
+type Run = (task: () => Promise<Hub>) => Promise<void>;
+
+/** What each sign-in step needs: the hub, whether a request is running, and how to send one. */
+interface StepProps {
+  hub: Hub;
+  busy: boolean;
+  run: Run;
+  submit: Submit;
+}
+
+/** The optional sites, each with what it reads and a button to connect it. */
+function AccountRows({ hub, busy, onBluesky, onRun }: {
+  hub: Hub; busy: boolean; onBluesky: () => void; onRun: Run;
+}) {
+  return (
+    <>
+      <li>
+        <span><b>Bluesky</b><small>{hub.bluesky ? `@${hub.bluesky}` : "Reads the posts you liked, with an app password"}</small></span>
+        <button type="button" onClick={onBluesky} disabled={busy}>{hub.bluesky ? "Change" : "Connect"}</button>
+      </li>
+      <li>
+        <span><b>Twitter</b><small>{hub.x ? "Signed in" : "Reads your Likes page in a window of this program"}</small></span>
+        <button type="button" onClick={() => void onRun(connectX)} disabled={busy}>{hub.x ? "Sign in again" : "Sign in"}</button>
+      </li>
+      <li>
+        <span><b>Fur Affinity</b><small>{hub.fa ? "Signed in" : "Lets the program favorite posts there"}</small></span>
+        <button type="button" onClick={() => void onRun(connectFa)} disabled={busy}>{hub.fa ? "Sign in again" : "Sign in"}</button>
+      </li>
+    </>
+  );
+}
 
 /** The step after signing in to Telegram: the optional sites whose likes and favorites the program can use. */
 function LikesForm({ hub, busy, onHub, onRun, onContinue }: {
   hub: Hub; busy: boolean; onHub: (hub: Hub) => void;
-  onRun: (task: () => Promise<Hub>) => Promise<void>; onContinue: () => void;
+  onRun: Run; onContinue: () => void;
 }) {
   const [bluesky, setBluesky] = useState(false);
   return (
@@ -78,18 +122,7 @@ function LikesForm({ hub, busy, onHub, onRun, onContinue }: {
         <li>
           <span><b>Telegram</b><small>{hub.account ? `Signed in as ${hub.account}` : "Signed in"}</small></span>
         </li>
-        <li>
-          <span><b>Bluesky</b><small>{hub.bluesky ? `@${hub.bluesky}` : "Reads the posts you liked, with an app password"}</small></span>
-          <button type="button" onClick={() => setBluesky(true)} disabled={busy}>{hub.bluesky ? "Change" : "Connect"}</button>
-        </li>
-        <li>
-          <span><b>Twitter</b><small>{hub.x ? "Signed in" : "Reads your Likes page in a window of this program"}</small></span>
-          <button type="button" onClick={() => void onRun(connectX)} disabled={busy}>{hub.x ? "Sign in again" : "Sign in"}</button>
-        </li>
-        <li>
-          <span><b>Fur Affinity</b><small>{hub.fa ? "Signed in" : "Lets the program favorite posts there"}</small></span>
-          <button type="button" onClick={() => void onRun(connectFa)} disabled={busy}>{hub.fa ? "Sign in again" : "Sign in"}</button>
-        </li>
+        <AccountRows hub={hub} busy={busy} onBluesky={() => setBluesky(true)} onRun={onRun} />
       </ul>
       <button className="primary" onClick={onContinue} disabled={busy}>
         {hub.bluesky || hub.x || hub.fa ? "Continue" : "Skip for now"}
@@ -101,7 +134,7 @@ function LikesForm({ hub, busy, onHub, onRun, onContinue }: {
 }
 
 /** The first step: the Telegram, e621 and SauceNAO keys. */
-function KeysForm({ hub, busy, onSubmit: submit }: { hub: Hub; busy: boolean; onSubmit: Submit }) {
+function KeysForm({ hub, busy, submit }: StepProps) {
   return (
     <form onSubmit={submit((form) => saveKeys({
       api_id: field(form, "api_id"), api_hash: field(form, "api_hash"),
@@ -160,13 +193,97 @@ function KeysForm({ hub, busy, onSubmit: submit }: { hub: Hub; busy: boolean; on
   );
 }
 
-export default function Welcome({ hub, onHub, onClose }: Props) {
+function ProblemStep({ hub, busy, run }: StepProps) {
+  return (
+    <>
+      <h1>Telegram is not reachable</h1>
+      <p className="lead">{hub.problem}</p>
+      <button className="primary" onClick={() => void run(retryHub)} disabled={busy}>
+        Try again
+      </button>
+    </>
+  );
+}
+
+function PhoneForm({ busy, run, submit }: StepProps) {
+  return (
+    <form onSubmit={submit((form) => sendPhone(field(form, "phone")))}>
+      <h1>Sign in to Telegram</h1>
+      <p className="lead">Telegram sends a code to the Telegram app on your phone. The login stays on this computer.</p>
+      <PhoneInput name="phone" label="Phone number" />
+      <div className="actions">
+        <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code instead</button>
+        <button className="primary" disabled={busy}>Send the code</button>
+      </div>
+    </form>
+  );
+}
+
+function CodeForm({ hub, busy, run, submit }: StepProps) {
+  return (
+    <form onSubmit={submit((form) => sendCode(field(form, "code")))}>
+      <h1>Enter the login code</h1>
+      <p className="lead">{hub.code_sent_by ?? "Look for a message from Telegram in the Telegram app."}</p>
+      <label>
+        <span>Login code</span>
+        <input name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
+      </label>
+      <div className="actions">
+        <button className="primary" disabled={busy}>Sign in</button>
+        {hub.code_other_way && (
+          <button type="button" onClick={() => void run(sendCodeAnotherWay)} disabled={busy}>Send it another way</button>
+        )}
+        <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code</button>
+        <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use another number</button>
+      </div>
+    </form>
+  );
+}
+
+function QrStep({ hub, busy, run }: StepProps) {
+  return (
+    <>
+      <h1>Scan with the Telegram app</h1>
+      <p className="lead">
+        On your phone open Telegram, then Settings, Devices, Link Desktop Device, and point the camera at this code.
+      </p>
+      {hub.qr
+        ? <img className="qr" src={`data:image/svg+xml;utf8,${encodeURIComponent(hub.qr)}`} alt="QR code to sign in to Telegram" />
+        : <p className="hint" role="status">Asking Telegram for a code…</p>}
+      <div className="actions">
+        <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use the phone number</button>
+      </div>
+    </>
+  );
+}
+
+function PasswordForm({ busy, submit }: StepProps) {
+  return (
+    <form onSubmit={submit((form) => sendPassword(field(form, "password")))}>
+      <h1>Two-step password</h1>
+      <p className="lead">This account has a password for signing in. It is the one you set in Telegram, not the code.</p>
+      <label>
+        <span>Password</span>
+        <input name="password" type="password" autoComplete="current-password" required autoFocus />
+      </label>
+      <button className="primary" disabled={busy}>Sign in</button>
+    </form>
+  );
+}
+
+/** The sign-in steps; the chats step shows the likes form the first time, then the chat picker. */
+const signInSteps: Partial<Record<Hub["step"], (props: StepProps) => ReactNode>> = {
+  keys: KeysForm,
+  phone: PhoneForm,
+  code: CodeForm,
+  qr: QrStep,
+  password: PasswordForm,
+};
+
+/** Runs one request at a time, keeping its error to show. */
+function useRun(onHub: (hub: Hub) => void) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Reopened from "Choose chats", it goes straight to the chats; the first time, the likes step comes first.
-  const [likesSeen, setLikesSeen] = useState(Boolean(onClose));
-  const likes = hub.step === "chats" && !hub.problem && !likesSeen;
-
   async function run(task: () => Promise<Hub>) {
     setBusy(true);
     setError(null);
@@ -183,93 +300,32 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
     const form = event.currentTarget;
     void run(() => task(form));
   };
+  return { error, setError, busy, run, submit };
+}
 
-  // The scan happens on the phone, so the page asks until the step moves on.
-  const scanning = hub.step === "qr";
+/** The scan happens on the phone, so the page asks until the step moves on. */
+function useQrCheck(scanning: boolean, onHub: (hub: Hub) => void, onError: (error: string) => void) {
   useEffect(() => {
     if (!scanning) return;
     const timer = setInterval(() => {
-      fetchHub().then(onHub, (problem: unknown) => setError(messageOf(problem)));
+      fetchHub().then(onHub, (problem: unknown) => onError(messageOf(problem)));
     }, QR_CHECK_MS);
     return () => clearInterval(timer);
-  }, [scanning, onHub]);
+  }, [scanning, onHub, onError]);
+}
 
+export default function Welcome({ hub, onHub, onClose }: Props) {
+  const { error, setError, busy, run, submit } = useRun(onHub);
+  // Reopened from "Choose chats", it goes straight to the chats; the first time, the likes step comes first.
+  const [likesSeen, setLikesSeen] = useState(Boolean(onClose));
+  const likes = hub.step === "chats" && !hub.problem && !likesSeen;
+  useQrCheck(hub.step === "qr", onHub, setError);
+
+  const Step = hub.problem ? ProblemStep : signInSteps[hub.step];
   let body: ReactNode;
-  if (hub.problem) {
-    body = (
-      <>
-        <h1>Telegram is not reachable</h1>
-        <p className="lead">{hub.problem}</p>
-        <button className="primary" onClick={() => void run(retryHub)} disabled={busy}>
-          Try again
-        </button>
-      </>
-    );
-  } else if (hub.step === "keys") {
-    body = <KeysForm hub={hub} busy={busy} onSubmit={submit} />;
-  } else if (hub.step === "phone") {
-    body = (
-      <form onSubmit={submit((form) => sendPhone(field(form, "phone")))}>
-        <h1>Sign in to Telegram</h1>
-        <p className="lead">Telegram sends a code to the Telegram app on your phone. The login stays on this computer.</p>
-        <PhoneInput name="phone" label="Phone number" />
-        <div className="actions">
-          <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code instead</button>
-          <button className="primary" disabled={busy}>Send the code</button>
-        </div>
-      </form>
-    );
-  } else if (hub.step === "code") {
-    body = (
-      <form onSubmit={submit((form) => sendCode(field(form, "code")))}>
-        <h1>Enter the login code</h1>
-        <p className="lead">{hub.code_sent_by ?? "Look for a message from Telegram in the Telegram app."}</p>
-        <label>
-          <span>Login code</span>
-          <input name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus />
-        </label>
-        <div className="actions">
-          <button className="primary" disabled={busy}>Sign in</button>
-          {hub.code_other_way && (
-            <button type="button" onClick={() => void run(sendCodeAnotherWay)} disabled={busy}>Send it another way</button>
-          )}
-          <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code</button>
-          <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use another number</button>
-        </div>
-      </form>
-    );
-  } else if (hub.step === "qr") {
-    body = (
-      <>
-        <h1>Scan with the Telegram app</h1>
-        <p className="lead">
-          On your phone open Telegram, then Settings, Devices, Link Desktop Device, and point the camera at this code.
-        </p>
-        {hub.qr
-          ? <img className="qr" src={`data:image/svg+xml;utf8,${encodeURIComponent(hub.qr)}`} alt="QR code to sign in to Telegram" />
-          : <p className="hint" role="status">Asking Telegram for a code…</p>}
-        <div className="actions">
-          <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use the phone number</button>
-        </div>
-      </>
-    );
-  } else if (hub.step === "password") {
-    body = (
-      <form onSubmit={submit((form) => sendPassword(field(form, "password")))}>
-        <h1>Two-step password</h1>
-        <p className="lead">This account has a password for signing in. It is the one you set in Telegram, not the code.</p>
-        <label>
-          <span>Password</span>
-          <input name="password" type="password" autoComplete="current-password" required autoFocus />
-        </label>
-        <button className="primary" disabled={busy}>Sign in</button>
-      </form>
-    );
-  } else if (likes) {
-    body = <LikesForm hub={hub} busy={busy} onHub={onHub} onRun={run} onContinue={() => setLikesSeen(true)} />;
-  } else {
-    body = <ChatPicker hub={hub} onHub={onHub} onClose={onClose} />;
-  }
+  if (Step) body = <Step hub={hub} busy={busy} run={run} submit={submit} />;
+  else if (likes) body = <LikesForm hub={hub} busy={busy} onHub={onHub} onRun={run} onContinue={() => setLikesSeen(true)} />;
+  else body = <ChatPicker hub={hub} onHub={onHub} onClose={onClose} />;
 
   return (
     <main className="welcome">

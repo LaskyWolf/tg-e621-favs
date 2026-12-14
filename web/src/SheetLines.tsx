@@ -88,33 +88,61 @@ function AutoLine({ match }: { match: Match }) {
   );
 }
 
-/** The card's number, date and source, its outcome and how its match was found. */
-function Summary({ row, found: { main, tweet } }: { row: Row; found: Found }) {
-  const account = tweet && author(tweet);
+/** The card's number, or the like it came from, its date and source. */
+function Heading({ row }: { row: Row }) {
   return (
     <>
       <p>
         {row.liked_on ? <strong>{row.liked_on === "x" ? "Twitter like" : "Bluesky like"}</strong> : <strong>#{row.message}</strong>} <span className="muted">· {dateOf(row)}</span>
       </p>
       <p>{row.source ? sourceLabel[row.source] ?? row.source : "Unknown source"}</p>
-      <p>
-        <strong>{outcomeLabel[row.outcome]}</strong>
-        {main && (
-          <>
-            {" "}
-            · {siteName(main)} #{main.post}
-          </>
-        )}
-        {account && <> · @{account}</>}
-      </p>
-      {main && <p className="muted">{how(main)}</p>}
-      {main?.wrong && <p>Not your picture: the message stays in Telegram</p>}
-      {main && unconfirmed(main) && <p>In your favorites, but is it your picture? The message stays in Telegram until you say</p>}
-      {main?.auto && <AutoLine match={main} />}
-      {tweet && <p className="muted">{tweetHow(tweet)}</p>}
-      {main?.in_favorites && (main.state ?? "would_favorite") === "would_favorite" && (
-        <p>Already in your favorites: check it's your picture</p>
+    </>
+  );
+}
+
+function OutcomeLine({ row, found: { main, tweet } }: { row: Row; found: Found }) {
+  const account = tweet && author(tweet);
+  return (
+    <p>
+      <strong>{outcomeLabel[row.outcome]}</strong>
+      {main && (
+        <>
+          {" "}
+          · {siteName(main)} #{main.post}
+        </>
       )}
+      {account && <> · @{account}</>}
+    </p>
+  );
+}
+
+/** How the likeliest match was found, and whether it is your picture. */
+function MainNotes({ main }: { main: Match }) {
+  return (
+    <>
+      <p className="muted">{how(main)}</p>
+      {main.wrong && <p>Not your picture: the message stays in Telegram</p>}
+      {unconfirmed(main) && <p>In your favorites, but is it your picture? The message stays in Telegram until you say</p>}
+      {main.auto && <AutoLine match={main} />}
+    </>
+  );
+}
+
+function InFavoritesNote({ main }: { main?: Match }) {
+  if (!main?.in_favorites || (main.state ?? "would_favorite") !== "would_favorite") return null;
+  return <p>Already in your favorites: check it's your picture</p>;
+}
+
+/** The card's number, date and source, its outcome and how its match was found. */
+function Summary({ row, found }: { row: Row; found: Found }) {
+  const { main, tweet } = found;
+  return (
+    <>
+      <Heading row={row} />
+      <OutcomeLine row={row} found={found} />
+      {main && <MainNotes main={main} />}
+      {tweet && <p className="muted">{tweetHow(tweet)}</p>}
+      <InFavoritesNote main={main} />
     </>
   );
 }
@@ -140,6 +168,23 @@ function OtherMatches({ row, matches }: { row: Row; matches: Match[] }) {
   );
 }
 
+/** The other messages this card stands for. */
+function AlsoIn({ alsoIn }: { alsoIn: Copy[] }) {
+  if (alsoIn.length === 0) return null;
+  return (
+    <p className="muted">
+      Also saved in {alsoIn.length === 1 ? "message" : "messages"}{" "}
+      {alsoIn.map(({ message, note }) => (note ? `#${message} (${note})` : `#${message}`)).join(", ")}
+    </p>
+  );
+}
+
+/** Whether the card is left out of the download, or picked to favorite on Fur Affinity. */
+function PickLine({ leftOut, picking }: { leftOut: boolean; picking: boolean }) {
+  if (leftOut === picking) return null;
+  return <p>{leftOut ? "Left out of the download" : "Picked to favorite on FA"}</p>;
+}
+
 /** The text of a card under its pictures. */
 export default function Lines({ row, found, alsoIn, leftOut, picking = false, onFind, onCompare }: {
   row: Row;
@@ -155,16 +200,10 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
   return (
     <div className="lines">
       <Summary row={row} found={found} />
-      {alsoIn.length > 0 && (
-        <p className="muted">
-          Also saved in {alsoIn.length === 1 ? "message" : "messages"}{" "}
-          {alsoIn.map(({ message, note }) => (note ? `#${message} (${note})` : `#${message}`)).join(", ")}
-        </p>
-      )}
+      <AlsoIn alsoIn={alsoIn} />
       {row.duplicate && <DuplicateLine row={row} original={row.duplicate.of} same={row.duplicate.same}
                                        zip={row.outcome in zipped} onFind={onFind} onCompare={onCompare} />}
-      {leftOut && !picking && <p>Left out of the download</p>}
-      {picking && !leftOut && <p>Picked to favorite on FA</p>}
+      <PickLine leftOut={leftOut} picking={picking} />
       <OtherMatches row={row} matches={found.matches} />
       {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
       {/* Older checks wrote a note again for each picture of a message that said the same. */}
