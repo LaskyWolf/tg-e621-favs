@@ -14,3 +14,19 @@ pub mod telegram;
 pub mod tweet_likes;
 pub mod types;
 pub mod downloads;
+pub mod autofavorite;
+pub mod chat;
+pub mod checks;
+pub mod duplicates;
+pub mod jobs;
+pub mod likes;
+pub mod live;
+pub mod lookup;
+pub mod shared;
+
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod engine_tests;
+#[cfg(test)]
+mod job_tests;

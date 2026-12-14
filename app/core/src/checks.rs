@@ -189,10 +189,10 @@ impl Decider {
             }
             let key = (matches[at].site.clone(), matches[at].post.clone());
             let cell = Arc::clone(lock(&self.asked).entry(key).or_default());
-            let first_asked = std::cell::Cell::new(false);
+            let first_asked = std::sync::atomic::AtomicBool::new(false);
             let first = cell
                 .get_or_init(|| async {
-                    first_asked.set(true);
+                    first_asked.store(true, std::sync::atomic::Ordering::SeqCst);
                     let mut item = matches[at].clone();
                     match self.decide(&mut item, source).await {
                         Ok(()) => Ok(item),
@@ -202,7 +202,7 @@ impl Decider {
                 .await;
             let first = first.as_ref().map_err(Shared::error)?;
             let item = &mut matches[at];
-            if first_asked.get() {
+            if first_asked.load(std::sync::atomic::Ordering::SeqCst) {
                 *item = first.clone();
             } else {
                 item.post_score = first.post_score.or(item.post_score);
@@ -393,16 +393,21 @@ impl Check {
                 }
             });
         }
-        if broken.is_some() || stop.is_cancelled() {
+        let mut aborted = broken.is_some() || stop.is_cancelled();
+        if aborted {
             tasks.abort_all();
         }
-        loop {
-            let finished = tokio::select! { () = stop.cancelled() => { tasks.abort_all(); None }, done = tasks.join_next() => done };
-            match finished {
-                Some(Err(error)) if error.is_panic() => return Err(anyhow::anyhow!("A message's check crashed: {error}")),
-                Some(_) => {}
-                None if tasks.is_empty() => break,
-                None => {}
+        while !tasks.is_empty() {
+            tokio::select! {
+                () = stop.cancelled(), if !aborted => {
+                    tasks.abort_all();
+                    aborted = true;
+                }
+                Some(done) = tasks.join_next() => {
+                    if let Err(error) = done && error.is_panic() {
+                        return Err(anyhow::anyhow!("A message's check crashed: {error}"));
+                    }
+                }
             }
         }
         if let Some(text) = lock(&limit).take() {

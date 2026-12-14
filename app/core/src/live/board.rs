@@ -31,7 +31,7 @@ pub enum Site {
 }
 
 impl Site {
-    fn matches(&self, found: &Match) -> bool {
+    pub fn matches(&self, found: &Match) -> bool {
         match self {
             Site::Any => true,
             Site::Is(site) => found.site == *site,

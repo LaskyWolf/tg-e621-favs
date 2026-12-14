@@ -91,6 +91,11 @@ impl Socials {
         Self { http, hosts: Hosts::default() }
     }
 
+    /// Socials that ask `hosts`, for tests with a local server.
+    pub fn with_hosts(http: Client, hosts: Hosts) -> Self {
+        Self { http, hosts }
+    }
+
     /// FxTwitter's list of a tweet's photos; empty when it has none or no longer exists.
     pub async fn tweet_media(&self, tweet: &str) -> Result<Vec<Value>> {
         let url = format!("{}/status/{tweet}", self.hosts.fxtwitter);

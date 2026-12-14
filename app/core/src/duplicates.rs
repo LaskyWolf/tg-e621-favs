@@ -117,10 +117,10 @@ impl Links {
     }
 
     fn set_original(&mut self, message: i64, alike: &HashMap<i64, bool>) {
-        if let Some((_, before)) = self.originals.get(&message).copied().flatten() {
-            if let Some(copies) = self.copied_by.get_mut(&before) {
-                copies.remove(&message);
-            }
+        if let Some((_, before)) = self.originals.get(&message).copied().flatten()
+            && let Some(copies) = self.copied_by.get_mut(&before)
+        {
+            copies.remove(&message);
         }
         let original = alike.iter().filter(|(other, _)| **other < message).map(|(other, same)| (!*same, *other)).min();
         self.originals.insert(message, original);
