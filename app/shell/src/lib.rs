@@ -116,9 +116,9 @@ async fn start(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
-    if urls::opens_externally(url) {
-        if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
-            eprintln!("[developer] Could not open {} in the browser: {error}", url.host_str().unwrap_or("a link"));
-        }
+    if urls::opens_externally(url)
+        && let Err(error) = app.opener().open_url(url.as_str(), None::<&str>)
+    {
+        eprintln!("[developer] Could not open {} in the browser: {error}", url.host_str().unwrap_or("a link"));
     }
 }

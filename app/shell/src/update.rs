@@ -117,6 +117,54 @@ async fn write_checked(response: reqwest::Response, part: &Path, sha256: &str) -
     Ok(())
 }
 
+/// Asks once at start whether a newer release exists, and offers it. `TLB_NO_UPDATE_CHECK=1` turns it off, and
+/// unpackaged (debug) runs never ask.
+pub async fn offer(app: tauri::AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    use tauri_plugin_opener::OpenerExt;
+    if cfg!(debug_assertions) || std::env::var_os("TLB_NO_UPDATE_CHECK").is_some() {
+        return;
+    }
+    let outcome: anyhow::Result<()> = async {
+        let Some(update) = find_update(&app.package_info().version.to_string()).await? else { return Ok(()) };
+        let installer = update.installer.as_ref().filter(|_| cfg!(windows));
+        let (yes, detail) = match installer {
+            Some(_) => ("Update now", "It downloads, then the app restarts to install it. Your data stays."),
+            None => ("Open the download page", "Download the new file there and install it over this one. Your data stays."),
+        };
+        let asked = app.clone();
+        let version = update.version.clone();
+        let accepted = tokio::task::spawn_blocking(move || {
+            asked
+                .dialog()
+                .message(format!("Yiff 'Em All {version} is available.\n\n{detail}"))
+                .title("Update available")
+                .kind(MessageDialogKind::Info)
+                .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Later".into()))
+                .blocking_show()
+        })
+        .await?;
+        if !accepted {
+            return Ok(());
+        }
+        let Some(installer) = installer else {
+            app.opener().open_url(&update.page, None::<&str>)?;
+            return Ok(());
+        };
+        let path = download(installer, &std::env::temp_dir()).await?;
+        std::process::Command::new(path).spawn()?;
+        app.exit(0);
+        Ok(())
+    }
+    .await;
+    if let Err(error) = outcome {
+        eprintln!("[developer] Update check failed: {error}");
+        if error.to_string().contains("checksum") || error.to_string().contains("download") {
+            app.dialog().message(error.to_string()).title("Update failed").kind(MessageDialogKind::Error).show(|_| {});
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,53 +239,5 @@ mod tests {
         let mut left = tokio::fs::read_dir(&folder).await.unwrap();
         assert!(left.next_entry().await.unwrap().is_none());
         tokio::fs::remove_dir(&folder).await.unwrap();
-    }
-}
-
-/// Asks once at start whether a newer release exists, and offers it. `TLB_NO_UPDATE_CHECK=1` turns it off, and
-/// unpackaged (debug) runs never ask.
-pub async fn offer(app: tauri::AppHandle) {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    use tauri_plugin_opener::OpenerExt;
-    if cfg!(debug_assertions) || std::env::var_os("TLB_NO_UPDATE_CHECK").is_some() {
-        return;
-    }
-    let outcome: anyhow::Result<()> = async {
-        let Some(update) = find_update(&app.package_info().version.to_string()).await? else { return Ok(()) };
-        let installer = update.installer.as_ref().filter(|_| cfg!(windows));
-        let (yes, detail) = match installer {
-            Some(_) => ("Update now", "It downloads, then the app restarts to install it. Your data stays."),
-            None => ("Open the download page", "Download the new file there and install it over this one. Your data stays."),
-        };
-        let asked = app.clone();
-        let version = update.version.clone();
-        let accepted = tokio::task::spawn_blocking(move || {
-            asked
-                .dialog()
-                .message(format!("Yiff 'Em All {version} is available.\n\n{detail}"))
-                .title("Update available")
-                .kind(MessageDialogKind::Info)
-                .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Later".into()))
-                .blocking_show()
-        })
-        .await?;
-        if !accepted {
-            return Ok(());
-        }
-        let Some(installer) = installer else {
-            app.opener().open_url(&update.page, None::<&str>)?;
-            return Ok(());
-        };
-        let path = download(installer, &std::env::temp_dir()).await?;
-        std::process::Command::new(path).spawn()?;
-        app.exit(0);
-        Ok(())
-    }
-    .await;
-    if let Err(error) = outcome {
-        eprintln!("[developer] Update check failed: {error}");
-        if error.to_string().contains("checksum") || error.to_string().contains("download") {
-            app.dialog().message(error.to_string()).title("Update failed").kind(MessageDialogKind::Error).show(|_| {});
-        }
     }
 }
