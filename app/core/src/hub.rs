@@ -62,6 +62,7 @@ pub trait Session: Send + Sync {
     async fn send_phone(&self, phone: &str) -> telegram::Result<LoginState>;
     async fn send_code(&self, code: &str) -> telegram::Result<LoginState>;
     async fn send_code_another_way(&self) -> telegram::Result<LoginState>;
+    async fn request_qr(&self) -> telegram::Result<LoginState>;
     async fn send_password(&self, password: &str) -> telegram::Result<LoginState>;
     async fn account(&self) -> telegram::Result<telegram::Account>;
     /// The chat number of Saved Messages.
@@ -96,6 +97,10 @@ impl Session for Client {
 
     async fn send_code_another_way(&self) -> telegram::Result<LoginState> {
         self.0.send_code_another_way().await
+    }
+
+    async fn request_qr(&self) -> telegram::Result<LoginState> {
+        self.0.request_qr().await
     }
 
     async fn send_password(&self, password: &str) -> telegram::Result<LoginState> {
@@ -244,22 +249,29 @@ impl Hub {
             "keys"
         } else {
             match inner.session.as_ref().map(|session| session.login_state()) {
-                Some(LoginState::Code { .. } | LoginState::Password { .. }) if inner.new_number => "phone",
+                Some(LoginState::Code { .. } | LoginState::Qr { .. } | LoginState::Password { .. }) if inner.new_number => "phone",
                 Some(LoginState::Code { .. }) => "code",
+                Some(LoginState::Qr { .. }) => "qr",
                 Some(LoginState::Password { .. }) => "password",
                 _ if inner.account.is_none() => "phone",
                 _ if chats.as_array().is_none_or(Vec::is_empty) => "chats",
                 _ => "ready",
             }
         };
-        let (code_sent_by, code_other_way) = match inner.session.as_ref().map(|session| session.login_state()) {
-            Some(LoginState::Code { sent_by, other_way }) => (Some(sent_by), other_way),
+        let login = inner.session.as_ref().map(|session| session.login_state());
+        let (code_sent_by, code_other_way) = match &login {
+            Some(LoginState::Code { sent_by, other_way }) => (Some(sent_by.clone()), *other_way),
             _ => (None, false),
+        };
+        let qr = match &login {
+            Some(LoginState::Qr { link }) if !link.is_empty() => qr_svg(link),
+            _ => None,
         };
         json!({
             "step": step,
             "code_sent_by": code_sent_by,
             "code_other_way": code_other_way,
+            "qr": qr,
             "problem": inner.problem,
             "account": inner.account,
             "chats": chats,
@@ -502,6 +514,28 @@ impl Hub {
         Ok(())
     }
 
+    /// Switches the sign-in to a QR code scanned with the Telegram app.
+    pub async fn request_qr(&self) -> Result<(), HubError> {
+        let _step = self.steps.lock().await;
+        self.session()?.request_qr().await.map_err(telegram_refusal)?;
+        lock(&self.inner).new_number = false;
+        Ok(())
+    }
+
+    /// A QR scan finishes the sign-in on Telegram's side, with no request from the page: the first `/api/hub`
+    /// after it reads the account name.
+    pub async fn catch_up(&self) -> Result<(), HubError> {
+        let session = {
+            let inner = lock(&self.inner);
+            match &inner.session {
+                Some(session) if inner.account.is_none() && session.login_state() == LoginState::Ready => session.clone(),
+                _ => return Ok(()),
+            }
+        };
+        let _step = self.steps.lock().await;
+        self.remember_account(&*session).await
+    }
+
     pub async fn send_password(&self, password: &str) -> Result<(), HubError> {
         let _step = self.steps.lock().await;
         let session = self.session()?;
@@ -652,5 +686,17 @@ impl Hub {
         let mut inner = lock(&self.inner);
         inner.settings.set_auto_rule(rule);
         self.save(&inner)
+    }
+}
+
+/// The QR code of a `tg://login` link, as an SVG picture.
+fn qr_svg(link: &str) -> Option<String> {
+    use qrcode::render::svg;
+    match qrcode::QrCode::new(link) {
+        Ok(code) => Some(code.render::<svg::Color>().min_dimensions(220, 220).quiet_zone(true).build()),
+        Err(error) => {
+            eprintln!("[developer] The Telegram login link could not become a QR code: {error}");
+            None
+        }
     }
 }

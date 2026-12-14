@@ -116,6 +116,24 @@ describe("Welcome sign-in", () => {
     expect(sentTo(fetch)).toEqual([["/api/hub/code-again", {}]]);
   });
 
+  it("switches to a QR code and asks until the phone has scanned it", async () => {
+    const fetch = reply(hub({ step: "qr", qr: "<svg></svg>" }));
+    const onHub = vi.fn<(hub: Hub) => void>();
+    const { rerender } = render(<Welcome hub={hub({ step: "phone" })} onHub={onHub} />);
+    fireEvent.click(screen.getByRole("button", { name: "Use a QR code instead" }));
+    await waitFor(() => expect(onHub).toHaveBeenCalledWith(hub({ step: "qr", qr: "<svg></svg>" })));
+    expect(sentTo(fetch)).toEqual([["/api/hub/qr", {}]]);
+
+    vi.useFakeTimers();
+    rerender(<Welcome hub={hub({ step: "qr", qr: "<svg></svg>" })} onHub={onHub} />);
+    expect(screen.getByRole("img", { name: "QR code to sign in to Telegram" })).toBeTruthy();
+    fetch.mockResolvedValue(new Response(JSON.stringify(hub({ step: "chats", account: "Ann" })), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.useRealTimers();
+    expect(onHub).toHaveBeenLastCalledWith(hub({ step: "chats", account: "Ann" }));
+    expect(String(fetch.mock.calls.at(-1)?.[0])).toBe("/api/hub");
+  });
+
   it("sends the two-step password", async () => {
     const fetch = reply(hub({ step: "chats" }));
     const onHub = vi.fn<(hub: Hub) => void>();

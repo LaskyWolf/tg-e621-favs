@@ -172,6 +172,11 @@ impl TelegramClient {
         self.step("phone", json!({"@type": "setAuthenticationPhoneNumber", "phone_number": phone, "settings": null})).await
     }
 
+    /// Signs in by scanning a QR code with the Telegram app instead of typing a code. Returns the `Qr` step.
+    pub async fn request_qr(&self) -> Result<LoginState> {
+        self.step("phone", json!({"@type": "requestQrCodeAuthentication", "other_user_ids": []})).await
+    }
+
     /// Asks Telegram to send the login code another way (SMS, a call). Returns the new `Code` step.
     pub async fn send_code_another_way(&self) -> Result<LoginState> {
         self.step("code", json!({"@type": "resendAuthenticationCode", "reason": null})).await
@@ -194,9 +199,9 @@ impl TelegramClient {
             let status = self.status.borrow();
             (status.login.clone(), status.login_updates)
         };
-        // TDLib takes a new phone number while it waits for the code or the password: that is how a mistyped
-        // number is corrected.
-        let new_number = expected == "phone" && matches!(before, LoginState::Code { .. } | LoginState::Password { .. });
+        // TDLib takes a new phone number (or a QR request) while it waits for the code, the QR scan or the password:
+        // that is how a mistyped number is corrected.
+        let new_number = expected == "phone" && matches!(before, LoginState::Code { .. } | LoginState::Qr { .. } | LoginState::Password { .. });
         if before.step() != expected && !new_number {
             return Err(Error::other(format!("Telegram is not waiting for the {expected} now.")));
         }
@@ -204,7 +209,7 @@ impl TelegramClient {
         let now = wait_for(&self.status, LOGIN_WAIT, |status| status.login_updates > seen).await?.login;
         match now {
             LoginState::Registration => Err(Error::other("This phone number has no Telegram account yet. Create it in the Telegram app first.")),
-            LoginState::Unsupported => Err(Error::other("Telegram asked for a login step this program cannot do (e-mail or QR confirmation).")),
+            LoginState::Unsupported => Err(Error::other("Telegram asked for a login step this program cannot do (an e-mail confirmation).")),
             state => Ok(state),
         }
     }

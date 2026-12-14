@@ -372,7 +372,7 @@ export function predict(row: Row, post: string, site: Match["site"], action: Cho
 }
 
 /** Where the welcome screen is: what it still needs from the person before the board can open. */
-export type Step = "keys" | "phone" | "code" | "password" | "chats" | "ready";
+export type Step = "keys" | "phone" | "code" | "qr" | "password" | "chats" | "ready";
 export type ChatId = number | "me";
 export interface ChatInfo {
   id: ChatId;
@@ -400,6 +400,8 @@ export interface Hub {
   code_sent_by?: string | null;
   /** At the code step: Telegram can send the code another way. */
   code_other_way?: boolean;
+  /** At the QR step: the code to scan with the Telegram app, as an SVG picture. */
+  qr?: string | null;
 }
 
 export async function fetchHub(): Promise<Hub> {
@@ -428,6 +430,7 @@ export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
 export const startOver = () => hubSend("restart");
 export const sendCodeAnotherWay = () => hubSend("code-again");
+export const signInWithQr = () => hubSend("qr");
 export const retryHub = () => hubSend("retry");
 /** CSS variables for the rail and toolbar from the desktop's color scheme (KDE); empty elsewhere. */
 export async function fetchDesktopColors(): Promise<Record<string, string>> {

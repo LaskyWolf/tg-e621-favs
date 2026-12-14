@@ -1410,6 +1410,14 @@ button.pics:disabled {
     grid-template-columns: 1fr;
   }
 }
+.welcome-card .qr {
+  justify-self: center;
+  width: 220px;
+  height: 220px;
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: #fff;
+}
 .welcome .actions {
   display: flex;
   justify-content: flex-end;

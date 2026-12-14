@@ -61,6 +61,12 @@ impl Session for FakeSession {
         Ok(sms(false))
     }
 
+    async fn request_qr(&self) -> telegram::Result<LoginState> {
+        let qr = LoginState::Qr { link: "tg://login?token=abc".into() };
+        *lock(&self.state) = qr.clone();
+        Ok(qr)
+    }
+
     async fn send_code_another_way(&self) -> telegram::Result<LoginState> {
         *lock(&self.state) = sms(true);
         Ok(sms(true))
@@ -421,6 +427,19 @@ async fn a_refusal_reaches_the_page_as_text_and_a_mistyped_phone_can_be_entered_
     assert_eq!(rig.post_json("/api/hub/phone", json!({"phone": "+39 456"})).await["step"], "code");
     assert_eq!(lock(&rig.session(0).codes).as_slice(), ["+39 123", "+39 456"]);
     assert_eq!(lock(&rig.sessions).len(), 1);
+}
+
+#[tokio::test]
+async fn a_qr_code_signs_in_without_a_code_and_the_next_look_reads_the_account() {
+    let rig = Rig::new(false, None).await;
+    rig.write_config(json!({}));
+    rig.hub.load().await;
+    let qr = rig.post_json("/api/hub/qr", json!({})).await;
+    assert_eq!(qr["step"], "qr");
+    assert!(qr["qr"].as_str().is_some_and(|svg| svg.contains("<svg")), "{qr}");
+    *lock(&rig.session(0).state) = LoginState::Ready; // the phone scanned it
+    let hub = json_of(rig.get("/api/hub").await).await;
+    assert_eq!((&hub["step"], &hub["account"]), (&json!("chats"), &json!("Ann")));
 }
 
 #[tokio::test]

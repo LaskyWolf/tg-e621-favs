@@ -26,6 +26,7 @@ tokio-util = { version = "0.7.20", features = ["io"] }
 tower-http = { version = "0.6.11", features = ["fs"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 [build-dependencies]
 tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }

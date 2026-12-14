@@ -14,6 +14,9 @@ pub enum LoginState {
     /// Needs the code Telegram sent. `sent_by` says where, in a sentence; `other_way` is true when Telegram can send
     /// it another way (`resendAuthenticationCode`).
     Code { sent_by: String, other_way: bool },
+    /// Waits for the Telegram app on a phone to scan `link` as a QR code (Settings → Devices → Link Desktop Device).
+    /// Telegram replaces the link every half minute.
+    Qr { link: String },
     /// Needs the two-step-verification password.
     Password { hint: String },
     /// The number has no Telegram account yet. Signing up is not supported: use the Telegram app.
@@ -27,12 +30,13 @@ pub enum LoginState {
 }
 
 impl LoginState {
-    /// "starting", "phone", "code", "password", "registration", "ready", "closed" or "unsupported".
+    /// "starting", "phone", "code", "qr", "password", "registration", "ready", "closed" or "unsupported".
     pub fn step(&self) -> &'static str {
         match self {
             LoginState::Starting => "starting",
             LoginState::Phone => "phone",
             LoginState::Code { .. } => "code",
+            LoginState::Qr { .. } => "qr",
             LoginState::Password { .. } => "password",
             LoginState::Registration => "registration",
             LoginState::Ready => "ready",
@@ -49,6 +53,9 @@ impl LoginState {
             "authorizationStateWaitCode" => {
                 let info = &state["code_info"];
                 LoginState::Code { sent_by: sent_by(info), other_way: info["next_type"].is_object() }
+            }
+            "authorizationStateWaitOtherDeviceConfirmation" => {
+                LoginState::Qr { link: state["link"].as_str().unwrap_or_default().to_string() }
             }
             "authorizationStateWaitPassword" => LoginState::Password { hint: state["password_hint"].as_str().unwrap_or_default().to_string() },
             "authorizationStateWaitRegistration" => LoginState::Registration,

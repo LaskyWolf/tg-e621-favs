@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
@@ -7,10 +7,12 @@ import xIcon from "./icons/x.svg";
 import PhoneInput from "./PhoneInput";
 import ChatPicker, { type Props } from "./ChatPicker";
 import ConnectBluesky from "./ConnectBluesky";
-import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendCodeAnotherWay, sendPassword, sendPhone, startOver, type Hub } from "./api";
+import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendCodeAnotherWay, sendPassword, signInWithQr, fetchHub, sendPhone, startOver, type Hub } from "./api";
 
 const STEPS = ["Keys", "Accounts", "Chats"];
-const stepNumber = { keys: 0, phone: 1, code: 1, password: 1, chats: 2, ready: 2 } as const;
+const stepNumber = { keys: 0, phone: 1, code: 1, qr: 1, password: 1, chats: 2, ready: 2 } as const;
+/** How often the QR step asks whether the phone scanned the code; Telegram replaces the code every 30 seconds. */
+const QR_CHECK_MS = 2000;
 const ACCOUNTS_STEP = 1;
 const field = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
 
@@ -182,6 +184,16 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
     void run(() => task(form));
   };
 
+  // The scan happens on the phone, so the page asks until the step moves on.
+  const scanning = hub.step === "qr";
+  useEffect(() => {
+    if (!scanning) return;
+    const timer = setInterval(() => {
+      fetchHub().then(onHub, (problem: unknown) => setError(messageOf(problem)));
+    }, QR_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [scanning, onHub]);
+
   let body: ReactNode;
   if (hub.problem) {
     body = (
@@ -201,7 +213,10 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
         <h1>Sign in to Telegram</h1>
         <p className="lead">Telegram sends a code to the Telegram app on your phone. The login stays on this computer.</p>
         <PhoneInput name="phone" label="Phone number" />
-        <button className="primary" disabled={busy}>Send the code</button>
+        <div className="actions">
+          <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code instead</button>
+          <button className="primary" disabled={busy}>Send the code</button>
+        </div>
       </form>
     );
   } else if (hub.step === "code") {
@@ -218,9 +233,25 @@ export default function Welcome({ hub, onHub, onClose }: Props) {
           {hub.code_other_way && (
             <button type="button" onClick={() => void run(sendCodeAnotherWay)} disabled={busy}>Send it another way</button>
           )}
+          <button type="button" onClick={() => void run(signInWithQr)} disabled={busy}>Use a QR code</button>
           <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use another number</button>
         </div>
       </form>
+    );
+  } else if (hub.step === "qr") {
+    body = (
+      <>
+        <h1>Scan with the Telegram app</h1>
+        <p className="lead">
+          On your phone open Telegram, then Settings, Devices, Link Desktop Device, and point the camera at this code.
+        </p>
+        {hub.qr
+          ? <img className="qr" src={`data:image/svg+xml;utf8,${encodeURIComponent(hub.qr)}`} alt="QR code to sign in to Telegram" />
+          : <p className="hint" role="status">Asking Telegram for a code…</p>}
+        <div className="actions">
+          <button type="button" onClick={() => void run(startOver)} disabled={busy}>Use the phone number</button>
+        </div>
+      </>
     );
   } else if (hub.step === "password") {
     body = (

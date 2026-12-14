@@ -207,6 +207,7 @@ fn hub_routes() -> Router<App> {
         .route("/api/hub/phone", post(hub_step))
         .route("/api/hub/code", post(hub_step))
         .route("/api/hub/code-again", post(hub_step))
+        .route("/api/hub/qr", post(hub_step))
         .route("/api/hub/password", post(hub_step))
         .route("/api/hub/choose", post(hub_step))
         .route("/api/hub/activate", post(hub_step))
@@ -216,6 +217,9 @@ fn hub_routes() -> Router<App> {
 }
 
 async fn hub_state(State(app): State<App>) -> Json<Value> {
+    if let Err(error) = app.hub.catch_up().await {
+        eprintln!("[developer] Telegram is signed in but its account name could not be read: {}", error.0);
+    }
     Json(app.hub.state())
 }
 
@@ -255,6 +259,7 @@ async fn hub_step(State(app): State<App>, uri: axum::http::Uri, body: Bytes) -> 
         "phone" => hub.send_phone(&text(&data, "phone")).await,
         "code" => hub.send_code(&text(&data, "code")).await,
         "code-again" => hub.send_code_another_way().await,
+        "qr" => hub.request_qr().await,
         "password" => hub.send_password(&text(&data, "password")).await,
         "choose" => {
             let ids = data.get("ids").and_then(Value::as_array).cloned().unwrap_or_default();
