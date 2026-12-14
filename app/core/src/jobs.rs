@@ -239,12 +239,12 @@ impl Live {
         tokio::join!(chat_job, site_jobs);
     }
 
-    /// The number of messages in the chat, and how many of them come up to the saved position.
+    /// The messages still to check, after the saved position. TDLib gives no count of the whole chat, and listing a
+    /// big chat takes minutes, so progress counts against these only.
     pub async fn refresh_progress(&self, counter: &Counter) -> Result<i64> {
         let position = storage::read_position(&self.folder.position)?;
-        let total = self.telegram.message_count(self.chat, None).await?;
         let newer = self.telegram.history(self.chat, position).await?.total() as i64;
-        counter.set(Some(total), Some(if position > 0 { total - newer } else { 0 }));
+        counter.set(Some(newer), Some(0));
         Ok(position)
     }
 
@@ -427,7 +427,7 @@ impl Live {
             // The progress bar counts videos for this job, so a long check shows it is moving.
             let mut total = 0;
             for kind in [Filter::Video, Filter::Gif] {
-                total += self.telegram.message_count(self.chat, Some(kind)).await?;
+                total += self.telegram.message_count(self.chat, kind).await?;
             }
             counter.set(Some(total), Some(0));
             let mut parts = vec![];

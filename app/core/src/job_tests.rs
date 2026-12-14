@@ -26,7 +26,7 @@ async fn chat(count: i64) -> Env {
 }
 
 #[tokio::test]
-async fn a_run_goes_on_after_the_saved_position_and_counts_what_came_before() {
+async fn a_run_goes_on_after_the_saved_position_and_counts_only_the_newer_messages() {
     let env = chat(8).await;
     std::fs::write(env.dir.path().join("position.txt"), "5").unwrap();
     let live = env.live();
@@ -35,7 +35,7 @@ async fn a_run_goes_on_after_the_saved_position_and_counts_what_came_before() {
     let mut checked: Vec<i64> = env.results().iter().map(|line| line["message"].as_i64().unwrap_or(0)).collect();
     checked.sort_unstable(); // workers finish in any order
     assert_eq!(checked, [6, 7, 8]);
-    assert_eq!((counter.total(), counter.done()), (Some(8), Some(8)));
+    assert_eq!((counter.total(), counter.done()), (Some(3), Some(3)));
     assert_eq!(last_notice(&live), "Run finished.");
 }
 

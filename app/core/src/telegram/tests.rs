@@ -286,15 +286,8 @@ async fn filtered_listing_pages_until_telegram_has_no_more() {
     let videos = rig.client.history_of(CHAT, Filter::Video).await.unwrap();
     assert_eq!((videos.ids.clone(), videos.total()), (vec![9, 8, 7], 3));
     assert_eq!(rig.requests("searchChatMessages")[0]["filter"]["@type"], "searchMessagesFilterVideo");
-    assert_eq!(rig.client.message_count(CHAT, Some(Filter::Gif)).await.unwrap(), 3);
+    assert_eq!(rig.client.message_count(CHAT, Filter::Gif).await.unwrap(), 3);
     assert_eq!(rig.requests("getChatMessageCount")[0]["filter"]["@type"], "searchMessagesFilterAnimation");
-}
-
-#[tokio::test]
-async fn the_whole_chat_is_counted_from_its_history_because_tdlib_counts_only_by_kind() {
-    let rig = Rig::new(READY, READY, history_script(&[])).await;
-    assert_eq!(rig.client.message_count(CHAT, None).await.unwrap(), 250);
-    assert!(rig.requests("getChatMessageCount").is_empty());
 }
 
 #[tokio::test]

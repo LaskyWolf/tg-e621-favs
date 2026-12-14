@@ -329,11 +329,8 @@ impl TelegramClient {
 
     // --- messages ---------------------------------------------------------------------------------
 
-    /// How many messages the chat holds, or how many match `filter`.
-    pub async fn message_count(&self, chat_id: i64, filter: Option<Filter>) -> Result<i64> {
-        // TDLib only counts by kind ("Can't use searchMessagesFilterEmpty"): the whole chat is counted by listing it.
-        // ponytail: pages through every message number; keep the list from `history` if big chats open slowly.
-        let Some(filter) = filter else { return Ok(self.history(chat_id, 0).await?.ids.len() as i64) };
+    /// How many messages of the chat match `filter`. TDLib refuses to count the whole chat.
+    pub async fn message_count(&self, chat_id: i64, filter: Filter) -> Result<i64> {
         self.ensure(chat_id).await?;
         let count = self.call(json!({"@type": "getChatMessageCount", "chat_id": chat_id, "topic_id": null, "filter": filter.json(), "return_local": false})).await?;
         Ok(count["count"].as_i64().unwrap_or(0))
