@@ -42,7 +42,7 @@ describe("App", () => {
   });
 
   it("says when it lost the program", async () => {
-    serve({ "/api/state": new Response("", { status: 500 }) });
+    serve({ "/api/state": new Response("", { status: 500 }), "/api/rows": json({ rows: [] }) });
     render(<App />);
     expect((await screen.findByRole("alert")).textContent).toContain("The page lost the program");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -60,7 +60,8 @@ describe("App", () => {
     board.rows = [row(2, "no_match", { seq: 9 })];
     await act(() => vi.advanceTimersByTimeAsync(5000)); // nothing running: it asks every 5 seconds
     expect(sheets()).toEqual(["Message 1: No match", "Message 2: No match"]);
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["/api/state?after=0", "/api/state?after=5"]);
+    expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/state")))
+      .toEqual(["/api/state?after=0", "/api/state?after=5"]);
   });
 
   it("asks often while a check runs, rarely while it waits, and not at all while the page is hidden", async () => {
@@ -102,8 +103,6 @@ describe("App", () => {
     expect(within(screen.getByRole("region", { name: "Search services" })).getByText("No key")).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Favorited/ }).textContent).toContain((1234).toLocaleString());
     expect(screen.getByRole("progressbar", { name: "Messages checked" }).getAttribute("aria-valuenow")).toBe("25");
-    expect(screen.getByText(`Showing the newest 1 of ${(3000).toLocaleString()} checked messages`, { exact: false }))
-      .toBeTruthy();
   });
 
   it("favorites at once and puts the card back with the reason when e621 refuses", async () => {
@@ -204,30 +203,33 @@ describe("App", () => {
     expect(await screen.findByText("Nothing marked “Skipped” among the 2 shown.")).toBeTruthy();
   });
 
-  it("asks once for the older cards of a tab, or of All once a type or an order picks among them", async () => {
+  it("asks once for every card, so All and each tab show the older cards too", async () => {
     const old = (message: number, outcome: Row["outcome"], extra: Partial<Row> = {}) =>
       row(message, outcome, { seq: message, ...extra });
     const fetch = program(state({ rows: [old(10, "no_match", { source: "video" })], history: 30 },
-                                 { no_match: 1, favorited: 1, already: 1, would_favorite: 1, skipped: 1 }), {
-      "/api/rows?outcomes=favorited%2Calready": json({ rows: [old(3, "favorited"), old(1, "already")] }),
-      "/api/rows?outcomes=all": json({ rows: [old(2, "skipped", { source: "video" }), old(1, "already")] }),
+                                 { no_match: 1, favorited: 1, already: 1, skipped: 1 }), {
+      "/api/rows?outcomes=all": json({ rows: [old(3, "favorited"), old(2, "skipped", { source: "video" }), old(1, "already")] }),
     });
     render(<App />);
-    await screen.findAllByRole("article");
-    expect(screen.getByText(/Showing the newest 1 of 30/)).toBeTruthy();
-    fireEvent.click(tab("Favorited"));
-    expect(screen.getByRole("status").textContent).toBe("Loading the older cards…");
-    await waitFor(() => expect(sheets()).toEqual(["Message 3: Favorited", "Message 1: Already in favorites"]));
+    expect((await screen.findByRole("status")).textContent).toBe("Loading the older cards…");
+    await waitFor(() => expect(sheets()).toEqual(["Message 1: Already in favorites", "Message 2: Skipped",
+                                                  "Message 3: Favorited", "Message 10: No match"]));
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
-    fireEvent.click(tab("To review"));
     fireEvent.click(tab("Favorited"));
+    expect(sheets()).toEqual(["Message 3: Favorited", "Message 1: Already in favorites"]);
     fireEvent.click(tab("All"));
     pick("Type", "Videos");
-    await waitFor(() => expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]));
-    fireEvent.click(tab("Skipped"));  // already in with every card
+    expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]);
     const asked = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/rows"));
-    expect(asked).toEqual(["/api/rows?outcomes=favorited%2Calready", "/api/rows?outcomes=would_favorite",
-                           "/api/rows?outcomes=all"]);
+    expect(asked).toEqual(["/api/rows?outcomes=all"]);
+  });
+
+  it("says it shows only the newest when the older cards don't come", async () => {
+    program(state({ rows: [row(1)], history: 30 }, { no_match: 1 }), {
+      "/api/rows": new Response("The program is busy", { status: 503 }),
+    });
+    render(<App />);
+    expect(await screen.findByText(/Showing the newest 1 of 30/)).toBeTruthy();
   });
 
   it("says so when the older cards don't come", async () => {

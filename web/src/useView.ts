@@ -80,7 +80,7 @@ export function useView(rows: Row[], setRows: Dispatch<SetStateAction<Row[]>>, s
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState<string | null>(null);
 
-  const missing = searched ? null : missingFor(filter, sort, kind);
+  const missing = searched ? null : missingFor(filter);
   const { loading, complete } = useMissing(missing === "all" ? "all" : missing?.join(",") ?? null, filter, setRows,
                                            setError);
   const copiesOf = useMemo(() => copies(rows), [rows]);
