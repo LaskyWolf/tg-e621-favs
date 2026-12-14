@@ -1999,16 +1999,16 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
 
 /* All is a card like the old counters: the label small above, the number large below; still a button. */
 .chips-tabs button.tab-all {
-  flex-direction: row;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-width: 110px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 150px;
   padding: var(--space-2) var(--space-5);
   border-radius: 8px;
   font-size: 13px;
 }
-.chips-tabs button.tab-all strong { font-size: 22px; line-height: 1.2; }
+.chips-tabs button.tab-all strong { align-self: flex-end; font-size: 22px; line-height: 1.2; }
 
 /* The services card keeps its place on the right; the tabs give way and scroll sideways when the room is short. */
 .chips-top .chips-tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; padding-bottom: var(--space-1); }
