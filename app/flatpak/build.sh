@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs input/ (yiff-shell.deb and libtdjson.so.*, from the linux job of rust.yml) into dist/TelegramLikeBot.flatpak.
+# Packs input/ (yiff-shell.deb and libtdjson.so.*, from the linux job of rust.yml) into dist/Yiff-Em-All.flatpak.
 set -eu
 cd "$(dirname "$0")"
 for file in input/yiff-shell.deb input/libtdjson.so.*; do
@@ -8,4 +8,4 @@ done
 mkdir -p dist
 flatpak-builder --user --force-clean --install-deps-from=flathub \
   --repo=build/repo build/app io.github.LaskyWolf.TelegramLikeBot.yml
-flatpak build-bundle build/repo dist/TelegramLikeBot.flatpak io.github.LaskyWolf.TelegramLikeBot
+flatpak build-bundle build/repo dist/Yiff-Em-All.flatpak io.github.LaskyWolf.TelegramLikeBot

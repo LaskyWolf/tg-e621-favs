@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.105"
 async-trait = "0.1.92"
+axum = "0.8.9"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
@@ -21,7 +22,8 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.54.2", features = ["full"] }
-tokio-util = "0.7.20"
+tokio-util = { version = "0.7.20", features = ["io"] }
+tower-http = { version = "0.6.11", features = ["fs"] }
 url = "2.5.9"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
@@ -29,4 +31,5 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
 
 [dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
 wiremock = "0.6.5"

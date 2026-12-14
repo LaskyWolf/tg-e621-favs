@@ -24,6 +24,29 @@ pub trait LikeWindow: Send + Sync {
     async fn like(&self, tweet: &str, action: &str) -> Result<String>;
 }
 
+/// What liking or unliking a tweet in the X window did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LikeOutcome {
+    /// The tweet does not exist (any more).
+    Gone,
+    Liked,
+    Unliked,
+    /// It was liked before the window opened.
+    Already,
+}
+
+impl LikeOutcome {
+    /// The window's answer as `LikeWindow::like` gives it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LikeOutcome::Gone => "gone",
+            LikeOutcome::Liked => "liked",
+            LikeOutcome::Unliked => "unliked",
+            LikeOutcome::Already => "already",
+        }
+    }
+}
+
 /// A card number for a liked post: negative, so it never meets a Telegram message number, and the same post always
 /// gets the same one (52 bits, which the page's numbers hold exactly).
 pub fn like_number(link: &str) -> i64 {

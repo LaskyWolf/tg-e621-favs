@@ -1,39 +1,33 @@
-//! What the program's server may ask of the windows that need a real browser.
+//! The windows the program's server asks for, opened by this shell.
 use crate::{fa, x};
 use tauri::AppHandle;
-
-pub trait Browsers: Send + Sync + 'static {
-    /// Opens the Fur Affinity sign-in window and returns the login cookies once the person is signed in.
-    fn fa_sign_in(&self) -> impl Future<Output = anyhow::Result<fa::Cookies>> + Send;
-    /// Favorites (or, with `favorite == false`, un-favorites) a submission in a window.
-    fn fa_favorite(&self, post: u64, favorite: bool) -> impl Future<Output = anyhow::Result<fa::Outcome>> + Send;
-    /// Opens the X sign-in window; returns once the person is signed in.
-    fn x_sign_in(&self) -> impl Future<Output = anyhow::Result<()>> + Send;
-    /// Scrolls your X Likes page in a window and sends the tweet numbers (digits only, newest first) in batches as
-    /// they appear; returns Ok when the list ended. Dropping the receiver stops it and closes the window; if the
-    /// window is closed first this returns an error.
-    fn x_likes(&self, tweets: tokio::sync::mpsc::Sender<Vec<String>>) -> impl Future<Output = anyhow::Result<()>> + Send;
-    /// Likes the tweet in a window (`https://x.com/<user>/status/<id>`).
-    fn x_like(&self, tweet_url: &str) -> impl Future<Output = anyhow::Result<x::LikeOutcome>> + Send;
-}
+use yiff_core::furaffinity::Cookies;
+use yiff_core::likes::LikeOutcome;
+use yiff_core::server::Browsers;
+use yiff_core::types::MatchState;
 
 pub struct TauriBrowsers(pub AppHandle);
 
 impl Browsers for TauriBrowsers {
-    async fn fa_sign_in(&self) -> anyhow::Result<fa::Cookies> {
+    async fn fa_sign_in(&self) -> anyhow::Result<Cookies> {
         fa::sign_in(&self.0).await
     }
-    async fn fa_favorite(&self, post: u64, favorite: bool) -> anyhow::Result<fa::Outcome> {
+    async fn fa_favorite(&self, post: u64, favorite: bool) -> anyhow::Result<MatchState> {
         let action = if favorite { fa::Action::Favorite } else { fa::Action::Undo };
-        fa::favorite(&self.0, post, action).await
+        Ok(match fa::favorite(&self.0, post, action).await? {
+            fa::Outcome::Gone => MatchState::Gone,
+            fa::Outcome::Undone => MatchState::Undone,
+            fa::Outcome::Favorited => MatchState::Favorited,
+            fa::Outcome::Already => MatchState::Already,
+        })
     }
     async fn x_sign_in(&self) -> anyhow::Result<()> {
         x::sign_in(&self.0).await
     }
+    async fn x_like(&self, tweet_url: &str, like: bool) -> anyhow::Result<LikeOutcome> {
+        if like { x::like(&self.0, tweet_url).await } else { x::unlike(&self.0, tweet_url).await }
+    }
     async fn x_likes(&self, tweets: tokio::sync::mpsc::Sender<Vec<String>>) -> anyhow::Result<()> {
         x::likes(&self.0, tweets).await
-    }
-    async fn x_like(&self, tweet_url: &str) -> anyhow::Result<x::LikeOutcome> {
-        x::like(&self.0, tweet_url).await
     }
 }

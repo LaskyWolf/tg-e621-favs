@@ -5,7 +5,7 @@ use crate::{
     urls::{X_HOSTS, site_page},
 };
 use anyhow::{Context, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::{AppHandle, Manager};
 use url::Url;
 
@@ -15,16 +15,7 @@ pub enum Action {
     Unlike,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LikeOutcome {
-    /// The tweet does not exist (any more).
-    Gone,
-    Liked,
-    Unliked,
-    /// It was liked before the window opened.
-    Already,
-}
+pub use yiff_core::likes::LikeOutcome;
 
 /// What the page script reports (scripts/x.js).
 #[derive(Debug, Default, Deserialize)]

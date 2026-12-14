@@ -101,13 +101,13 @@ jobs:
       - name: Name the files
         run: |
           mkdir -p dist
-          mv app/target/release/bundle/appimage/*.AppImage dist/TelegramLikeBot.AppImage
+          mv app/target/release/bundle/appimage/*.AppImage dist/Yiff-Em-All.AppImage
           mv app/target/release/bundle/deb/*.deb dist/yiff-shell.deb
           cp app/tdlib/lib/libtdjson.so.* dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: TelegramLikeBot.AppImage
-          path: dist/TelegramLikeBot.AppImage
+          name: Yiff-Em-All.AppImage
+          path: dist/Yiff-Em-All.AppImage
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -135,8 +135,8 @@ jobs:
         run: app/flatpak/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: TelegramLikeBot.flatpak
-          path: app/flatpak/dist/TelegramLikeBot.flatpak
+          name: Yiff-Em-All.flatpak
+          path: app/flatpak/dist/Yiff-Em-All.flatpak
           if-no-files-found: error
 
   windows:
@@ -182,11 +182,15 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          mv app/target/release/bundle/nsis/*-setup.exe dist/TelegramLikeBot-Setup.exe
-          sha256sum dist/TelegramLikeBot-Setup.exe
+          mv app/target/release/bundle/nsis/*-setup.exe dist/Yiff-Em-All-Setup.exe
+          sha256sum dist/Yiff-Em-All-Setup.exe
+          # Installs of the Electron version only update from a file with this name.
+          cp dist/Yiff-Em-All-Setup.exe dist/TelegramLikeBot-Setup.exe
       # The updater checks the installer against the SHA-256 that GitHub shows for each release file, so no checksum file is needed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: TelegramLikeBot-Setup.exe
-          path: dist/TelegramLikeBot-Setup.exe
+          name: Yiff-Em-All-Setup.exe
+          path: |
+            dist/Yiff-Em-All-Setup.exe
+            dist/TelegramLikeBot-Setup.exe
           if-no-files-found: error

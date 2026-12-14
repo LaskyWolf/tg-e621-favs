@@ -12,11 +12,7 @@ use tauri::{AppHandle, Manager};
 use url::Url;
 
 /// The two cookies that make up a Fur Affinity login (`a` and `b`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Cookies {
-    pub a: String,
-    pub b: String,
-}
+pub use yiff_core::furaffinity::Cookies;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Action {

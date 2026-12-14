@@ -16,12 +16,14 @@ pub mod types;
 pub mod downloads;
 pub mod autofavorite;
 pub mod chat;
+pub mod hub;
 pub mod checks;
 pub mod duplicates;
 pub mod jobs;
 pub mod likes;
 pub mod live;
 pub mod lookup;
+pub mod server;
 pub mod shared;
 
 #[cfg(test)]

@@ -30,8 +30,8 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 
 Download the installer from the [latest release](https://github.com/LaskyWolf/yiff-em-all/releases/latest):
 
-- **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Yiff 'Em All* from the menu.
+- **Windows**: run `Yiff-Em-All-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
+- **Linux**: `flatpak install --user Yiff-Em-All.flatpak`, then open *Yiff 'Em All* from the menu.
 
 The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [desktop/README.md](../desktop/README.md#where-your-data-lives), together with how to build the packages yourself.
 

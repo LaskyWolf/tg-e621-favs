@@ -206,10 +206,21 @@ impl TelegramClient {
 
     /// Logs this device out of Telegram, forgets the session and reopens TDLib at the phone step.
     pub async fn log_out(&mut self) -> Result<()> {
+        self.sign_out().await?;
+        self.reopen().await
+    }
+
+    /// Logs this device out of Telegram and ends TDLib, for a client that is shared: the next login needs a new one.
+    pub async fn sign_out(&self) -> Result<()> {
         self.transport.send(json!({"@type": "logOut"})).await?;
         wait_for(&self.status, CLOSE_WAIT, |status| status.login == LoginState::Closed).await?;
         self.stop().await;
-        self.reopen().await
+        Ok(())
+    }
+
+    /// Ends TDLib cleanly, for a client that is shared: nothing works afterwards.
+    pub async fn shut_down(&self) {
+        self.stop().await;
     }
 
     /// Ends TDLib cleanly. Takes `self`: nothing works afterwards.

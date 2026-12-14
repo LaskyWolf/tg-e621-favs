@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const REPO: &str = "LaskyWolf/yiff-em-all";
 pub const LATEST: &str = "https://api.github.com/repos/LaskyWolf/yiff-em-all/releases/latest";
 /// The release's installer asset; the release workflow gives the NSIS installer this name.
-pub const INSTALLER: &str = "TelegramLikeBot-Setup.exe";
+pub const INSTALLER: &str = "Yiff-Em-All-Setup.exe";
 
 #[derive(Debug, PartialEq)]
 pub struct Update {
@@ -206,7 +206,7 @@ mod tests {
         assert!(parse_release(&release("v1.3.0", &no_digest), "1.2.0").unwrap().unwrap().installer.is_none());
         let evil = good_asset().replace("https://github.com", "https://evil.example");
         assert!(parse_release(&release("v1.3.0", &evil), "1.2.0").unwrap().unwrap().installer.is_none());
-        let other_name = good_asset().replace(INSTALLER, "TelegramLikeBot.AppImage");
+        let other_name = good_asset().replace(INSTALLER, "Yiff-Em-All.AppImage");
         assert!(parse_release(&release("v1.3.0", &other_name), "1.2.0").unwrap().unwrap().installer.is_none());
     }
 
