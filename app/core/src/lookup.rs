@@ -160,7 +160,7 @@ struct Lookup<'a> {
     photos: Vec<(String, Vec<u8>)>,
     /// A video's preview picture, searched after the photos.
     still: Option<Vec<u8>>,
-    /// Telegram made no preview, so the still is already the middle frame.
+    /// Telegram made no preview, so the still is already a frame of the video.
     still_is_frame: bool,
     matches: Vec<Match>,
     notes: Vec<String>,
@@ -273,7 +273,7 @@ impl<'a> Lookup<'a> {
         let telegram = &self.services.telegram;
         self.still = telegram.download_thumbnail(message).await?.filter(|picture| !picture.is_empty());
         if self.still.is_none() {
-            // no preview, as for a webm sent as a file: the middle frame stands in for it
+            // no preview, as for a webm sent as a file: a frame stands in for it
             self.still = telegram.video_frame(message).await?;
             self.still_is_frame = self.still.is_some();
         }
@@ -313,8 +313,8 @@ impl<'a> Lookup<'a> {
         if self.search_with(still, false, false).await? {
             return Ok(());
         }
-        // The preview is often a title card or a blurred first frame; the middle of the video is likelier
-        // to look like the post's own preview.
+        // The preview is often a title card or a blurred first frame; a frame inside the video is likelier to
+        // look like the post's own preview, and another one is tried on each Check again.
         let frame = match self.item.message() {
             Some(message) => self.services.telegram.video_frame(message).await?,
             None => None,

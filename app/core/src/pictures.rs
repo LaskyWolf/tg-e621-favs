@@ -95,16 +95,20 @@ pub async fn video_length(path: &Path) -> f64 {
     probe.ok().and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse().ok()).unwrap_or(0.0)
 }
 
-/// JPEG bytes of the frame in the middle of the video at `path`; None when ffmpeg is missing or can't read it.
-/// `duration` is the length Telegram knows; a video sent as a file, such as a webm, may come without it.
+/// JPEG bytes of a frame at a random point between 10% and 90% of the video at `path`, so each search, a Check
+/// again too, looks at another frame and skips title cards and end screens; None when ffmpeg is missing or can't
+/// read it. `duration` is the length Telegram knows; a video sent as a file, such as a webm, may come without it.
 pub async fn video_frame(path: &Path, duration: Option<f64>) -> Option<Vec<u8>> {
     let length = match duration.filter(|seconds| *seconds > 0.0) {
         Some(seconds) => seconds,
         None => video_length(path).await,
     };
-    let middle = format!("{:.2}", length / 2.0);
+    let mut byte = [0u8; 1];
+    // no randomness is no reason to search nothing: the middle stands in
+    let share = getrandom::fill(&mut byte).map_or(0.5, |()| 0.1 + 0.8 * f64::from(byte[0]) / 255.0);
+    let point = format!("{:.2}", length * share);
     let frame = Command::new("ffmpeg")
-        .args(["-v", "error", "-ss", &middle, "-i"])
+        .args(["-v", "error", "-ss", &point, "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1"])
         .stdin(Stdio::null())
@@ -317,7 +321,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_middle_frame_of_a_real_video() {
+    async fn a_frame_of_a_real_video() {
         let folder = tempfile::tempdir().unwrap();
         let Some(clip) = make_clip(folder.path(), "clip.mp4", &["-f", "lavfi", "-i", "testsrc=duration=2:size=64x64:rate=5"]).await else {
             return; // ffmpeg is not installed here
@@ -328,15 +332,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_middle_frame_of_a_real_video_sent_without_its_length() {
+    async fn a_frame_inside_a_real_video_sent_without_its_length() {
         let folder = tempfile::tempdir().unwrap();
-        // Black for a second, then white: the middle frame is white only when the length was read.
-        let args = ["-f", "lavfi", "-i", "color=black:size=64x64:rate=5:duration=1", "-f", "lavfi", "-i", "color=white:size=64x64:rate=5:duration=3",
+        // Black for the first 5%, then white: the frame is white only when the length was read.
+        let args = ["-f", "lavfi", "-i", "color=black:size=64x64:rate=5:duration=0.2", "-f", "lavfi", "-i", "color=white:size=64x64:rate=5:duration=3.8",
                     "-filter_complex", "[0][1]concat=n=2:v=1"];
         let Some(clip) = make_clip(folder.path(), "clip.webm", &args).await else { return };
         let frame = video_frame(&clip, None).await.unwrap();
         let grey = image::load_from_memory(&frame).unwrap().to_luma8();
         assert!(grey.get_pixel(32, 32).0[0] > 200);
+    }
+
+    #[tokio::test]
+    async fn each_search_takes_another_frame_so_a_check_again_is_not_the_same_search() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some(clip) = make_clip(folder.path(), "clip.mp4", &["-f", "lavfi", "-i", "testsrc=duration=10:size=64x64:rate=10"]).await else { return };
+        let mut frames = std::collections::HashSet::new();
+        for _ in 0..6 {
+            frames.insert(video_frame(&clip, Some(10.0)).await.unwrap());
+        }
+        assert!(frames.len() > 1, "six searches all took the same frame");
     }
 
     #[tokio::test]

@@ -40,13 +40,14 @@ pub trait Telegram: Send + Sync {
     /// `length` bytes of the file from byte `start`, for a player that asks for a Range.
     async fn download_range(&self, message: &Message, start: u64, length: u64) -> Result<Option<Vec<u8>>>;
 
-    /// JPEG bytes of the frame in the middle of a video; None when it is too big or ffmpeg can't read it.
+    /// JPEG bytes of a frame inside a video (see `pictures::video_frame`); None when it is too big or ffmpeg can't
+    /// read it.
     async fn video_frame(&self, message: &Message) -> AnyResult<Option<Vec<u8>>> {
-        middle_frame(self, message).await
+        some_frame(self, message).await
     }
 }
 
-async fn middle_frame<T: Telegram + ?Sized>(telegram: &T, message: &Message) -> AnyResult<Option<Vec<u8>>> {
+async fn some_frame<T: Telegram + ?Sized>(telegram: &T, message: &Message) -> AnyResult<Option<Vec<u8>>> {
     let Some(file) = message.file.as_ref().filter(|file| file.size <= MAX_VIDEO_BYTES) else { return Ok(None) };
     let Some(video) = telegram.download_media(message).await? else { return Ok(None) };
     let folder = tempfile::tempdir()?;
@@ -134,8 +135,7 @@ pub fn lost_telegram(error: &anyhow::Error) -> bool {
     })
 }
 
-/// A video's preview picture or, when Telegram made none (a webm sent as a file, for example), the frame in its
-/// middle. None when neither can be had.
+/// A video's preview picture or, when Telegram made none (a webm sent as a file, for example), a frame inside it. None when neither can be had.
 pub async fn video_picture(telegram: &dyn Telegram, message: &Message) -> AnyResult<Option<Vec<u8>>> {
     match telegram.download_thumbnail(message).await? {
         Some(picture) if !picture.is_empty() => Ok(Some(picture)),
