@@ -60,17 +60,28 @@ impl App {
 
 /// Serves the page on `listener` until Ctrl+C, then stops the board and Telegram. `data_dir` holds config.json, the
 /// Telegram login and every chat's files; `web_dist` is the built page (web/dist).
-pub async fn serve<B: Browsers>(listener: tokio::net::TcpListener, data_dir: PathBuf, web_dist: PathBuf, browsers: Arc<B>) -> anyhow::Result<()> {
+/// Serves until Ctrl+C or `stop`, then closes Telegram: TDLib must be closed before the process ends, or its C++ side
+/// is torn down under the thread still reading from it.
+pub async fn serve<B: Browsers>(
+    listener: tokio::net::TcpListener,
+    data_dir: PathBuf,
+    web_dist: PathBuf,
+    browsers: Arc<B>,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
     let port = listener.local_addr()?.port();
     let windows = Arc::new(windows::Shell(browsers));
     let hub = Arc::new(Hub::new(data_dir.clone(), reqwest::Client::new(), hub::tdlib(data_dir), windows, Arc::new(open_in_browser)));
     hub.load().await;
     let app = router(App::new(Arc::clone(&hub), &random_token()?, port, web_dist));
     let served = axum::serve(listener, app).with_graceful_shutdown(async {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            eprintln!("[developer] Ctrl+C can't stop the page: {error}");
-            std::future::pending::<()>().await;
-        }
+        let ctrl_c = async {
+            if let Err(error) = tokio::signal::ctrl_c().await {
+                eprintln!("[developer] Ctrl+C can't stop the page: {error}");
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! { () = ctrl_c => {}, () = stop => {} }
     });
     let result = served.await;
     hub.close().await;

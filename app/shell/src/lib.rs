@@ -19,6 +19,10 @@ use url::Url;
 /// The folder the program keeps its files in (`TLB_DATA`).
 pub struct DataDir(pub PathBuf);
 
+/// The running server, stopped before the program quits.
+#[derive(Default)]
+struct Running(std::sync::Mutex<Option<server_link::Server>>);
+
 const TITLE: &str = "Yiff 'Em All";
 
 pub fn run() {
@@ -37,10 +41,18 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(locked::Reports::default())
         .manage(DataDir(data.clone()))
+        .manage(Running::default())
         .invoke_handler(tauri::generate_handler![locked::page_state])
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+                let app = window.app_handle().clone();
+                let server = app.state::<Running>().0.lock().ok().and_then(|mut slot| slot.take());
+                tauri::async_runtime::spawn(async move {
+                    if let Some(server) = server {
+                        server.stop().await;
+                    }
+                    app.exit(0);
+                });
             }
         })
         .setup(|app| {
@@ -91,7 +103,11 @@ fn web_dist(app: &AppHandle) -> anyhow::Result<PathBuf> {
 
 async fn start(app: &AppHandle) -> anyhow::Result<()> {
     let data = app.state::<DataDir>().0.clone();
-    let port = server_link::start_server(data, web_dist(app)?, Arc::new(TauriBrowsers(app.clone()))).await?;
+    let server = server_link::start_server(data, web_dist(app)?, Arc::new(TauriBrowsers(app.clone()))).await?;
+    let port = server.port;
+    if let Ok(mut slot) = app.state::<Running>().0.lock() {
+        *slot = Some(server);
+    }
     let origin = Url::parse(&format!("http://127.0.0.1:{port}"))?;
     let (nav, external) = (origin.clone(), app.clone());
     let opener = app.clone();
