@@ -108,17 +108,19 @@ impl AutoRule {
     pub fn done_with(&self, matches: &[Match], missed: i64, skips: bool) -> bool {
         use MatchState::*;
         let finished: &[MatchState] = if skips { &[Favorited, Already, Skipped] } else { &[Favorited, Already] };
-        let finished_state = |found: &Match| found.state.is_some_and(|state| finished.contains(&state));
         if matches.iter().any(|found| found.wrong == Some(true)) {
             return false;
         }
         missed == 0
-            && matches.iter().any(|found| finished_state(found) && !self.unconfirmed(found))
-            && matches.iter().all(|found| {
-                finished_state(found)
-                    || found.state == Some(Gone)
-                    || (found.state == Some(WouldFavorite) && !self.waits(found, matches))
-            })
+            && matches.iter().any(|found| is_finished(found, finished) && !self.unconfirmed(found))
+            && matches.iter().all(|found| self.settled(found, matches, finished))
+    }
+
+    /// Whether a match keeps no picture of the message waiting: finished, gone, or one that needs no choice.
+    fn settled(&self, found: &Match, matches: &[Match], finished: &[MatchState]) -> bool {
+        is_finished(found, finished)
+            || found.state == Some(MatchState::Gone)
+            || (found.state == Some(MatchState::WouldFavorite) && !self.waits(found, matches))
     }
 
     /// The row's outcome: its most important match state, or Twitter when only X or Bluesky has the image. A match
@@ -150,6 +152,10 @@ impl AutoRule {
             None => Outcome::Twitter,
         }
     }
+}
+
+fn is_finished(found: &Match, finished: &[MatchState]) -> bool {
+    found.state.is_some_and(|state| finished.contains(&state))
 }
 
 fn is_moving(source: Option<&str>) -> bool {

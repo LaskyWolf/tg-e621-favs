@@ -204,6 +204,26 @@ impl<'a> Lookup<'a> {
     async fn gather(&mut self) -> Result<bool> {
         let unread = self.read_tweets().await?;
         self.read_listed().await?;
+        self.read_telegram_or_miss(unread).await?;
+        if self.item.is_video() && self.no_links() {
+            self.read_still().await?;
+        }
+        Ok(self.anything_to_search())
+    }
+
+    fn no_links(&self) -> bool {
+        self.posts.is_empty() && self.fa_posts.is_empty() && self.tweets.is_empty()
+    }
+
+    fn anything_to_search(&self) -> bool {
+        if matches!(self.item, Item::Liked(_)) && self.photos.is_empty() {
+            return false;
+        }
+        !(self.no_links() && self.photos.is_empty() && self.still.is_none())
+    }
+
+    /// Reads Telegram's picture when it adds something; `unread` tweets it doesn't stand in for are missed.
+    async fn read_telegram_or_miss(&mut self, unread: bool) -> Result<()> {
         if self.wants_telegram_picture(unread) {
             self.read_telegram_picture().await?;
             if unread {
@@ -212,13 +232,7 @@ impl<'a> Lookup<'a> {
         } else if unread {
             self.missed += 1;
         }
-        if self.item.is_video() && self.posts.is_empty() && self.fa_posts.is_empty() && self.tweets.is_empty() {
-            self.read_still().await?;
-        }
-        if matches!(self.item, Item::Liked(_)) && self.photos.is_empty() {
-            return Ok(false);
-        }
-        Ok(!(self.posts.is_empty() && self.fa_posts.is_empty() && self.tweets.is_empty() && self.photos.is_empty() && self.still.is_none()))
+        Ok(())
     }
 
     /// Downloads the pictures a liked post listed.

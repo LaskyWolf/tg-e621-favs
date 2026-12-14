@@ -114,26 +114,31 @@ fn next_step(state: &State, action: Action, progress: Progress) -> anyhow::Resul
         return Ok(Step::GoPost(Progress { returned: true, ..progress }));
     }
     if let Some(link) = &state.link {
-        let desired = action == Action::Favorite;
-        if state.favorited == desired {
-            return Ok(Step::Done(match (desired, progress.sent) {
-                (false, _) => Outcome::Undone,
-                (true, true) => Outcome::Favorited,
-                (true, false) => Outcome::Already,
-            }));
-        }
-        if progress.sent {
-            bail!("Fur Affinity did not confirm the change. Check the submission before retrying.");
-        }
-        if state.users.is_some_and(|users| users >= MAX_USERS_ONLINE) {
-            bail!("Fur Affinity asks programs to wait until fewer than 15,000 registered users are online.");
-        }
-        return Ok(Step::GoLink(link.clone(), Progress { sent: true, returned: false }));
+        return link_step(state, link, action, progress);
     }
     if state.signed_in {
         bail!("Fur Affinity shows no favorite button for this submission.");
     }
     Ok(Step::Wait)
+}
+
+/// `next_step` on a page that shows the post's +Fav or -Fav `link`.
+fn link_step(state: &State, link: &str, action: Action, progress: Progress) -> anyhow::Result<Step> {
+    let desired = action == Action::Favorite;
+    if state.favorited == desired {
+        return Ok(Step::Done(match (desired, progress.sent) {
+            (false, _) => Outcome::Undone,
+            (true, true) => Outcome::Favorited,
+            (true, false) => Outcome::Already,
+        }));
+    }
+    if progress.sent {
+        bail!("Fur Affinity did not confirm the change. Check the submission before retrying.");
+    }
+    if state.users.is_some_and(|users| users >= MAX_USERS_ONLINE) {
+        bail!("Fur Affinity asks programs to wait until fewer than 15,000 registered users are online.");
+    }
+    Ok(Step::GoLink(link.to_owned(), Progress { sent: true, returned: false }))
 }
 
 fn window<'a>(profile: &Path, start: &'a str) -> Locked<'a> {

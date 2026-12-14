@@ -117,6 +117,28 @@ fn card_of(mut line: Map<String, Value>) -> Result<Row, serde_json::Error> {
     serde_json::from_value(Value::Object(line))
 }
 
+fn is_true(line: &Map<String, Value>, key: &str) -> bool {
+    line.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+/// Older checks also searched the preview of a Fur Affinity link, which is often its logo.
+fn drop_link_previews(row: &mut Row) {
+    if row.matches.iter().any(|found| found.site.as_deref() == Some("furaffinity") && found.via == Via::Link) {
+        row.matches.retain(|found| found.site.as_deref() != Some("furaffinity") || found.via == Via::Link);
+    }
+}
+
+/// A kept card is shown in its own tab; its own outcome comes back when it is put back.
+fn keep_outcome(row: &mut Row) {
+    if row.kept != Some(true) {
+        return;
+    }
+    if row.outcome != Outcome::Kept {
+        row.extra.insert("kept_from".into(), serde_json::to_value(row.outcome).unwrap_or(Value::Null));
+    }
+    row.outcome = Outcome::Kept;
+}
+
 impl Board {
     pub fn new(folder: ChatFolder, rule: Arc<Rule>, choices: Arc<Choices>, delete_after: bool, delete_skipped: bool) -> Self {
         Self {
@@ -171,42 +193,48 @@ impl Board {
     fn load_row(&mut self, line: Map<String, Value>) {
         let message = line.get("message").and_then(Value::as_i64);
         if let Some(choice) = storage::choice_of(&line) {
-            let state = choice.get("state").cloned().and_then(|state| serde_json::from_value(state).ok());
-            let post = choice.get("post").and_then(Value::as_str);
-            if let (Some(message), Some(post), Some(state)) = (message, post, state) {
-                let site = match choice.get("site") {
-                    Some(site) => Site::Is(site.as_str().map(str::to_owned)),
-                    None => Site::Any,
-                };
-                let auto = choice.get("auto").and_then(Value::as_bool).unwrap_or(false);
-                self.set_state(message, post, state, auto, &site);
-            }
-        } else if line.get("downloaded").is_some_and(|flag| flag.as_bool() == Some(true)) {
+            self.load_choice(message, &choice);
+        } else if is_true(&line, "downloaded") {
             if let Some(message) = message {
                 self.set_downloaded(message);
             }
-        } else if line.get("gifs_marked").is_some_and(|flag| flag.as_bool() == Some(true)) {
+        } else if is_true(&line, "gifs_marked") {
             self.gifs_marked = true;
         } else if line.contains_key("matches") {
-            match card_of(line) {
-                Ok(mut row) => {
-                    self.number_decided(&mut row);
-                    self.put(&mut row, false);
-                }
-                Err(_) => self.notice("Skipped a damaged line in results.jsonl"),
-            }
+            self.load_card(line);
         } else if let Some(message) = message {
             self.load_mark(message, line);
+        }
+    }
+
+    fn load_choice(&mut self, message: Option<i64>, choice: &Map<String, Value>) {
+        let state = choice.get("state").cloned().and_then(|state| serde_json::from_value(state).ok());
+        let post = choice.get("post").and_then(Value::as_str);
+        let (Some(message), Some(post), Some(state)) = (message, post, state) else { return };
+        let site = match choice.get("site") {
+            Some(site) => Site::Is(site.as_str().map(str::to_owned)),
+            None => Site::Any,
+        };
+        let auto = choice.get("auto").and_then(Value::as_bool).unwrap_or(false);
+        self.set_state(message, post, state, auto, &site);
+    }
+
+    fn load_card(&mut self, line: Map<String, Value>) {
+        match card_of(line) {
+            Ok(mut row) => {
+                self.number_decided(&mut row);
+                self.put(&mut row, false);
+            }
+            Err(_) => self.notice("Skipped a damaged line in results.jsonl"),
         }
     }
 
     /// A line that marks a card from before as deleted, as a GIF, with its looks, as another picture than a look-alike,
     /// or the same one, as kept, as a wrong match, or with its likes.
     fn load_mark(&mut self, message: i64, line: Map<String, Value>) {
-        let flag = |key: &str| line.get(key).and_then(Value::as_bool);
-        if flag("deleted") == Some(true) {
+        if is_true(&line, "deleted") {
             self.set_deleted(message);
-        } else if flag("gif") == Some(true) {
+        } else if is_true(&line, "gif") {
             self.set_gif(message);
         } else if let Some(looks) = line.get("looks").and_then(Value::as_array) {
             let file = line.get("file").and_then(Value::as_str).map(str::to_owned);
@@ -218,7 +246,14 @@ impl Board {
             self.set_same(message, other);
         } else if let Some(kept) = line.get("kept").and_then(Value::as_bool) {
             self.set_kept(message, kept);
-        } else if let (Some(wrong), Some(post)) = (flag("wrong"), line.get("post").and_then(Value::as_str)) {
+        } else {
+            self.load_judgement(message, line);
+        }
+    }
+
+    /// The rest of `load_mark`: a wrong match, the likes, or an older card without matches.
+    fn load_judgement(&mut self, message: i64, line: Map<String, Value>) {
+        if let (Some(wrong), Some(post)) = (line.get("wrong").and_then(Value::as_bool), line.get("post").and_then(Value::as_str)) {
             let site = line.get("site").and_then(Value::as_str).map(str::to_owned);
             self.set_wrong(message, post, &site, wrong);
         } else if let (Some(url), Some(like)) = (line.get("tweet").and_then(Value::as_str), line.get("like")) {
@@ -240,48 +275,48 @@ impl Board {
     /// the card is the one already there, changed. `row` is changed to what the board keeps.
     pub fn put(&mut self, row: &mut Row, same: bool) {
         let rule = self.rule.get();
-        let before = self.rows.get(&row.message);
         if !same {
-            if row.chosen.is_none() {
-                row.chosen = before.and_then(|before| before.chosen); // a new check of the message keeps when it was chosen
-            }
-            if row.kept.is_none() && before.is_some_and(|before| before.kept == Some(true)) {
-                row.kept = Some(true); // checked again: it stays kept
-            }
+            self.keep_earlier(row);
         }
         self.seq += 1;
         row.seq = self.seq;
-        if row.matches.iter().any(|found| found.site.as_deref() == Some("furaffinity") && found.via == Via::Link) {
-            // Older checks also searched the preview of a Fur Affinity link, which is often its logo.
-            row.matches.retain(|found| found.site.as_deref() != Some("furaffinity") || found.via == Via::Link);
-        }
+        drop_link_previews(row);
         settle_missed(row);
         self.likes.apply_likes(row);
-        let wrong = lock(&self.choices.wrong);
-        for found in &mut row.matches {
-            if let Some(judged) = wrong.get(&(row.message, found.site.clone(), found.post.clone())) {
-                mark_wrong(found, *judged); // a new check finds it again
-            }
-            found.probable = (!rule.auto_match(found, None)).then_some(true); // tells the page that a favorite of it waits for your yes
-        }
-        drop(wrong);
+        self.judge_matches(row, &rule);
         if !row.matches.is_empty() {
             // recomputed, so saved rows follow the current outcome rules
             row.outcome = rule.outcome_of(&row.matches, rows_of(row));
         }
-        if row.kept == Some(true) {
-            // shown in its own tab; its own outcome comes back when it is put back
-            if row.outcome != Outcome::Kept {
-                row.extra.insert("kept_from".into(), serde_json::to_value(row.outcome).unwrap_or(Value::Null));
-            }
-            row.outcome = Outcome::Kept;
-        }
+        keep_outcome(row);
         let message = row.message;
         self.rows.insert(message, row.clone());
         self.links.link(&mut self.rows, &mut self.seq, message);
         if let Some(stored) = self.rows.get(&message) {
             row.duplicate.clone_from(&stored.duplicate);
             row.seq = stored.seq;
+        }
+    }
+
+    /// A new check of a message keeps when it was chosen and whether it was kept.
+    fn keep_earlier(&self, row: &mut Row) {
+        let before = self.rows.get(&row.message);
+        if row.chosen.is_none() {
+            row.chosen = before.and_then(|before| before.chosen);
+        }
+        if row.kept.is_none() && before.is_some_and(|before| before.kept == Some(true)) {
+            row.kept = Some(true);
+        }
+    }
+
+    /// Gives the matches the judgements made on them and tells the page which favorites wait for your yes.
+    fn judge_matches(&self, row: &mut Row, rule: &crate::outcomes::AutoRule) {
+        let wrong = lock(&self.choices.wrong);
+        for found in &mut row.matches {
+            if let Some(judged) = wrong.get(&(row.message, found.site.clone(), found.post.clone())) {
+                mark_wrong(found, *judged); // a new check finds it again
+            }
+            found.probable = (!rule.auto_match(found, None)).then_some(true);
         }
     }
 

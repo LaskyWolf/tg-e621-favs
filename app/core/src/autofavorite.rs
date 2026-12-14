@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 use crate::e621::PostFiles;
 use crate::furaffinity;
 use crate::live::Live;
-use crate::outcomes::{decided_again, sure};
-use crate::types::MatchState;
+use crate::outcomes::{AutoRule, decided_again, sure};
+use crate::types::{Match, MatchState, Row};
 
 /// Posts e621 gives the scores of in one request.
 const BATCH: usize = 100;
@@ -63,15 +63,16 @@ impl AutoFavorite {
         let board = self.live.board();
         let (mut on_e621, mut on_fa) = (vec![], vec![]);
         for (message, row) in board.rows.iter().filter(|(_, row)| row.kept != Some(true)) {
-            for found in &row.matches {
-                let allowed = rule.waits(found, &row.matches) && (self.everything || (rule.auto_match(found, row.source.as_deref()) && found.in_favorites != Some(true)));
-                if allowed {
-                    let list = if found.site.as_deref() == FA { &mut on_fa } else { &mut on_e621 };
-                    list.push((*message, found.post.clone()));
-                }
+            for found in row.matches.iter().filter(|found| self.allowed(&rule, found, row)) {
+                let list = if found.site.as_deref() == FA { &mut on_fa } else { &mut on_e621 };
+                list.push((*message, found.post.clone()));
             }
         }
         (on_e621, on_fa)
+    }
+
+    fn allowed(&self, rule: &AutoRule, found: &Match, row: &Row) -> bool {
+        rule.waits(found, &row.matches) && (self.everything || (rule.auto_match(found, row.source.as_deref()) && found.in_favorites != Some(true)))
     }
 
     /// Whether the post turned out to be in your favorites already while the match may be another picture: it then
@@ -139,23 +140,27 @@ impl AutoFavorite {
             }
             let state = match self.fa_state(&account, post, &mut decided).await {
                 Ok(state) => state,
-                Err(error) => match error.downcast_ref::<furaffinity::Unavailable>() {
-                    Some(why) => {
-                        self.live.notice(format!("Fur Affinity matches wait for you: {why}"));
-                        break;
-                    }
-                    None => return Err(error),
-                },
+                Err(error) => {
+                    let why = error.downcast::<furaffinity::Unavailable>()?;
+                    self.live.notice(format!("Fur Affinity matches wait for you: {why}"));
+                    break;
+                }
             };
-            if self.unsure_already(*message, post, state, FA) {
-                continue;
-            }
-            if state != MatchState::WouldFavorite && self.live.board().match_state(*message, post, FA) == Some(MatchState::WouldFavorite) {
-                self.added.fetch_add(usize::from(state == MatchState::Favorited), Ordering::SeqCst);
-                self.chosen(*message, post, state, FA).await;
-            }
+            self.fa_decided(*message, post, state).await;
         }
         Ok(())
+    }
+
+    /// Records what reading the submission decided, unless the match was chosen on the page meanwhile or may be
+    /// another picture.
+    async fn fa_decided(&self, message: i64, post: &str, state: MatchState) {
+        if self.unsure_already(message, post, state, FA) {
+            return;
+        }
+        if state != MatchState::WouldFavorite && self.live.board().match_state(message, post, FA) == Some(MatchState::WouldFavorite) {
+            self.added.fetch_add(usize::from(state == MatchState::Favorited), Ordering::SeqCst);
+            self.chosen(message, post, state, FA).await;
+        }
     }
 
     fn fa_waits(&self, message: i64, post: &str) -> bool {

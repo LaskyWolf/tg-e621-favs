@@ -221,24 +221,33 @@ impl Decider {
         let key = (item.site.clone(), item.post.clone());
         let refused = lock(&self.choices.refused).get(&key).copied();
         let on_fa = item.site.as_deref() == Some("furaffinity");
-        let rule = self.rule.get();
         if let Some(state) = refused {
             item.state = Some(state);
         } else if item.wrong == Some(true) {
             // not your picture: only whether the post is in your favorites already
-            let state = if on_fa || !self.services.e621.is_favorite(&item.post).await? { MatchState::WouldFavorite } else { MatchState::Already };
+            let state = if on_fa { MatchState::WouldFavorite } else { self.already_or_waiting(&item.post).await? };
             item.state = Some(state);
         } else if on_fa {
             self.decide_on_fa(item, source).await?;
-        } else if self.apply && item.trusted {
-            item.state = Some(self.favorite(&item.post).await?);
-        } else if self.auto && rule.auto_match(item, source) {
-            self.decide_by_score(item).await?;
         } else {
-            let state = if self.services.e621.is_favorite(&item.post).await? { MatchState::Already } else { MatchState::WouldFavorite };
-            item.state = Some(state);
+            self.decide_on_e621(item, source).await?;
         }
         Ok(())
+    }
+
+    async fn decide_on_e621(&self, item: &mut Match, source: Option<&str>) -> Result<()> {
+        if self.apply && item.trusted {
+            item.state = Some(self.favorite(&item.post).await?);
+        } else if self.auto && self.rule.get().auto_match(item, source) {
+            self.decide_by_score(item).await?;
+        } else {
+            item.state = Some(self.already_or_waiting(&item.post).await?);
+        }
+        Ok(())
+    }
+
+    async fn already_or_waiting(&self, post: &str) -> Result<MatchState> {
+        Ok(if self.services.e621.is_favorite(post).await? { MatchState::Already } else { MatchState::WouldFavorite })
     }
 
     async fn favorite(&self, post: &str) -> Result<MatchState> {
@@ -351,7 +360,7 @@ impl Check {
     /// message that failed, so the next run returns to it; the seen file keeps later finished messages from being
     /// searched again. A service that keeps refusing stops the run (and says so through `notice`). An error of the
     /// stream of items ends the check and is returned.
-    pub async fn run(self, mut items: BoxStream<'_, Result<Item>>) -> Result<Counts> {
+    pub async fn run(self, items: BoxStream<'_, Result<Item>>) -> Result<Counts> {
         let check = Arc::new(self);
         let progress = Arc::new(Mutex::new(Progress::new(&check.options)?));
         let decider = Arc::new(Decider::new(
@@ -362,65 +371,71 @@ impl Check {
             &check.options,
             Arc::clone(&check.choices),
         ));
-        let slots = Arc::new(Semaphore::new(check.options.workers.max(1)));
-        let counts = Arc::new(Mutex::new(Counts::default()));
-        let stop = CancellationToken::new();
-        let limit: Arc<Mutex<Option<String>>> = Arc::default();
+        let job = Handle { check: Arc::clone(&check), decider, progress, counts: Arc::default(), stop: CancellationToken::new(), limit: Arc::default() };
         // the first error of a message's own bookkeeping (a file that can't be written) ends the check
         let problem: Arc<Mutex<Option<Error>>> = Arc::default();
         let mut tasks = JoinSet::new();
-        let mut broken = None;
-        loop {
-            let next = tokio::select! { () = stop.cancelled() => break, next = items.next() => next };
-            let item = match next {
-                None => break,
-                Some(Ok(item)) => item,
-                Some(Err(error)) => {
-                    broken = Some(error);
-                    break;
-                }
-            };
-            if lock(&progress).skips(item.id())? {
-                continue;
-            }
-            let permit = tokio::select! { () = stop.cancelled() => break, permit = Arc::clone(&slots).acquire_owned() => permit? };
-            let job = Handle { check: Arc::clone(&check), decider: Arc::clone(&decider), progress: Arc::clone(&progress), counts: Arc::clone(&counts), stop: stop.clone(), limit: Arc::clone(&limit) };
-            let (stop, problem) = (stop.clone(), Arc::clone(&problem));
-            tasks.spawn(async move {
-                if let Err(error) = job.handle(item, permit).await {
-                    lock(&problem).get_or_insert(error);
-                    stop.cancel();
-                }
-            });
-        }
-        let mut aborted = broken.is_some() || stop.is_cancelled();
-        if aborted {
-            tasks.abort_all();
-        }
-        while !tasks.is_empty() {
-            tokio::select! {
-                () = stop.cancelled(), if !aborted => {
-                    tasks.abort_all();
-                    aborted = true;
-                }
-                Some(done) = tasks.join_next() => {
-                    if let Err(error) = done && error.is_panic() {
-                        return Err(anyhow::anyhow!("A message's check crashed: {error}"));
-                    }
-                }
-            }
-        }
-        if let Some(text) = lock(&limit).take() {
+        let broken = feed(&job, items, &problem, &mut tasks).await?;
+        finish(&mut tasks, &job.stop, broken.is_some() || job.stop.is_cancelled()).await?;
+        if let Some(text) = lock(&job.limit).take() {
             (check.notice)(&format!("Stopped: {text}. Run again later to continue."));
         }
         if let Some(error) = broken.or_else(|| lock(&problem).take()) {
             return Err(error);
         }
-        let counts = *lock(&counts);
+        let counts = *lock(&job.counts);
         Ok(counts)
     }
 }
 
+/// Starts a task for each item not finished before, `workers` at a time, until the items end or the check stops.
+/// Returns the error of the stream of items when it broke.
+async fn feed(job: &Handle, mut items: BoxStream<'_, Result<Item>>, problem: &Arc<Mutex<Option<Error>>>, tasks: &mut JoinSet<()>) -> Result<Option<Error>> {
+    let slots = Arc::new(Semaphore::new(job.check.options.workers.max(1)));
+    loop {
+        let next = tokio::select! { () = job.stop.cancelled() => break, next = items.next() => next };
+        let item = match next {
+            None => break,
+            Some(Ok(item)) => item,
+            Some(Err(error)) => return Ok(Some(error)),
+        };
+        if lock(&job.progress).skips(item.id())? {
+            continue;
+        }
+        let permit = tokio::select! { () = job.stop.cancelled() => break, permit = Arc::clone(&slots).acquire_owned() => permit? };
+        let (job, stop, problem) = (job.clone(), job.stop.clone(), Arc::clone(problem));
+        tasks.spawn(async move {
+            if let Err(error) = job.handle(item, permit).await {
+                lock(&problem).get_or_insert(error);
+                stop.cancel();
+            }
+        });
+    }
+    Ok(None)
+}
+
+/// Waits for the started tasks, aborting them once the check stops. A task that crashed ends the check.
+async fn finish(tasks: &mut JoinSet<()>, stop: &CancellationToken, mut aborted: bool) -> Result<()> {
+    if aborted {
+        tasks.abort_all();
+    }
+    while !tasks.is_empty() {
+        tokio::select! {
+            () = stop.cancelled(), if !aborted => {
+                tasks.abort_all();
+                aborted = true;
+            }
+            Some(done) = tasks.join_next() => {
+                if let Err(error) = done && error.is_panic() {
+                    return Err(anyhow::anyhow!("A message's check crashed: {error}"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
 struct Handle {
     check: Arc<Check>,
     decider: Arc<Decider>,

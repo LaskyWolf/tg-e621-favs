@@ -154,6 +154,20 @@ fn article_tweet(links: &[Option<String>]) -> Option<String> {
     })
 }
 
+/// Keeps the window's latest report in `latest` for `span`.
+async fn look(session: &mut crate::locked::Session, latest: &mut State, span: std::time::Duration) -> anyhow::Result<()> {
+    let until = std::time::Instant::now() + span;
+    while std::time::Instant::now() < until {
+        if let Some(value) = session.next().await? {
+            match serde_json::from_value(value) {
+                Ok(state) => *latest = state,
+                Err(error) => eprintln!("[developer] X window sent an unreadable report: {error}"),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Reads the Likes page round by round, X keeping only the nearby posts on the page.
 #[derive(Default)]
 struct Likes {
@@ -177,21 +191,9 @@ impl Likes {
 /// Scrolls your Likes page in a window and sends the tweet numbers as they appear, newest first, until the end of the
 /// list. Returns Ok when the list ended or when `tweets` was dropped (the caller has seen enough); the window closes.
 pub async fn likes(app: &AppHandle, tweets: tokio::sync::mpsc::Sender<Vec<String>>) -> anyhow::Result<()> {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let mut session = window(app, "https://x.com/home").open(app)?;
     let mut latest = State::default();
-    let look = async |session: &mut crate::locked::Session, latest: &mut State, span: Duration| -> anyhow::Result<()> {
-        let until = Instant::now() + span;
-        while Instant::now() < until {
-            if let Some(value) = session.next().await? {
-                match serde_json::from_value(value) {
-                    Ok(state) => *latest = state,
-                    Err(error) => eprintln!("[developer] X window sent an unreadable report: {error}"),
-                }
-            }
-        }
-        Ok(())
-    };
     let mut profile = None;
     for _ in 0..60 {
         look(&mut session, &mut latest, Duration::from_secs(1)).await?;
