@@ -17,46 +17,27 @@ describe("pageNumbers", () => {
 });
 
 describe("usePaging", () => {
-  it("keeps its pages while a check adds cards, and fills a short tab's only page first", () => {
-    const { result, rerender } = renderHook(({ visible }) => usePaging(visible, false), {
-      initialProps: { visible: cards(1) },
-    });
-    rerender({ visible: cards(150) });
-    expect(result.current.pages).toBe(2);
-    expect(result.current.page).toHaveLength(100);
-    expect(first(result.current.page)).toBe(1);
-  });
-
-  it("opens a long tab on a full last page and stays there as new cards open new pages", () => {
-    const { result, rerender } = renderHook(({ visible }) => usePaging(visible, false), {
+  it("opens on the first page and stays on the chosen one as cards come", () => {
+    const { result, rerender } = renderHook(({ visible }) => usePaging(visible), {
       initialProps: { visible: cards(250) },
     });
-    expect(result.current.current).toBe(2);
-    expect(first(result.current.page)).toBe(151);
-    rerender({ visible: cards(260) });
+    expect(result.current.current).toBe(0);
+    expect(first(result.current.page)).toBe(1);
+    act(() => result.current.goTo(2));
+    rerender({ visible: cards(360) });
     expect(result.current.pages).toBe(4);
-    expect(result.current.current).toBe(2);
-    expect(result.current.page).toHaveLength(100);
-    act(() => result.current.goTo(3));
-    expect(result.current.page.map((r) => r.message)).toEqual(cards(260).slice(250).map((r) => r.message));
+    expect(first(result.current.page)).toBe(201);
+    act(() => result.current.reset());
+    expect(result.current.current).toBe(0);
   });
 
   it("shows the last page there is when the shown one goes away", () => {
-    const { result, rerender } = renderHook(({ visible }) => usePaging(visible, true), {
+    const { result, rerender } = renderHook(({ visible }) => usePaging(visible), {
       initialProps: { visible: cards(300) },
     });
     act(() => result.current.goTo(2));
     rerender({ visible: cards(120) });
     expect(result.current.current).toBe(1);
     expect(first(result.current.page)).toBe(101);
-  });
-
-  it("waits for a tab's own cards before it picks the page to open on", () => {
-    const { result, rerender } = renderHook(({ visible, ready }) => usePaging(visible, false, ready), {
-      initialProps: { visible: cards(30), ready: false },
-    });
-    rerender({ visible: cards(250), ready: true });
-    expect(result.current.current).toBe(2);
-    expect(first(result.current.page)).toBe(151);
   });
 });

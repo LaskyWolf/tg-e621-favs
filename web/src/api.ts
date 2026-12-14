@@ -320,8 +320,8 @@ export function kindOf(row: Row): Exclude<Kind, "all" | LikesSite> {
   return "other";
 }
 
-/** "usual": a tab's own order. The others put the best first; cards without the number go last. */
-export type Sort = "usual" | "chosen" | "newest" | "oldest" | "score" | "similar" | "copies";
+/** Each order puts the best first; cards without the number go last. */
+export type Sort = "newest" | "chosen" | "oldest" | "score" | "similar" | "copies";
 
 /** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
 const closeness = (match: Match) =>
@@ -331,7 +331,6 @@ const best = (values: number[]) => (values.length ? Math.max(...values) : null);
 
 /** The cards in `sort` order, ties keeping their order. `copiesOf` maps a message to its other messages. */
 export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]>): Row[] {
-  if (sort === "usual") return rows;
   const key = (row: Row): number | null => {
     if (sort === "newest" || sort === "oldest") {
       const time = row.date ? Date.parse(row.date) : NaN;

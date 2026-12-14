@@ -29,9 +29,8 @@ export function missingFor(filter: Filter): "all" | Outcome[] {
 
 export const SORT_KEY = "sort";
 export const sorts: [Sort, string][] = [
-  ["usual", "Usual order"],
-  ["chosen", "Latest choice first"],
   ["newest", "Newest message first"],
+  ["chosen", "Latest choice first"],
   ["oldest", "Oldest message first"],
   ["score", "Highest e621 score"],
   ["similar", "Most similar match"],

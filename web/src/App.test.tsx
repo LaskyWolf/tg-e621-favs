@@ -59,7 +59,7 @@ describe("App", () => {
     board.seq = 9;
     board.rows = [row(2, "no_match", { seq: 9 })];
     await act(() => vi.advanceTimersByTimeAsync(5000)); // nothing running: it asks every 5 seconds
-    expect(sheets()).toEqual(["Message 1: No match", "Message 2: No match"]);
+    expect(sheets()).toEqual(["Message 2: No match", "Message 1: No match"]);
     expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/state")))
       .toEqual(["/api/state?after=0", "/api/state?after=5"]);
   });
@@ -172,9 +172,9 @@ describe("App", () => {
     fireEvent.click(tab("To review"));
     fireEvent.click(screen.getByRole("button", { name: "Pick Fur Affinity cards" }));
     // Only the cards with a Fur Affinity match waiting show, none picked yet.
-    expect(sheets()).toEqual(["Message 1: To review, not picked", "Message 2: To review, not picked"]);
+    expect(sheets()).toEqual(["Message 2: To review, not picked", "Message 1: To review, not picked"]);
     fireEvent.click(screen.getByRole("article", { name: /^Message 1:/ }));
-    expect(sheets()[0]).toBe("Message 1: To review, picked to favorite on FA");
+    expect(sheets()[1]).toBe("Message 1: To review, picked to favorite on FA");
     fireEvent.click(screen.getByRole("button", { name: "Skip the 1 not picked" }));
     await waitFor(() => expect(sent(fetch, "/api/fa-skip")).toEqual([{ posts: ["71"] }]));
     fireEvent.click(screen.getByRole("button", { name: "Favorite 1 on FA" }));
@@ -212,14 +212,14 @@ describe("App", () => {
     });
     render(<App />);
     expect((await screen.findByRole("status")).textContent).toBe("Loading the older cards…");
-    await waitFor(() => expect(sheets()).toEqual(["Message 1: Already in favorites", "Message 2: Skipped",
-                                                  "Message 3: Favorited", "Message 10: No match"]));
+    await waitFor(() => expect(sheets()).toEqual(["Message 10: No match", "Message 3: Favorited",
+                                                  "Message 2: Skipped", "Message 1: Already in favorites"]));
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
     fireEvent.click(tab("Favorited"));
     expect(sheets()).toEqual(["Message 3: Favorited", "Message 1: Already in favorites"]);
     fireEvent.click(tab("All"));
     pick("Type", "Videos");
-    expect(sheets()).toEqual(["Message 2: Skipped", "Message 10: No match"]);
+    expect(sheets()).toEqual(["Message 10: No match", "Message 2: Skipped"]);
     const asked = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith("/api/rows"));
     expect(asked).toEqual(["/api/rows?outcomes=all"]);
   });
@@ -267,7 +267,7 @@ describe("App", () => {
     await waitFor(() => expect(sheets()).toEqual(["Message 99: Favorited"]));
     expect(String(fetch.mock.calls.find(([url]) => String(url).startsWith("/api/find"))?.[0])).toBe("/api/find?q=99");
     fireEvent.change(box, { target: { value: "" } });
-    expect(sheets()).toEqual(["Message 1: No match", "Message 99: Favorited"]);
+    expect(sheets()).toEqual(["Message 99: Favorited", "Message 1: No match"]);
   });
 
   it("says when a search is not a number or finds nothing", async () => {
@@ -355,25 +355,22 @@ describe("App", () => {
     expect(sent(fetch, "/api/start")).toHaveLength(1);
   });
 
-  it("opens a long tab on its full newest page, and a sorted one on its first page", async () => {
+  it("opens a long tab on its first page, newest first, and goes back to it when the order changes", async () => {
     const rows: Row[] = Array.from({ length: 250 }, (_, i) => row(i + 1));
     program(state({ rows }, { no_match: 250 }));
     render(<App />);
     await screen.findAllByRole("article");
     const pagers = () => screen.getAllByRole("navigation", { name: "Pages" });
     expect(pagers()).toHaveLength(2);
-    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("3");
+    expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
     expect(screen.getAllByRole("article")).toHaveLength(100);
-    expect(sheets()[0]).toBe("Message 151: No match");
-    fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 1" }));
-    expect(sheets()).toHaveLength(50);
-    expect(sheets()[0]).toBe("Message 1: No match");
+    expect(sheets()[0]).toBe("Message 250: No match");
     expect((within(pagers()[0]).getByRole("button", { name: "Previous page" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(within(pagers()[0]).getByRole("button", { name: "Next page" }));
-    expect(sheets()[0]).toBe("Message 51: No match");
+    fireEvent.click(within(pagers()[1]).getByRole("button", { name: "Page 3" }));
+    expect(sheets()).toHaveLength(50);
+    expect(sheets()[0]).toBe("Message 50: No match");
     pick("Sort", "Oldest message first");
     expect(sheets()[0]).toBe("Message 1: No match");
-    expect(sheets()).toHaveLength(100);
     expect(within(pagers()[0]).getByRole("button", { current: "page" }).textContent).toBe("1");
   });
 

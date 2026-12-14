@@ -134,10 +134,6 @@ describe("sortRows", () => {
   const order = (sort: Sort, copiesOf = new Map<number, number[]>()) =>
     sortRows(wall, sort, copiesOf).map((r) => r.message);
 
-  it("keeps a tab's own order unless asked", () => {
-    expect(order("usual")).toEqual([1, 2, 3, 4]);
-  });
-
   it("orders by when the message was saved, with its number when the date is missing", () => {
     expect(order("newest")).toEqual([2, 1, 4, 3]);
     expect(order("oldest")).toEqual([3, 4, 1, 2]);
