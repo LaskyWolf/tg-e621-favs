@@ -1,5 +1,5 @@
 //! The zip downloads of the Twitter & Bluesky and the no-match lists, written while they are made.
-//! Port of backend/downloads.py. The HTTP layer calls `Selections` for `/api/zip-selection`, then `rows_for` and
+//! The HTTP layer calls `Selections` for `/api/zip-selection`, then `rows_for` and
 //! `write_zip` for `/twitter.zip` and `/no-match.zip`.
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write as _;

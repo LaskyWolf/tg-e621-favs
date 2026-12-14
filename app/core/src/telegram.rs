@@ -1,4 +1,4 @@
-//! Telegram through TDLib, Telegram's own client library: the port of what backend/ did with Telethon.
+//! Telegram through TDLib, Telegram's own client library.
 //!
 //! Ids. Telegram's chat ids are the same here as in Telethon: a user's number, `-group`, `-100channel`. Saved Messages
 //! is the chat with your own user number (the page and config.json say "me"; `me_chat()` gives the number).

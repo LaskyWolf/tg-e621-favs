@@ -23,6 +23,6 @@ Open the app and follow the welcome screen. Your keys and sessions stay on your 
 ## More
 
 - [Full guide](docs/guide.md): what each message type does, setup from source, rules, limits and privacy.
-- [Building the packages](desktop/README.md)
+- [Running from source and building the packages](app/README.md)
 
 The ASCII art in the banner is based on a [drawing by CoffeeSoda](https://x.com/CoffeeSoda/status/1136666580144787461).

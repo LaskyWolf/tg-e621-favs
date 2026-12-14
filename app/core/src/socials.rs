@@ -1,4 +1,4 @@
-//! The photos of posts on X (through FxTwitter) and Bluesky. Port of backend/socials.py.
+//! The photos of posts on X (through FxTwitter) and Bluesky.
 use std::net::IpAddr;
 
 use anyhow::{Result, anyhow, bail};

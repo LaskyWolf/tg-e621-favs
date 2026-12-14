@@ -1,4 +1,4 @@
-//! The pictures and videos the cards show (backend/picture_routes.py) and the zip downloads (backend/downloads.py).
+//! The pictures and videos the cards show and the zip downloads.
 use axum::Json;
 use axum::Router;
 use axum::body::{Body, Bytes};

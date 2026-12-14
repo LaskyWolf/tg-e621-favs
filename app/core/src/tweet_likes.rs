@@ -1,5 +1,5 @@
 //! Likes on the Bluesky posts and tweets a card found, the same check the e621 favorites get.
-//! Port of backend/tweet_likes.py. The rows and results.jsonl belong to the caller: what is kept goes through
+//! The rows and results.jsonl belong to the caller: what is kept goes through
 //! the `record` callbacks, and the X window that likes a tweet is opened by the caller too.
 use std::collections::HashMap;
 

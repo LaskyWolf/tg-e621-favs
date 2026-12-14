@@ -1,5 +1,5 @@
 //! The local web server of the page: the built web app, the welcome screen's steps (`Hub`), and the board's routes,
-//! which act on the `Live` of the chat being checked. Same paths, statuses and answers as backend/server.py.
+//! which act on the `Live` of the chat being checked.
 mod board;
 mod pictures;
 mod windows;

@@ -1,4 +1,4 @@
-//! Fur Affinity favorites, acting as a logged-in user. Port of backend/furaffinity.py.
+//! Fur Affinity favorites, acting as a logged-in user.
 //!
 //! Fur Affinity has no API: the program asks for its pages with the `a` and `b` login cookies. Reading those
 //! cookies (a browser's cookie file, or the program's own Fur Affinity window) and opening that window are

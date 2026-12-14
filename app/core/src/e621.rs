@@ -1,4 +1,4 @@
-//! The e621 account the favorites go to. Port of backend/e621.py.
+//! The e621 account the favorites go to.
 use std::collections::HashMap;
 use std::time::Duration;
 

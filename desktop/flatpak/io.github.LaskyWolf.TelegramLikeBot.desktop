@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Yiff 'Em All
-Comment=Find your Telegram pictures on e621 and favorite them
-Exec=telegram-like-bot
-Icon=io.github.LaskyWolf.TelegramLikeBot
-Categories=Network;
-Terminal=false
-StartupWMClass=TelegramLikeBot

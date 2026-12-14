@@ -1,5 +1,4 @@
 //! Searching an image on Fluffle and SauceNAO for its e621 post, or for the other sites that have it.
-//! Port of backend/searches.py.
 use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 

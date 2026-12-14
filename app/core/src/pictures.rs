@@ -1,5 +1,5 @@
 //! The pictures of Telegram messages: shrinking them, their looks, video frames, the copies kept of them, and
-//! the e621 preview links already asked for. Port of backend/pictures.py. Reading a picture out of a Telegram
+//! the e621 preview links already asked for. Reading a picture out of a Telegram
 //! message is Telegram's side; this takes bytes and file paths.
 use std::collections::HashMap;
 use std::io::{Cursor, ErrorKind, Write};

@@ -1,5 +1,4 @@
 //! Likes on Bluesky, with the account's handle and an app password (Bluesky: Settings > Privacy and security).
-//! Port of backend/bluesky.py.
 use anyhow::{Result, anyhow};
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};

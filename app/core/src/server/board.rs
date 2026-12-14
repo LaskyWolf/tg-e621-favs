@@ -1,4 +1,4 @@
-//! The board's buttons: starting and stopping jobs, and the choices made on each card (backend/board_routes.py).
+//! The board's buttons: starting and stopping jobs, and the choices made on each card.
 //! Each route checks what the page sent and calls the `Live` method of the same name.
 use axum::Json;
 use axum::Router;
