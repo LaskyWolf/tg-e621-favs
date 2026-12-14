@@ -353,12 +353,17 @@ impl Env {
     }
 
     pub fn services(&self) -> Arc<Services> {
+        self.services_with_sauce(None)
+    }
+
+    /// The services, with SauceNAO searching under `sauce_key` when given.
+    pub fn services_with_sauce(&self, sauce_key: Option<&str>) -> Arc<Services> {
         let http = reqwest::Client::new();
         let hosts = crate::socials::Hosts { fxtwitter: self.fx.uri(), ..Default::default() };
         Arc::new(Services {
             socials: Socials::with_hosts(http.clone(), hosts),
             fluffle: Fluffle::with(&self.fluffle.uri(), vec![Duration::ZERO], vec![Duration::ZERO; 3]),
-            sauce: SauceNAO::with(None, &self.sauce.uri(), Duration::ZERO, Duration::ZERO, vec![]),
+            sauce: SauceNAO::with(sauce_key, &self.sauce.uri(), Duration::ZERO, Duration::ZERO, vec![]),
             e621: E621Account::with_base(http.clone(), &self.e621.uri(), "fake-user", "fake-key", Duration::ZERO, vec![Duration::ZERO; 3]),
             telegram: Arc::new(Arc::clone(&self.telegram)) as Arc<dyn Telegram>,
             thumbs: Arc::new(Mutex::new(Limited::new(100))),

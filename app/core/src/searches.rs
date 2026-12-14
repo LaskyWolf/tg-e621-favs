@@ -360,13 +360,16 @@ impl Fluffle {
 
 /// (match or None, closest candidate or None, other sites that have the image, best first).
 ///
-/// SauceNAO only searches images without a trusted Fluffle match; a trusted SauceNAO match wins over an
-/// untrusted Fluffle one.
-pub async fn find_post(http: &Client, fluffle: &Fluffle, sauce: &SauceNAO, png: &[u8]) -> Result<Found> {
+/// SauceNAO only searches images without a trusted Fluffle match, and only when given: its searches are few a day.
+/// A trusted SauceNAO match wins over an untrusted Fluffle one.
+pub async fn find_post(http: &Client, fluffle: &Fluffle, sauce: Option<&SauceNAO>, png: &[u8]) -> Result<Found> {
     let (found, closest, elsewhere) = fluffle.search(http, png).await?;
     if found.as_ref().is_some_and(|found| found.trusted) {
         return Ok((found, None, vec![]));
     }
+    let Some(sauce) = sauce else {
+        return Ok(if found.is_some() { (found, None, vec![]) } else { (None, closest, elsewhere) });
+    };
     let (sauce_found, sauce_closest, sauce_tweets) = sauce.search(http, png).await?;
     if sauce_found.is_some() || found.is_some() {
         return Ok((sauce_found.or(found), None, vec![]));
@@ -585,13 +588,13 @@ mod tests {
         Mock::given(path("/")).respond_with(ResponseTemplate::new(200).set_body_json(fluffle_body("unlikely", 0.4))).mount(&fluffle_server).await;
         Mock::given(path("/")).respond_with(ResponseTemplate::new(200).set_body_json(sauce("96", json!({"e621_id": 9})))).mount(&sauce_server).await;
         let http = Client::new();
-        let (found, closest, _) = find_post(&http, &fluffle_at(&fluffle_server), &fast_sauce(&sauce_server, "k"), b"png").await.unwrap();
+        let (found, closest, _) = find_post(&http, &fluffle_at(&fluffle_server), Some(&fast_sauce(&sauce_server, "k")), b"png").await.unwrap();
         assert_eq!((found.unwrap().post, closest), ("9".into(), None));
 
         // A trusted Fluffle match is not searched again on SauceNAO.
         let trusted = MockServer::start().await;
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(fluffle_body("exact", 0.95))).mount(&trusted).await;
-        let (found, _, _) = find_post(&http, &fluffle_at(&trusted), &fast_sauce(&sauce_server, "k"), b"png").await.unwrap();
+        let (found, _, _) = find_post(&http, &fluffle_at(&trusted), Some(&fast_sauce(&sauce_server, "k")), b"png").await.unwrap();
         assert_eq!(found.unwrap().post, "7");
         assert_eq!(sauce_server.received_requests().await.unwrap().len(), 1);
     }
@@ -604,7 +607,7 @@ mod tests {
                                       row("https://www.furaffinity.net/view/1/", "probable", 0.7, "Fur Affinity")]});
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(&fluffle_server).await;
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(sauce("50", json!({})))).mount(&sauce_server).await;
-        let (found, closest, elsewhere) = find_post(&Client::new(), &fluffle_at(&fluffle_server), &fast_sauce(&sauce_server, "k"), b"png").await.unwrap();
+        let (found, closest, elsewhere) = find_post(&Client::new(), &fluffle_at(&fluffle_server), Some(&fast_sauce(&sauce_server, "k")), b"png").await.unwrap();
         assert_eq!((found, closest.unwrap().post, elsewhere.len()), (None, "3".into(), 1));
     }
 }

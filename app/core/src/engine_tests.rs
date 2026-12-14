@@ -234,6 +234,21 @@ async fn a_video_is_searched_by_its_preview_and_a_check_keeps_the_look_and_file_
 }
 
 #[tokio::test]
+async fn a_video_spends_one_saucenao_search_not_two() {
+    use wiremock::{Mock, ResponseTemplate};
+    use wiremock::matchers::method;
+    let env = Env::new().await;
+    env.telegram.add(video(1));
+    Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({"header": {"long_remaining": 99, "short_remaining": 5}, "results": []})))
+        .mount(&env.sauce).await;
+    let mut check = env.check(env.options(), &notices());
+    check.services = env.services_with_sauce(Some("k"));
+    env.run(check, &[1]).await.unwrap();
+    assert_eq!(env.sauce.received_requests().await.unwrap().len(), 1, "the preview goes to Fluffle only");
+    assert_eq!(env.card(1)["outcome"], "no_match");
+}
+
+#[tokio::test]
 async fn searches_never_run_above_the_worker_count() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use wiremock::{Mock, ResponseTemplate};

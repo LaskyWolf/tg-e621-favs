@@ -309,7 +309,8 @@ impl<'a> Lookup<'a> {
             self.search(still, true).await?;
             return Ok(());
         }
-        if self.search(still, false).await? {
+        // SauceNAO's daily searches go to one picture of a video, not two: the preview only goes to Fluffle.
+        if self.search_with(still, false, false).await? {
             return Ok(());
         }
         // The preview is often a title card or a blurred first frame; the middle of the video is likelier
@@ -323,8 +324,8 @@ impl<'a> Lookup<'a> {
                 self.search(&frame, true).await?;
             }
             None => {
-                self.missed += 1;
                 self.notes.push("the video itself could not be searched (too big, or ffmpeg is missing)".into());
+                self.search(still, true).await?;
             }
         }
         Ok(())
@@ -332,8 +333,14 @@ impl<'a> Lookup<'a> {
 
     /// Searches one image; true when it led to a match. A miss is only counted when it is the `last` try.
     async fn search(&mut self, image: &[u8], last: bool) -> Result<bool> {
+        self.search_with(image, last, true).await
+    }
+
+    /// `sauce`: whether SauceNAO may search it too when Fluffle has no trusted match.
+    async fn search_with(&mut self, image: &[u8], last: bool, sauce: bool) -> Result<bool> {
         let small = pictures::preview_later(image.to_vec(), PREVIEW_SIDE, Kind::Png).await?;
-        let (found, near, elsewhere) = searches::find_post(&self.services.http, &self.services.fluffle, &self.services.sauce, &small).await?;
+        let sauce = sauce.then_some(&self.services.sauce);
+        let (found, near, elsewhere) = searches::find_post(&self.services.http, &self.services.fluffle, sauce, &small).await?;
         if let Some(found) = found {
             self.matches.push(found);
             return Ok(true);
