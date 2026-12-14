@@ -373,18 +373,23 @@ impl Live {
             .board()
             .rows
             .iter()
-            .filter(|(_, row)| row.outcome == crate::types::Outcome::NoMatch && !row.matches.iter().any(|found| found.wrong == Some(true)))
+            // Failures too: one that failed here is not returned to by a run, which only goes on from its position.
+            .filter(|(_, row)| matches!(row.outcome, crate::types::Outcome::NoMatch | crate::types::Outcome::Failed))
+            .filter(|(_, row)| !row.matches.iter().any(|found| found.wrong == Some(true)))
             .map(|(message, row)| (*message, !row.notes.iter().any(|note| note.contains("not on e621"))))
             .collect();
         // Misses another site has are the likeliest to move, for example to the Twitter & Bluesky list.
         misses.sort_by_key(|(_, other_site_first)| *other_site_first);
         let misses: Vec<i64> = misses.into_iter().map(|(message, _)| message).collect();
         let gone = Arc::new(AtomicUsize::new(0));
+        let counter = self.counter();
+        counter.set(Some(misses.len() as i64), Some(0));
+        let counter_each = Arc::clone(&counter);
         let items = {
-            let (live, gone) = (Arc::clone(self), Arc::clone(&gone));
+            let (live, gone, counted) = (Arc::clone(self), Arc::clone(&gone), Arc::clone(&counter));
             let ids = misses.clone();
             stream::unfold(0usize, move |from| {
-                let (live, gone, ids) = (Arc::clone(&live), Arc::clone(&gone), ids.clone());
+                let (live, gone, ids, counted) = (Arc::clone(&live), Arc::clone(&gone), ids.clone(), Arc::clone(&counted));
                 async move {
                     if from >= ids.len() {
                         return None;
@@ -398,6 +403,7 @@ impl Live {
                                 Some(message) => Some(Ok(Item::Chat(message))),
                                 None => {
                                     gone.fetch_add(1, Ordering::SeqCst);
+                                    counted.add_done(1); // nothing left to search: done for the bar
                                     None
                                 }
                             })
@@ -408,6 +414,7 @@ impl Live {
                 }
             })
             .flatten()
+            .inspect(move |_| counter_each.add_done(1))
             .boxed()
         };
         let work = self.check(items, None, Some(self.folder.position.clone()), false, None, true);

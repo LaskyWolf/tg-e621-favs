@@ -122,6 +122,26 @@ async fn misses_are_checked_again_and_deleted_ones_left_out() {
     assert_eq!(env.position().as_deref(), Some("4"));
 }
 
+#[tokio::test]
+async fn check_again_also_retries_failures_and_counts_its_progress() {
+    let env = chat(4).await;
+    env.live().run(&Arc::new(Counter::default()), &CancellationToken::new()).await;
+    // A message that failed during a check of the misses: no run goes back to it.
+    let path = env.dir.path().join("results.jsonl");
+    let lines: Vec<String> = env.results().into_iter().map(|mut line| {
+        if line["message"] == 4 && line.get("outcome").is_some() {
+            line["outcome"] = json!("failed");
+        }
+        line.to_string()
+    }).collect();
+    std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    let live = env.live();
+    live.recheck(&CancellationToken::new()).await;
+    assert_eq!(last_notice(&live), "Checked 4 misses again.");
+    let state = live.state(0);
+    assert_eq!((state.total, state.done), (Some(4), Some(4)));
+}
+
 #[test]
 fn check_again_says_how_many_it_searched_and_how_many_were_gone() {
     assert_eq!(rechecked(1, 0), "Checked 1 miss again.");
