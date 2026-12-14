@@ -1,0 +1,13 @@
+[package]
+name = "core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
+
+[build-dependencies]
+tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

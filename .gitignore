@@ -27,3 +27,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/build/
 desktop/.flatpak-builder/
+app/target/
+app/tdlib
+app/.tdlib-build/
