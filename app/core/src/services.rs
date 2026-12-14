@@ -6,6 +6,12 @@ pub const RETRY_WAITS: [Duration; 3] = [Duration::from_secs(2), Duration::from_s
 pub const TEMPORARY: [u16; 4] = [500, 502, 503, 504];
 pub const MAX_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 
+/// The client every web service is asked with. Fluffle refuses a request without a User-Agent (400), and a stuck
+/// answer gives up after a minute.
+pub fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder().user_agent("tg-e621-favs/1.0").timeout(Duration::from_secs(60)).build()
+}
+
 /// A service keeps refusing requests, so later messages would fail too and the run stops.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -91,7 +97,7 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use wiremock::matchers::any;
+    use wiremock::matchers::{any, header};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const NO_WAIT: [Duration; 3] = [Duration::ZERO; 3];
@@ -174,5 +180,14 @@ mod tests {
         assert_eq!((answer.is_err(), tries), (true, 1));
         let (answer, tries, _) = ask(&url, true).await;
         assert_eq!((answer.is_err(), tries), (true, 4));
+    }
+
+    #[tokio::test]
+    async fn every_request_names_the_program_because_fluffle_refuses_one_without() {
+        let server = MockServer::start().await;
+        Mock::given(header("user-agent", "tg-e621-favs/1.0")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        Mock::given(any()).respond_with(ResponseTemplate::new(400)).mount(&server).await;
+        let answer = http_client().unwrap().get(server.uri()).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
     }
 }

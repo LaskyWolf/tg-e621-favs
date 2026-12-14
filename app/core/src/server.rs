@@ -71,7 +71,7 @@ pub async fn serve<B: Browsers>(
 ) -> anyhow::Result<()> {
     let port = listener.local_addr()?.port();
     let windows = Arc::new(windows::Shell(browsers));
-    let hub = Arc::new(Hub::new(data_dir.clone(), reqwest::Client::new(), hub::tdlib(data_dir), windows, Arc::new(open_in_browser)));
+    let hub = Arc::new(Hub::new(data_dir.clone(), crate::services::http_client()?, hub::tdlib(data_dir), windows, Arc::new(open_in_browser)));
     hub.load().await;
     let app = router(App::new(Arc::clone(&hub), &random_token()?, port, web_dist));
     let served = axum::serve(listener, app).with_graceful_shutdown(async {
