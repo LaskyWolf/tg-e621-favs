@@ -1,0 +1,38 @@
+# Packs the Linux build of the Rust app (input/, made by the linux job of .github/workflows/rust.yml) without rebuilding it.
+# The binary is built on an older glibc than this runtime's, so it runs here; libtdjson needs the runtime's libssl.so.3.
+app-id: io.github.LaskyWolf.TelegramLikeBot
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: yiff-shell
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  # read-only: the rail and toolbar follow the KDE color scheme
+  - --filesystem=xdg-config/kdeglobals:ro
+modules:
+  - name: yiff-em-all
+    buildsystem: simple
+    build-commands:
+      # The .deb holds bin/yiff-shell and lib/<product name>/, where Tauri looks for web-dist next to ../bin.
+      - ar -x yiff-shell.deb
+      - tar -xf data.tar.gz
+      - mkdir -p /app/bin /app/lib
+      - cp -a usr/bin/. /app/bin/
+      - cp -a usr/lib/. /app/lib/
+      - install -Dm755 libtdjson.so.* -t /app/lib
+      - install -Dm644 io.github.LaskyWolf.TelegramLikeBot.desktop -t /app/share/applications
+      - install -Dm644 io.github.LaskyWolf.TelegramLikeBot.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/io.github.LaskyWolf.TelegramLikeBot.png
+    sources:
+      - type: dir
+        path: input
+      - type: file
+        path: io.github.LaskyWolf.TelegramLikeBot.desktop
+      - type: file
+        path: io.github.LaskyWolf.TelegramLikeBot.metainfo.xml
+      - type: file
+        path: ../shell/icons/icon.png

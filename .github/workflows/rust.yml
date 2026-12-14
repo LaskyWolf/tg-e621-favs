@@ -1,0 +1,192 @@
+# Checks and packages the Rust + Tauri app in app/: tests, then a Linux AppImage, a Linux Flatpak and a Windows installer.
+# It only uploads the files as workflow artifacts: nothing is published, no tag or release is made and no secrets are used.
+# TDLib takes about an hour to build, so each system keeps it in a cache keyed on the TDLib commit in build-tdlib.sh.
+# Actions are pinned to an exact commit, with its version beside it.
+name: Rust app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust]
+    paths: ["app/**", "web/**", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["app/**", "web/**", ".github/workflows/rust.yml"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI: "@tauri-apps/cli@2.13.1"  # the same minor as the tauri crate in app/Cargo.lock
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build tools, Tauri's Linux libraries, and ffmpeg for the test with a real video
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gperf zlib1g-dev libssl-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libxdo-dev libayatana-appindicator3-dev librsvg2-dev ffmpeg
+      - id: tdlib
+        name: TDLib commit
+        run: echo "commit=$(sed -n 's/^TDLIB_COMMIT=//p' app/tools/build-tdlib.sh)" >> "$GITHUB_OUTPUT"
+      - id: tdlib-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/tdlib
+          key: tdlib-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.tdlib.outputs.commit }}
+      - name: TDLib
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: app/tools/build-tdlib.sh
+      # Saved now, not at the end, so a failing test does not throw the hour of building away.
+      - if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/tdlib
+          key: ${{ steps.tdlib-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      # The shell bundles web/dist, so the page is built before cargo looks at it.
+      - name: Page
+        run: npm ci && npm test && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: app
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        working-directory: app
+      # tdlib-rs is vendored code; its own tests need a Telegram account.
+      - run: cargo test --workspace --exclude tdlib-rs --locked
+        working-directory: app
+
+  linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Build tools and Tauri's Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake gperf zlib1g-dev libssl-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libxdo-dev libayatana-appindicator3-dev librsvg2-dev file patchelf
+      - id: tdlib
+        name: TDLib commit
+        run: echo "commit=$(sed -n 's/^TDLIB_COMMIT=//p' app/tools/build-tdlib.sh)" >> "$GITHUB_OUTPUT"
+      - id: tdlib-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/tdlib
+          key: tdlib-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.tdlib.outputs.commit }}
+      - name: TDLib
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        run: app/tools/build-tdlib.sh
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      - name: Page
+        run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: app
+      # The .deb is not published: the Flatpak job unpacks it, because it has the layout Tauri looks for resources in.
+      - name: AppImage and .deb
+        run: npx --yes "$TAURI_CLI" build --ci --bundles appimage,deb
+        working-directory: app/shell
+      - name: Name the files
+        run: |
+          mkdir -p dist
+          mv app/target/release/bundle/appimage/*.AppImage dist/TelegramLikeBot.AppImage
+          mv app/target/release/bundle/deb/*.deb dist/yiff-shell.deb
+          cp app/tdlib/lib/libtdjson.so.* dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: TelegramLikeBot.AppImage
+          path: dist/TelegramLikeBot.AppImage
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: flatpak-input
+          path: |
+            dist/yiff-shell.deb
+            dist/libtdjson.so.*
+          if-no-files-found: error
+          retention-days: 1
+
+  flatpak:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: flatpak-input
+          path: app/flatpak/input
+      - name: Flatpak tools and runtime
+        run: |
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Flatpak
+        run: app/flatpak/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: TelegramLikeBot.flatpak
+          path: app/flatpak/dist/TelegramLikeBot.flatpak
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: tdlib
+        name: TDLib commit
+        shell: bash
+        run: echo "commit=$(sed -n 's/^TDLIB_COMMIT=//p' app/tools/build-tdlib.sh)" >> "$GITHUB_OUTPUT"
+      - id: tdlib-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/tdlib
+          key: tdlib-${{ runner.os }}-${{ env.ImageOS }}-${{ steps.tdlib.outputs.commit }}
+      - name: TDLib
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: app/tools/build-tdlib.ps1
+      - if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: app/tdlib
+          key: ${{ steps.tdlib-cache.outputs.cache-primary-key }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+      - name: Page
+        run: npm ci && npm run build
+        working-directory: web
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          workspaces: app
+      # tdjson.dll goes next to the program, where Windows looks for it.
+      - name: Installer
+        shell: bash
+        run: |
+          npx --yes "$TAURI_CLI" build --ci --bundles nsis \
+            --config '{"bundle":{"resources":{"../tdlib/bin/tdjson.dll":"tdjson.dll"}}}'
+        working-directory: app/shell
+      - name: Name the file
+        shell: bash
+        run: |
+          mkdir -p dist
+          mv app/target/release/bundle/nsis/*-setup.exe dist/TelegramLikeBot-Setup.exe
+          sha256sum dist/TelegramLikeBot-Setup.exe
+      # The updater checks the installer against the SHA-256 that GitHub shows for each release file, so no checksum file is needed.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: TelegramLikeBot-Setup.exe
+          path: dist/TelegramLikeBot-Setup.exe
+          if-no-files-found: error

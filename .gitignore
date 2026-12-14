@@ -30,3 +30,7 @@ desktop/.flatpak-builder/
 app/target/
 app/tdlib
 app/.tdlib-build/
+app/flatpak/input/
+app/flatpak/build/
+app/flatpak/dist/
+app/flatpak/.flatpak-builder/
