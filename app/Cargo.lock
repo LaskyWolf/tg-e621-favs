@@ -5708,7 +5708,7 @@ dependencies = [
 
 [[package]]
 name = "yiff-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5739,7 +5739,7 @@ dependencies = [
 
 [[package]]
 name = "yiff-shell"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
