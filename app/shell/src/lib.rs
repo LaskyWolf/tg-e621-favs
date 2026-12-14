@@ -38,7 +38,9 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // The plugin's own link script would catch target="_blank" clicks and ask for an IPC permission the page
+        // doesn't have, so the click was dropped. Without it, WebKit's new-window request reaches `open_outside`.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .manage(locked::Reports::default())
         .manage(DataDir(data.clone()))
         .manage(Running::default())
@@ -132,9 +134,13 @@ async fn start(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
-    if urls::opens_externally(url)
-        && let Err(error) = app.opener().open_url(url.as_str(), None::<&str>)
-    {
-        eprintln!("[developer] Could not open {} in the browser: {error}", url.host_str().unwrap_or("a link"));
+    let host = url.host_str().unwrap_or("a link");
+    if !urls::opens_externally(url) {
+        eprintln!("[developer] A link to {host} was not opened: only https links go to the browser.");
+        return;
+    }
+    eprintln!("[developer] Opening a link to {host} in the browser.");
+    if let Err(error) = app.opener().open_url(url.as_str(), None::<&str>) {
+        eprintln!("[developer] Could not open {host} in the browser: {error}");
     }
 }
