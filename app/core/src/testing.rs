@@ -187,14 +187,15 @@ impl Telegram for Arc<Fake> {
         Ok(ids.iter().map(|id| all.get(id).cloned()).collect())
     }
 
-    async fn message_count(&self, _chat: i64, filter: Filter) -> ChatResult<i64> {
+    async fn message_count(&self, _chat: i64, filter: Option<Filter>) -> ChatResult<i64> {
         if self.fail_count.load(Ordering::SeqCst) {
             return Err(Fake::lost());
         }
         let all = lock(&self.messages);
         Ok(all.values().filter(|message| match filter {
-            Filter::Video => message.kind == Kind::Video,
-            Filter::Gif => message.kind == Kind::Gif,
+            None => true,
+            Some(Filter::Video) => message.kind == Kind::Video,
+            Some(Filter::Gif) => message.kind == Kind::Gif,
         }).count() as i64)
     }
 

@@ -15,7 +15,7 @@ pub type Result<T> = std::result::Result<T, telegram::Error>;
 /// Messages still to read, in the order they come.
 #[async_trait]
 pub trait Pages: Send {
-    /// How many messages the list holds, known at once so a progress bar can start.
+    /// How many messages the list holds when known at once (videos, GIFs); 0 for a chat read forward.
     fn total(&self) -> usize;
     /// The next messages; empty once all were read.
     async fn next_page(&mut self) -> Result<Vec<Message>>;
@@ -25,8 +25,8 @@ pub trait Pages: Send {
 pub trait Telegram: Send + Sync {
     /// The messages with these numbers, in the order asked; None for one Telegram no longer has.
     async fn messages(&self, chat: i64, ids: &[i64]) -> Result<Vec<Option<Message>>>;
-    /// How many messages of the chat match `filter`. TDLib counts only by kind, never the whole chat.
-    async fn message_count(&self, chat: i64, filter: Filter) -> Result<i64>;
+    /// How many messages the chat holds, or how many match `filter`.
+    async fn message_count(&self, chat: i64, filter: Option<Filter>) -> Result<i64>;
     /// The messages with a number above `min_id` (0: all), oldest first.
     async fn history(&self, chat: i64, min_id: i64) -> Result<Box<dyn Pages>>;
     /// The videos or GIFs of the chat, newest first.
@@ -77,7 +77,7 @@ impl Telegram for Arc<TelegramClient> {
         TelegramClient::messages(self, chat, ids).await
     }
 
-    async fn message_count(&self, chat: i64, filter: Filter) -> Result<i64> {
+    async fn message_count(&self, chat: i64, filter: Option<Filter>) -> Result<i64> {
         TelegramClient::message_count(self, chat, filter).await
     }
 

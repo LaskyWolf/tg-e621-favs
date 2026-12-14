@@ -222,12 +222,18 @@ async fn a_wait_telegram_asks_for_is_slept_through_but_a_long_one_is_not() {
 
 fn history_script(missing: &'static [i64]) -> impl Fn(&Value, &broadcast::Sender<Value>) -> Result<Value> + Send + Sync + Clone {
     move |request, updates| match request["@type"].as_str() {
+        // As TDLib: newest first, from the first message at or below `from` (0: the newest), moved newer by a negative
+        // offset. Gone messages are simply not there.
         Some("getChatHistory") => {
-            let (from, limit) = (request["from_message_id"].as_i64().unwrap(), request["limit"].as_u64().unwrap() as usize);
-            // Like TDLib with offset 0, a page starts at `from` itself.
-            let newest = if from == 0 { 250 } else { from >> 20 };
-            let page: Vec<Value> = (1..=newest).rev().take(limit).map(text_message).collect();
+            let (from, offset, limit) = (request["from_message_id"].as_i64().unwrap(), request["offset"].as_i64().unwrap(), request["limit"].as_i64().unwrap());
+            let newest_first: Vec<i64> = (1..=250).rev().filter(|id| !missing.contains(id)).collect();
+            let at = if from == 0 { 0 } else { newest_first.iter().position(|id| id << 20 <= from).unwrap_or(newest_first.len()) as i64 };
+            let start = (at + offset).max(0) as usize;
+            let page: Vec<Value> = newest_first.iter().skip(start).take(limit as usize).map(|id| text_message(*id)).collect();
             Ok(json!({"@type": "messages", "total_count": page.len(), "messages": page}))
+        }
+        Some("searchChatMessages") if request["filter"].is_null() => {
+            Ok(json!({"@type": "foundChatMessages", "total_count": 250 - missing.len(), "messages": [text_message(250)], "next_from_message_id": 0}))
         }
         Some("getMessages") => {
             let wanted = request["message_ids"].as_array().unwrap();
@@ -239,18 +245,28 @@ fn history_script(missing: &'static [i64]) -> impl Fn(&Value, &broadcast::Sender
     }
 }
 
+async fn read_all(history: &mut History, client: &TelegramClient) -> Vec<i64> {
+    let mut ids = Vec::new();
+    loop {
+        let page = history.next_page(client).await.unwrap();
+        if page.is_empty() {
+            return ids;
+        }
+        ids.extend(page.iter().map(|message| message.id));
+    }
+}
+
 #[tokio::test]
-async fn history_reads_the_messages_after_min_id_oldest_first_in_pages() {
+async fn history_reads_forward_from_min_id_oldest_first_without_listing_first() {
     let rig = Rig::new(READY, READY, history_script(&[120])).await;
     let mut history = rig.client.history(CHAT, 100).await.unwrap();
-    assert_eq!((history.total(), history.remaining()), (150, 150));
+    assert!(rig.requests("getChatHistory").is_empty(), "nothing is read before the first page");
     let first = history.next_page(&rig.client).await.unwrap();
-    // 100 numbers asked, and 120 is gone: 99 come back, oldest first, plain numbers, nothing at or below min_id
+    // 99 newer asked from 100, and 120 is gone: 101 to 200, oldest first, plain numbers, nothing at or below min_id
     let ids: Vec<i64> = first.iter().map(|message| message.id).collect();
     assert_eq!((ids.first(), ids.last(), ids.len()), (Some(&101), Some(&200), 99));
     assert!(!ids.contains(&120) && ids.windows(2).all(|pair| pair[0] < pair[1]));
-    let second = history.next_page(&rig.client).await.unwrap();
-    assert_eq!((second.first().map(|m| m.id), second.last().map(|m| m.id)), (Some(201), Some(250)));
+    assert_eq!(read_all(&mut history, &rig.client).await, (201..=250).collect::<Vec<_>>());
     assert!(history.next_page(&rig.client).await.unwrap().is_empty());
     assert_eq!(first[0].text, "m101");
     assert_eq!(first[0].iso_date().as_deref(), Some("2023-11-14T22:13:20+00:00"));
@@ -259,8 +275,32 @@ async fn history_reads_the_messages_after_min_id_oldest_first_in_pages() {
 #[tokio::test]
 async fn history_from_the_start_and_of_an_up_to_date_position() {
     let rig = Rig::new(READY, READY, history_script(&[])).await;
-    assert_eq!(rig.client.history(CHAT, 0).await.unwrap().total(), 250);
-    assert_eq!(rig.client.history(CHAT, 250).await.unwrap().total(), 0);
+    assert_eq!(read_all(&mut rig.client.history(CHAT, 0).await.unwrap(), &rig.client).await, (1..=250).collect::<Vec<_>>());
+    assert!(read_all(&mut rig.client.history(CHAT, 250).await.unwrap(), &rig.client).await.is_empty());
+}
+
+#[tokio::test]
+async fn the_whole_chat_is_counted_by_an_empty_search() {
+    let rig = Rig::new(READY, READY, history_script(&[5])).await;
+    assert_eq!(rig.client.message_count(CHAT, None).await.unwrap(), 249);
+    assert!(rig.requests("getChatMessageCount").is_empty());
+}
+
+#[tokio::test]
+async fn an_empty_answer_while_tdlib_loads_does_not_end_the_reading() {
+    let empties = Arc::new(AtomicUsize::new(0));
+    let script = history_script(&[]);
+    let rig = Rig::new(READY, READY, {
+        let empties = Arc::clone(&empties);
+        move |request: &Value, updates: &broadcast::Sender<Value>| {
+            if request["@type"] == "getChatHistory" && empties.fetch_add(1, Ordering::SeqCst) < 2 {
+                return Ok(json!({"@type": "messages", "total_count": 0, "messages": []}));
+            }
+            script(request, updates)
+        }
+    })
+    .await;
+    assert_eq!(read_all(&mut rig.client.history(CHAT, 200).await.unwrap(), &rig.client).await, (201..=250).collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -284,9 +324,9 @@ async fn filtered_listing_pages_until_telegram_has_no_more() {
     })
     .await;
     let videos = rig.client.history_of(CHAT, Filter::Video).await.unwrap();
-    assert_eq!((videos.ids.clone(), videos.total()), (vec![9, 8, 7], 3));
+    assert_eq!(videos.total(), 3);
     assert_eq!(rig.requests("searchChatMessages")[0]["filter"]["@type"], "searchMessagesFilterVideo");
-    assert_eq!(rig.client.message_count(CHAT, Filter::Gif).await.unwrap(), 3);
+    assert_eq!(rig.client.message_count(CHAT, Some(Filter::Gif)).await.unwrap(), 3);
     assert_eq!(rig.requests("getChatMessageCount")[0]["filter"]["@type"], "searchMessagesFilterAnimation");
 }
 

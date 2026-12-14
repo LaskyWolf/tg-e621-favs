@@ -11,6 +11,7 @@ use futures_util::StreamExt;
 use futures_util::stream::{self, BoxStream};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::bluesky;
 use crate::chat::{self, Pages};
@@ -239,20 +240,41 @@ impl Live {
         tokio::join!(chat_job, site_jobs);
     }
 
-    /// The messages still to check, after the saved position. TDLib gives no count of the whole chat, and listing a
-    /// big chat takes minutes, so progress counts against these only.
+    /// The chat's message count, at once. Returns the saved position.
     pub async fn refresh_progress(&self, counter: &Counter) -> Result<i64> {
         let position = storage::read_position(&self.folder.position)?;
-        let newer = self.telegram.history(self.chat, position).await?.total() as i64;
-        counter.set(Some(newer), Some(0));
+        let total = self.telegram.message_count(self.chat, None).await?;
+        counter.set(Some(total), None);
         Ok(position)
+    }
+
+    /// Adds to `done` the messages up to the saved position: the count less those after it. TDLib cannot count
+    /// these, so the ones after it are read forward, which takes minutes for a big backlog: callers run it beside
+    /// their work, which adds its own progress to the same counter.
+    async fn count_finished(&self, counter: &Counter, position: i64) -> Result<()> {
+        let Some(total) = counter.total().filter(|_| position > 0) else {
+            counter.add_done(0);
+            return Ok(());
+        };
+        let mut pages = self.telegram.history(self.chat, position).await?;
+        let mut newer = 0;
+        loop {
+            let page = pages.next_page().await?;
+            if page.is_empty() {
+                break;
+            }
+            newer += page.len() as i64;
+        }
+        counter.add_done((total - newer).max(0));
+        Ok(())
     }
 
     /// Reads where the chat stands, as opening it does, and starts the upkeep of old cards beside the page.
     pub async fn open(self: &Arc<Self>) -> Result<()> {
-        // Counting lists every message after the saved position: minutes for a big backlog, so it runs beside the page.
-        let (live, counter) = (Arc::clone(self), self.counter());
-        self.later("Counting the messages to check", async move { live.refresh_progress(&counter).await.map(drop) });
+        let counter = self.counter();
+        let position = self.refresh_progress(&counter).await?;
+        let live = Arc::clone(self);
+        self.later("Counting the messages to check", async move { live.count_finished(&counter, position).await });
         let live = Arc::clone(self);
         let marked = self.gifs_marked();
         self.later("Looking at the older cards", async move {
@@ -311,6 +333,13 @@ impl Live {
     pub(crate) async fn run(self: &Arc<Self>, counter: &Arc<Counter>, cancel: &CancellationToken) -> bool {
         let work = async {
             let position = self.refresh_progress(counter).await?;
+            let (live, counted) = (Arc::clone(self), Arc::clone(counter));
+            // Dropped with the run, so a stop also stops the count.
+            let _count = AbortOnDropHandle::new(tokio::spawn(async move {
+                if let Err(error) = live.count_finished(&counted, position).await {
+                    eprintln!("[developer] The messages before the saved position could not be counted: {error:#}");
+                }
+            }));
             let pages = self.telegram.history(self.chat, position).await?;
             let counted = Arc::clone(counter);
             let items = items_of(pages, move |message| {
@@ -325,6 +354,7 @@ impl Live {
                 false
             }
             Some(Ok(_)) => {
+                counter.set(counter.total(), counter.total()); // the count may still be going
                 self.notice("Run finished.");
                 true
             }
@@ -428,7 +458,7 @@ impl Live {
             // The progress bar counts videos for this job, so a long check shows it is moving.
             let mut total = 0;
             for kind in [Filter::Video, Filter::Gif] {
-                total += self.telegram.message_count(self.chat, kind).await?;
+                total += self.telegram.message_count(self.chat, Some(kind)).await?;
             }
             counter.set(Some(total), Some(0));
             let mut parts = vec![];

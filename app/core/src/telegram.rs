@@ -82,34 +82,68 @@ impl Filter {
     }
 }
 
-/// Message numbers still to read, in the order they come. `total()` is known at once, so a progress bar can start.
-pub struct History {
-    chat_id: i64,
-    ids: Vec<i64>,
-    next: usize,
+/// Messages of a chat still to read.
+pub enum History {
+    /// Numbers listed up front, read in batches (videos, GIFs).
+    Listed { chat_id: i64, ids: Vec<i64>, next: usize },
+    /// Read forward a page at a time from `after`, a TDLib number, as Telegram adds them: nothing is listed first, so
+    /// checking starts at once however many messages wait.
+    Forward { chat_id: i64, after: i64, ended: bool },
 }
 
+/// Empty pages in a row before a forward read ends: TDLib may answer short while it loads from the server.
+const EMPTY_PAGES: usize = 3;
+
 impl History {
+    /// How many messages the list holds; 0 when read forward, where it is not known in advance.
     pub fn total(&self) -> usize {
-        self.ids.len()
+        match self {
+            History::Listed { ids, .. } => ids.len(),
+            History::Forward { .. } => 0,
+        }
     }
 
-    pub fn remaining(&self) -> usize {
-        self.ids.len() - self.next
-    }
-
-    /// The next messages (at most 100); empty once all were read. Messages deleted since the list was made are skipped.
+    /// The next messages (at most 100), oldest first when read forward; empty once all were read. Messages deleted
+    /// since the list was made are skipped.
     pub async fn next_page(&mut self, client: &TelegramClient) -> Result<Vec<Message>> {
-        while self.next < self.ids.len() {
-            let end = (self.next + PAGE).min(self.ids.len());
-            let page = client.messages(self.chat_id, &self.ids[self.next..end]).await?;
-            self.next = end;
-            let page: Vec<Message> = page.into_iter().flatten().collect();
-            if !page.is_empty() {
-                return Ok(page);
+        match self {
+            History::Listed { chat_id, ids, next } => {
+                while *next < ids.len() {
+                    let end = (*next + PAGE).min(ids.len());
+                    let page = client.messages(*chat_id, &ids[*next..end]).await?;
+                    *next = end;
+                    let page: Vec<Message> = page.into_iter().flatten().collect();
+                    if !page.is_empty() {
+                        return Ok(page);
+                    }
+                }
+                Ok(Vec::new())
+            }
+            History::Forward { chat_id, after, ended } => {
+                let mut empty = 0;
+                while !*ended {
+                    // A negative offset reads newer messages; the page also holds `after` itself or the one before it.
+                    let from = (*after).max(tdlib_id(1));
+                    let request = json!({"@type": "getChatHistory", "chat_id": *chat_id, "from_message_id": from,
+                                         "offset": 1 - PAGE as i64, "limit": PAGE, "only_local": false});
+                    let page = client.call(request).await?;
+                    let newer: Vec<&Value> = page["messages"].as_array().into_iter().flatten()
+                        .filter(|message| message["id"].as_i64().is_some_and(|id| id > *after)).collect();
+                    let Some(newest) = newer.iter().filter_map(|message| message["id"].as_i64()).max() else {
+                        empty += 1;
+                        *ended = empty >= EMPTY_PAGES;
+                        continue;
+                    };
+                    *after = newest;
+                    let mut found: Vec<Message> = newer.into_iter().filter_map(Message::from_json).collect();
+                    found.sort_by_key(|message| message.id);
+                    if !found.is_empty() {
+                        return Ok(found);
+                    }
+                }
+                Ok(Vec::new())
             }
         }
-        Ok(Vec::new())
     }
 }
 
@@ -329,37 +363,22 @@ impl TelegramClient {
 
     // --- messages ---------------------------------------------------------------------------------
 
-    /// How many messages of the chat match `filter`. TDLib refuses to count the whole chat.
-    pub async fn message_count(&self, chat_id: i64, filter: Filter) -> Result<i64> {
+    /// How many messages the chat holds, or how many match `filter`. The whole count comes from an empty search,
+    /// the one TDLib request that answers it (`getChatMessageCount` refuses an empty filter).
+    pub async fn message_count(&self, chat_id: i64, filter: Option<Filter>) -> Result<i64> {
         self.ensure(chat_id).await?;
-        let count = self.call(json!({"@type": "getChatMessageCount", "chat_id": chat_id, "topic_id": null, "filter": filter.json(), "return_local": false})).await?;
-        Ok(count["count"].as_i64().unwrap_or(0))
+        let count = match filter {
+            Some(filter) => self.call(json!({"@type": "getChatMessageCount", "chat_id": chat_id, "topic_id": null, "filter": filter.json(), "return_local": false})).await?["count"].as_i64(),
+            None => self.call(json!({"@type": "searchChatMessages", "chat_id": chat_id, "topic_id": null, "query": "", "sender_id": null,
+                                     "from_message_id": 0, "offset": 0, "limit": 1, "filter": null})).await?["total_count"].as_i64(),
+        };
+        Ok(count.unwrap_or(0))
     }
 
-    /// The chat's messages with a number above `min_id` (0: all), oldest first.
-    ///
-    /// TDLib only pages from the newest message backwards, so this first lists the numbers newer than `min_id`
-    /// (cheap: numbers only), then `next_page` reads the messages in batches, oldest first.
+    /// The chat's messages with a number above `min_id` (0: all), oldest first, read forward as checking goes.
     pub async fn history(&self, chat_id: i64, min_id: i64) -> Result<History> {
         self.ensure(chat_id).await?;
-        let floor = tdlib_id(min_id);
-        let (mut ids, mut from) = (Vec::new(), 0);
-        'pages: loop {
-            let page = self.call(json!({"@type": "getChatHistory", "chat_id": chat_id, "from_message_id": from, "offset": 0, "limit": PAGE, "only_local": false})).await?;
-            // With offset 0 a page starts at `from` itself: only older numbers are new, and none means the end.
-            let sent: Vec<i64> = page["messages"].as_array().into_iter().flatten().filter_map(|message| message["id"].as_i64())
-                .filter(|id| from == 0 || *id < from).collect();
-            let Some(&oldest) = sent.last() else { break };
-            for id in sent {
-                if id <= floor {
-                    break 'pages;
-                }
-                ids.push(plain_id(id));
-            }
-            from = oldest;
-        }
-        ids.reverse();
-        Ok(History { chat_id, ids, next: 0 })
+        Ok(History::Forward { chat_id, after: tdlib_id(min_id.max(0)), ended: false })
     }
 
     /// The videos or GIFs of the chat, newest first (the order Telegram lists them).
@@ -377,7 +396,7 @@ impl TelegramClient {
                 break;
             }
         }
-        Ok(History { chat_id, ids, next: 0 })
+        Ok(History::Listed { chat_id, ids, next: 0 })
     }
 
     /// The messages with these numbers, in the order asked; None for one Telegram no longer has.
