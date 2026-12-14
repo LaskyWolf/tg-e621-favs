@@ -45,6 +45,8 @@ describe("App", () => {
     serve({ "/api/state": new Response("", { status: 500 }) });
     render(<App />);
     expect((await screen.findByRole("alert")).textContent).toContain("The page lost the program");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks again for what changed since the last answer, and adds the new cards", async () => {

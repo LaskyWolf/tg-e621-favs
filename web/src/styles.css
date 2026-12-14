@@ -212,6 +212,11 @@ select:disabled {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
+.toast-top {
+  top: var(--space-4);
+  bottom: auto;
+}
+
 .toast button {
   flex: none;
   min-height: 28px;

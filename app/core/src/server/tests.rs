@@ -447,6 +447,17 @@ async fn a_qr_code_signs_in_without_a_code_and_the_next_look_reads_the_account()
 }
 
 #[tokio::test]
+async fn a_new_login_opens_the_chat_chosen_before() {
+    let rig = Rig::new(false, None).await;
+    rig.write_config(json!({"chats": [{"id": "me", "name": "Saved Messages", "kind": "saved"}]}));
+    rig.hub.load().await;
+    rig.post_json("/api/hub/phone", json!({"phone": "+39 123"})).await;
+    let state = rig.post_json("/api/hub/code", json!({"code": "12345"})).await;
+    assert_eq!((&state["step"], &state["active"]), (&json!("ready"), &json!("me")));
+    assert_eq!(rig.get("/api/state").await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn offline_says_so_and_retry_connects_with_a_new_telegram_client() {
     let rig = Rig::new(false, None).await;
     rig.write_config(json!({}));

@@ -320,11 +320,16 @@ impl Hub {
         if session.login_state() != LoginState::Ready {
             return Ok(());
         }
-        self.remember_account(&*session).await?;
-        let chosen = lock(&self.inner).settings.chats()?;
-        if chosen.is_empty() {
+        if lock(&self.inner).settings.chats()?.is_empty() {
             self.adopt_old_choice(&*session).await?;
         }
+        self.signed_in(&*session).await
+    }
+
+    /// Every way into a signed-in Telegram ends here: reads the account and opens the board of the chat chosen
+    /// before, if any. With none chosen the welcome screen asks for them.
+    async fn signed_in(&self, session: &dyn Session) -> Result<(), HubError> {
+        self.remember_account(session).await?;
         let wanted = lock(&self.inner).settings.startup_chat()?;
         if let Some(wanted) = wanted {
             self.activate_now(&wanted).await?;
@@ -432,7 +437,7 @@ impl Hub {
             let session = self.open_session().await?;
             lock(&self.inner).problem = None;
             if session.login_state() == LoginState::Ready {
-                self.remember_account(&*session).await?;
+                self.signed_in(&*session).await?;
             }
         }
         Ok(())
@@ -503,7 +508,7 @@ impl Hub {
         let _step = self.steps.lock().await;
         let session = self.session()?;
         if session.send_code(code).await.map_err(telegram_refusal)? == LoginState::Ready {
-            self.remember_account(&*session).await?;
+            self.signed_in(&*session).await?;
         }
         Ok(())
     }
@@ -527,7 +532,7 @@ impl Hub {
     }
 
     /// A QR scan finishes the sign-in on Telegram's side, with no request from the page: the first `/api/hub`
-    /// after it reads the account name.
+    /// after it finishes the sign-in here.
     pub async fn catch_up(&self) -> Result<(), HubError> {
         let session = {
             let inner = lock(&self.inner);
@@ -537,14 +542,14 @@ impl Hub {
             }
         };
         let _step = self.steps.lock().await;
-        self.remember_account(&*session).await
+        self.signed_in(&*session).await
     }
 
     pub async fn send_password(&self, password: &str) -> Result<(), HubError> {
         let _step = self.steps.lock().await;
         let session = self.session()?;
         if session.send_password(password).await.map_err(telegram_refusal)? == LoginState::Ready {
-            self.remember_account(&*session).await?;
+            self.signed_in(&*session).await?;
         }
         Ok(())
     }

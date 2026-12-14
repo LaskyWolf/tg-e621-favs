@@ -19,11 +19,15 @@ function Banners({ offline, error, onDismiss, faPending }: {
   onDismiss: () => void;
   faPending: boolean;
 }) {
+  // Dismissed until the program answers again: a later loss shows it anew.
+  const [lostDismissed, setLostDismissed] = useState(false);
+  if (!offline && lostDismissed) setLostDismissed(false);
   return (
     <>
-      {offline && (
-        <p className="banner" role="alert">
+      {offline && !lostDismissed && (
+        <p className="banner toast toast-top" role="alert">
           The page lost the program. Close the app and open it again, then reload this page.
+          <button onClick={() => setLostDismissed(true)}>Dismiss</button>
         </p>
       )}
       {error && (
