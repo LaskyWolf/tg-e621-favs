@@ -1193,25 +1193,31 @@ button.pics:disabled {
 }
 .badge-sites {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
   list-style: none;
   margin: 0;
   padding: var(--space-2) 20px var(--space-4);
 }
 .badge-sites li {
-  padding: 4px 10px;
-  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  /* About 30% of the side reads as a squircle; corner-shape is not in WebKitGTK yet. */
+  border-radius: 11px;
+  corner-shape: squircle;
   border: 1px dashed #b9b4a8;
   color: var(--ink-muted);
-  font-size: 12px;
-  font-weight: 600;
   transition: background-color 300ms var(--ease-out), color 300ms var(--ease-out);
 }
 .badge-sites li.on {
   border: 1px solid transparent;
   background: var(--blue);
   color: #fff;
+}
+.badge-sites .site-icon {
+  width: 18px;
+  height: 18px;
 }
 .steps {
   display: flex;

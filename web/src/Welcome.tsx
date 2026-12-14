@@ -1,4 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import blueskyIcon from "./icons/bluesky.svg";
+import e621Icon from "./icons/e621.svg";
+import faIcon from "./icons/furaffinity.svg";
+import telegramIcon from "./icons/telegram.svg";
+import xIcon from "./icons/x.svg";
 import ChatPicker, { type Props } from "./ChatPicker";
 import ConnectBluesky from "./ConnectBluesky";
 import { connectFa, connectX, messageOf, retryHub, saveKeys, sendCode, sendPassword, sendPhone, startOver, type Hub } from "./api";
@@ -12,11 +17,11 @@ const field = (form: HTMLFormElement, name: string) => String(new FormData(form)
 function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
   const here = likes ? ACCOUNTS_STEP : stepNumber[hub.step];
   const sites = [
-    ["Telegram", hub.step === "chats" || hub.step === "ready"],
-    ["e621", Boolean(hub.e621_user)],
-    ["Bluesky", Boolean(hub.bluesky)],
-    ["Twitter", hub.x],
-    ["Fur Affinity", hub.fa],
+    ["Telegram", telegramIcon, hub.step === "chats" || hub.step === "ready"],
+    ["e621", e621Icon, Boolean(hub.e621_user)],
+    ["Bluesky", blueskyIcon, Boolean(hub.bluesky)],
+    ["Twitter", xIcon, hub.x],
+    ["Fur Affinity", faIcon, hub.fa],
   ] as const;
   return (
     <div className="badge-holder">
@@ -28,9 +33,10 @@ function Badge({ hub, likes }: { hub: Hub; likes: boolean }) {
           <small>{hub.e621_user ? `e621: ${hub.e621_user}` : "Fill in the desk below to check in"}</small>
         </div>
         <ul className="badge-sites" aria-label="Connected sites">
-          {sites.map(([name, on]) => (
-            <li key={name} className={on ? "on" : undefined}>
-              {name}<span className="visually-hidden">{on ? ": connected" : ": not connected"}</span>
+          {sites.map(([name, icon, on]) => (
+            <li key={name} className={on ? "on" : undefined} title={`${name}: ${on ? "connected" : "not connected"}`}>
+              <span className="site-icon" style={{ maskImage: `url("${icon}")` }} aria-hidden="true" />
+              <span className="visually-hidden">{name}: {on ? "connected" : "not connected"}</span>
             </li>
           ))}
         </ul>
