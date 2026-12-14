@@ -1,0 +1,36 @@
+[package]
+name = "yiff-core"
+version = "2.0.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+axum = "0.8.9"
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+futures-util = "0.3.34"
+getrandom = "0.4.4"
+indexmap = "2.15.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "multipart", "http2", "form", "query"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.10.7"
+tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-util = { version = "0.7.20", features = ["io", "rt"] }
+tower-http = { version = "0.6.11", features = ["fs"] }
+url = "2.5.9"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+
+[build-dependencies]
+tdlib-rs = { version = "1.4.0", path = "../vendor/tdlib-rs/tdlib-rs", features = ["local-tdlib"] }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+wiremock = "0.6.5"

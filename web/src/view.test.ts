@@ -14,7 +14,7 @@ describe("visibleRows", () => {
     row(2, "twitter"),
     row(3, "favorited", { matches: [{ post: "77", via: "link", score: null, trusted: true }] }),
   ];
-  const view = { filter: "all", sort: "usual", kind: "all", searched: null } as const;
+  const view = { filter: "all", sort: "oldest", kind: "all", searched: null } as const;
 
   it("shows the outcomes of the tab, of the chosen type", () => {
     expect(visibleRows(rows, { ...view, filter: "manual" }, new Map()).map((r) => r.message)).toEqual([1, 2]);
@@ -79,12 +79,12 @@ describe("saved choices", () => {
   it("reads a saved option, and falls back to the first for an unknown one or no storage", () => {
     localStorage.setItem("sort", "oldest");
     expect(saved("sort", sorts)).toBe("oldest");
-    localStorage.setItem("sort", "sideways");
-    expect(saved("sort", sorts)).toBe("usual");
+    localStorage.setItem("sort", "usual"); // an order that no longer exists
+    expect(saved("sort", sorts)).toBe("newest");
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("storage off");
     });
-    expect(saved("sort", sorts)).toBe("usual");
+    expect(saved("sort", sorts)).toBe("newest");
   });
 
   it("warns instead of failing when storage refuses to save", () => {
@@ -114,7 +114,7 @@ describe("saved choices", () => {
 
 describe("the likes types", () => {
   it("show only the cards imported from that site", () => {
-    const view = { filter: "all", sort: "usual", kind: "bluesky", searched: null, faPick: false } as const;
+    const view = { filter: "all", sort: "oldest", kind: "bluesky", searched: null, faPick: false } as const;
     const rows = [{ ...row(1, "no_match"), liked_on: "bluesky" as const }, { ...row(2, "no_match"), liked_on: "x" as const }, row(3, "no_match")];
     expect(visibleRows(rows, view, new Map()).map((found) => found.message)).toEqual([1]);
   });

@@ -1,0 +1,1 @@
+{"login-windows":{"identifier":"login-windows","description":"The Fur Affinity and X windows report what their page shows.","remote":{"urls":["https://www.furaffinity.net/*","https://furaffinity.net/*","https://x.com/*","https://twitter.com/*","https://mobile.x.com/*"]},"local":true,"windows":["fa","x"],"permissions":["allow-page-state"]}}

@@ -157,6 +157,15 @@ export async function fetchText(message: number): Promise<MessageText> {
   return response.json() as Promise<MessageText>;
 }
 
+/** What an e621 post plays: its video, its GIF with how long one round lasts, or null for a still picture. */
+export type Moving = { video: { url: string } } | { gif: { url: string; seconds: number | null } } | null;
+
+export async function fetchMoving(post: string): Promise<Moving> {
+  const response = await fetch(`/e621/${post}/moving`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return response.json() as Promise<Moving>;
+}
+
 /** Every card with the number, also ones too old to have come with the page. */
 export async function findRows(wanted: string): Promise<Row[]> {
   const response = await fetch(`/api/find?q=${encodeURIComponent(wanted)}`);
@@ -291,14 +300,24 @@ export interface Copy {
   note: "same file" | "looks alike" | null;
 }
 
+type Duplicate = Row["duplicate"];
+
+/** Whether two copies of one older message are the same file: only when both are. */
+const bothSame = (mine: Duplicate, theirs: Duplicate): boolean | null =>
+  mine && theirs && mine.of === theirs.of ? mine.same && theirs.same : null;
+
+/** Whether `other`'s picture is the same file as `row`'s (true), a look-alike (false), or not tied to it (null). */
+function sameFile(row: Row, other: Row | undefined, message: number): boolean | null {
+  const mine = row.duplicate, theirs = other?.duplicate;
+  if (theirs?.of === row.message) return theirs.same;
+  if (mine?.of === message) return mine.same;
+  return bothSame(mine, theirs);
+}
+
 /** How `other`'s picture relates to `row`'s, from the duplicate links the program made. Two copies of one older
  * message are the same file only when both are. */
 export function copyOf(row: Row, other: Row | undefined, message: number): Copy {
-  const mine = row.duplicate, theirs = other?.duplicate;
-  const same = theirs?.of === row.message ? theirs.same
-    : mine?.of === message ? mine.same
-    : mine && theirs && mine.of === theirs.of ? mine.same && theirs.same
-    : null;
+  const same = sameFile(row, other, message);
   return { message, note: same === null ? null : same ? "same file" : "looks alike" };
 }
 
@@ -320,8 +339,8 @@ export function kindOf(row: Row): Exclude<Kind, "all" | LikesSite> {
   return "other";
 }
 
-/** "usual": a tab's own order. The others put the best first; cards without the number go last. */
-export type Sort = "usual" | "chosen" | "newest" | "oldest" | "score" | "similar" | "copies";
+/** Each order puts the best first; cards without the number go last. */
+export type Sort = "newest" | "chosen" | "oldest" | "score" | "similar" | "copies";
 
 /** How close a match is, 0 to 1: SauceNAO gives percent, and a link names the post itself. */
 const closeness = (match: Match) =>
@@ -329,21 +348,24 @@ const closeness = (match: Match) =>
 
 const best = (values: number[]) => (values.length ? Math.max(...values) : null);
 
+/** When a message was saved, in ms; its number when the date is missing, as message numbers grow with time too. */
+function when(row: Row): number {
+  const time = row.date ? Date.parse(row.date) : NaN;
+  return Number.isNaN(time) ? row.message : time;
+}
+
+const sortKeys: Record<Sort, (row: Row, copiesOf: Map<number, number[]>) => number | null> = {
+  newest: (row) => when(row),
+  oldest: (row) => -when(row),
+  chosen: (row) => row.chosen ?? null,
+  score: (row) => best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score]))),
+  similar: (row) => best(row.matches.map(closeness)),
+  copies: (row, copiesOf) => 1 + (copiesOf.get(row.message)?.length ?? 0),
+};
+
 /** The cards in `sort` order, ties keeping their order. `copiesOf` maps a message to its other messages. */
 export function sortRows(rows: Row[], sort: Sort, copiesOf: Map<number, number[]>): Row[] {
-  if (sort === "usual") return rows;
-  const key = (row: Row): number | null => {
-    if (sort === "newest" || sort === "oldest") {
-      const time = row.date ? Date.parse(row.date) : NaN;
-      const when = Number.isNaN(time) ? row.message : time; // message numbers grow with time too
-      return sort === "newest" ? when : -when;
-    }
-    if (sort === "chosen") return row.chosen ?? null;
-    if (sort === "score") return best(row.matches.flatMap((m) => (m.post_score === undefined ? [] : [m.post_score])));
-    if (sort === "similar") return best(row.matches.map(closeness));
-    return 1 + (copiesOf.get(row.message)?.length ?? 0);
-  };
-  const keyed = rows.map((row) => ({ row, key: key(row) }));
+  const keyed = rows.map((row) => ({ row, key: sortKeys[sort](row, copiesOf) }));
   keyed.sort((a, b) => (a.key === null ? (b.key === null ? 0 : 1) : b.key === null ? -1 : b.key - a.key));
   return keyed.map(({ row }) => row);
 }
@@ -359,20 +381,29 @@ export const unconfirmed = (m: Match): boolean =>
 /** Whether a match puts the picture in your favorites; mirrors outcomes.saved. */
 const saved = (m: Match): boolean => (m.state === "favorited" || m.state === "already") && !m.wrong && !unconfirmed(m);
 
+/** Whether a match counts towards the card's outcome. A Fur Affinity match still to favorite doesn't, once the
+ * picture is in your e621 favorites. */
+const counts = (m: Match, inFavorites: boolean): boolean =>
+  !m.wrong && !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites);
+
+/** A card's outcome from its matches; mirrors outcomes.outcome_of. */
+function outcomeOf(matches: Match[]): Outcome {
+  const inFavorites = matches.some((m) => !m.site && saved(m));
+  const asking = !matches.some(saved);
+  const counted = matches.filter((m) => counts(m, inFavorites))
+    .map((m) => (asking && unconfirmed(m) ? "would_favorite" : m.state));
+  return outcomeOrder.find((state) => counted.includes(state)) ?? "no_match";
+}
+
 /** The row as the server will return it after a successful choice; mirrors outcomes.outcome_of. */
 export function predict(row: Row, post: string, site: Match["site"], action: Choice): Row {
   const matches = row.matches.map((m) =>
     m.post === post && (m.site ?? null) === (site ?? null) ? { ...m, state: stateAfter[action] } : m);
-  const inFavorites = matches.some((m) => !m.site && saved(m));
-  const asking = !matches.some(saved);
-  const counted = matches.filter((m) => !m.wrong && !(m.site === "furaffinity" && m.state === "would_favorite" && inFavorites))
-    .map((m) => (asking && unconfirmed(m) ? "would_favorite" : m.state));
-  const outcome = outcomeOrder.find((state) => counted.includes(state)) ?? "no_match";
-  return { ...row, matches, outcome };
+  return { ...row, matches, outcome: outcomeOf(matches) };
 }
 
 /** Where the welcome screen is: what it still needs from the person before the board can open. */
-export type Step = "keys" | "phone" | "code" | "password" | "chats" | "ready";
+export type Step = "keys" | "phone" | "code" | "qr" | "password" | "chats" | "ready";
 export type ChatId = number | "me";
 export interface ChatInfo {
   id: ChatId;
@@ -396,6 +427,12 @@ export interface Hub {
   x?: boolean;
   /** Fur Affinity favorites by the program are on: it found a login. */
   fa?: boolean;
+  /** At the code step: where Telegram sent the code, in a sentence. */
+  code_sent_by?: string | null;
+  /** At the code step: Telegram can send the code another way. */
+  code_other_way?: boolean;
+  /** At the QR step: the code to scan with the Telegram app, as an SVG picture. */
+  qr?: string | null;
 }
 
 export async function fetchHub(): Promise<Hub> {
@@ -423,6 +460,8 @@ export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
 export const startOver = () => hubSend("restart");
+export const sendCodeAnotherWay = () => hubSend("code-again");
+export const signInWithQr = () => hubSend("qr");
 export const retryHub = () => hubSend("retry");
 /** CSS variables for the rail and toolbar from the desktop's color scheme (KDE); empty elsewhere. */
 export async function fetchDesktopColors(): Promise<Record<string, string>> {

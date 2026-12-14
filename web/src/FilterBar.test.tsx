@@ -8,7 +8,7 @@ import type { Filter } from "./view";
 function show(over: Partial<Parameters<typeof FilterBar>[0]> = {}) {
   const props = {
     counts: state({}, { would_favorite: 2, no_match: 1 }).counts, services: state({}).sauce && { sauce: { remaining: 80, off: null }, fluffle: null }, filter: "all" as Filter, searched: null,
-    sort: "usual" as const, kind: "all" as const, query: "",
+    sort: "newest" as const, kind: "all" as const, query: "",
     onFilter: vi.fn<(filter: Filter) => void>(), onSort: vi.fn<(sort: Sort) => void>(),
     onKind: vi.fn<(kind: Kind) => void>(), onQuery: vi.fn<(query: string) => void>(),
     onSearch: vi.fn<(query: string) => void>(), ...over,

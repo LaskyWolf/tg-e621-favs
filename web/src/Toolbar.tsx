@@ -118,7 +118,7 @@ function Sources({ state, offline, workers, act }: ButtonProps) {
 
 /** Searches the earlier misses again. */
 function CheckAgain({ state, offline, workers, act }: ButtonProps) {
-  const misses = state?.counts.no_match ?? 0;
+  const misses = (state?.counts.no_match ?? 0) + (state?.counts.failed ?? 0);
   return (
     <button onClick={() => act(() => start(workers, "misses"))} disabled={!state || state.running || offline || misses === 0}>
       Check again{misses > 0 ? ` (${number.format(misses)})` : ""}

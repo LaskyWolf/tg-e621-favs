@@ -30,10 +30,10 @@ Videos and GIFs inside tweets and Bluesky posts are ignored: only their photos a
 
 Download the installer from the [latest release](https://github.com/LaskyWolf/yiff-em-all/releases/latest):
 
-- **Windows**: run `TelegramLikeBot-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
-- **Linux**: `flatpak install --user TelegramLikeBot.flatpak`, then open *Yiff 'Em All* from the menu.
+- **Windows**: run `Yiff-Em-All-Setup.exe`. It installs for your user and needs no administrator rights. The installer is not code-signed, so SmartScreen may warn: choose **More info**, then **Run anyway**.
+- **Linux**: `flatpak install --user Yiff-Em-All.flatpak`, then open *Yiff 'Em All* from the menu.
 
-The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [desktop/README.md](../desktop/README.md#where-your-data-lives), together with how to build the packages yourself.
+The app opens a window with the [welcome screen](#welcome-screen). Closing the window quits the program. Your data lives in the app's own folder, not next to the program: the folders are listed in [app/README.md](../app/README.md#where-your-data-lives), together with how to build the packages yourself.
 
 `ffmpeg` is optional and not included. Without it, videos are searched by Telegram's preview picture only.
 
@@ -41,16 +41,7 @@ The window follows your desktop: on Linux it takes the colours of your KDE theme
 
 ## Setup (from source)
 
-You need Python 3.11 or newer and Node.js 22.12 or newer.
-
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cd web && npm install && npm run build && cd ..
-npm ci --prefix fa-browser
-```
-
-On Windows, use `.venv\Scripts\python` and `.venv\Scripts\pip` instead of `.venv/bin/...`, 
+[app/README.md](../app/README.md#run-from-source) lists what to install and how to start the app from source.
 
 The page asks for everything else the first time you open it (see [Welcome screen](#welcome-screen)). Nothing needs editing by hand.
 
@@ -65,17 +56,11 @@ The first time, the page walks through three steps:
 
 Each chat keeps its own progress in `chats/<number>/` (Saved Messages keeps the files in the main folder). The cards' small pictures are kept there too, in `thumbs/`, so after a restart they show at once instead of being asked of Telegram again. Deleting that folder is safe: the pictures come back from Telegram. The rail beside the board switches between your chosen chats, reopens the picker (**Choose chats**) and signs out. The arrow at its top folds it to a thin strip; the page remembers your choice. If Telegram can't be reached, the page says so and offers **Try again**.
 
-The keys are saved in `config.json` and the login in `telegram.session`, both readable only by you. Someone who ran the program before goes straight to the board.
+The keys are saved in `config.json` and the Telegram login in the `telegram` folder, locked with `telegram.key`, all readable only by you. Someone who ran the program before goes straight to the board.
 
 ## Live page
 
-```bash
-.venv/bin/python backend/favs.py --ui
-```
-
-On Windows, double-click `start.bat` instead. It builds the page if it is missing, and the window stays open on an error so you can read it.
-
-The page opens at http://127.0.0.1:8621.
+The board opens in the app's window once you are signed in.
 
 - **Start check** looks up your new messages, then the older videos and GIFs. It never favorites anything by itself. The menu beside it sets how many it checks at once: 2, 4 or 8. While a check runs, the button becomes **Stop**.
 - Three lamps at the right of the toolbar show what runs: green while checking, teal while auto-favoriting (red while **Nuke all review** runs), yellow while checking again. The words beside them say the same; when the window is narrow, hover the lamps to read them.
@@ -126,9 +111,9 @@ Cards checked before duplicates were looked for get their fingerprint once, in t
 
 ## Deleting favorited messages
 
-With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, a tab the userscript watches, an automatic favorite, **Nuke all review** or `--apply`), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A card you **Keep** always stays, and so does one whose match you called **Not my picture**, and one whose match below the automatic rule's similarity you haven't called **My picture** yet. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
+With the delete option on in **Choose chats** (`"delete_after_favorite": true` in `config.json`), a message is deleted from Telegram as soon as every picture of it is in your favorites: one just added (by **Favorite on e621**, **Favorite on FA**, a tab the userscript watches, an automatic favorite or **Nuke all review**), or one that was already there when the message was checked. **Skip** deletes it the same way only when *Also delete it when I skip the picture* is on (`"delete_after_skip": true`): then a picture you turned down counts as done. Otherwise a message with a skipped picture stays. A card you **Keep** always stays, and so does one whose match you called **Not my picture**, and one whose match below the automatic rule's similarity you haven't called **My picture** yet. A tweet with one picture still waiting or without a match stays, and so does a message whose favorite you **Undo**. Telegram's own picture of an e621 or Fur Affinity link is the linked post: it is searched to find an e621 copy, but finding none doesn't keep the message.
 
-Messages that hold the same post are deleted together. A terminal run without `--apply` never deletes.
+Messages that hold the same post are deleted together.
 
 A post already in your favorites counts by itself only for a sure match: a trusted match of a picture, or a link to the post. A probable match or a video's match waits for you in **To review**, since it may be another picture.
 
@@ -152,7 +137,7 @@ What is kept of a deleted message:
 - One Fur Affinity window opens at a time, since two can't share the saved login. It closes by itself when the program stops.
 - When Fur Affinity no longer has a submission ("not in our database"), the card says it was deleted from the site instead of waiting for you.
 - Fur Affinity asks bots to act only while fewer than 15,000 registered users are online. The program checks this before each action and tells you when to try again.
-- Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites). `--apply` never favorites on Fur Affinity.
+- Fur Affinity is only used from the page: by your clicks, or by [Automatic favorites](#automatic-favorites).
 - A Fur Affinity link in a message becomes a Fur Affinity card without any search.
 - To favorite by hand, use **Open the next 10 on Fur Affinity** on the **To review** tab. Press **+Fav** on the site, then **Did it on FA** on the card to record it with one click. **Favorite on FA** works too: it opens the window, finds the favorite you made and records it as already in favorites.
 - To choose from the tabs themselves, open [fa-autofav.user.js](https://github.com/LaskyWolf/yiff-em-all/raw/main/fa-autofav.user.js) and confirm the install in Violentmonkey or Tampermonkey. The tabs the program opens tell the script where to find it, so it works with the installed app and from source. In Chrome, Edge or Brave, also turn on *Allow User Scripts* in the extension's details. The script acts only on the tabs the program opened, and never presses +Fav itself in those that button opened. A bar at the bottom of the tab tells you what to do: press **+Fav** on a picture you like, and the program moves its card to **Favorited**; press **Skip** in the bar on one you don't, and the card is skipped. A post already in your favorites is recorded as soon as its tab opens; press **-Fav** there if you don't want it, and it is skipped. Pressing +Fav after Skip still counts as a favorite. A submission Fur Affinity no longer has is recorded as deleted from the site.
@@ -177,23 +162,9 @@ The **Manual review** tab lists, among others, the pictures that are on Twitter 
 - The zip is made while it downloads, so a long list takes a while: X and Bluesky are asked for one post at a time.
 - Older misses only have a note such as "Found on Bluesky, not on e621". Press **Check again** to move them here: it checks those misses first, so you can press **Stop** once they have moved.
 
-## Without the page
-
-This favorites every trusted match without asking. Probable matches are only listed. Check what it would do:
-
-```bash
-.venv/bin/python backend/favs.py --limit 5
-```
-
-Favorite for real:
-
-```bash
-.venv/bin/python backend/favs.py --apply
-```
-
 ## Stopping and continuing
 
-Messages are handled from oldest to newest. The next check on the page, or the next `--apply` run, continues from where the last one stopped, then picks up anything you saved since. A terminal run without `--apply` is only a preview and moves nothing forward.
+Messages are handled from oldest to newest. The next check continues from where the last one stopped, then picks up anything you saved since.
 
 - `position.txt` holds the message to continue after. It stops before a message that failed, so the next run retries it.
 - When Telegram stops answering for a while (about half a minute of retries), the check stops with the notice "Telegram stopped answering". Press **Start** again a moment later: it connects to Telegram again and continues from the same place, without restarting the program.
@@ -235,13 +206,13 @@ Fluffle calls a match under 90% only probable, so a near-copy from 85% to 90% ma
 
 A video or GIF is never favorited this way, however close and liked: only one frame of it is searched, and another video can start or look the same. It waits in **To review**, where the large view plays it. The exception is a message that links the post. **Nuke all review** still favorites them.
 
-Everything else waits in **To review**. **Auto-favorites** opens a window with the rule's values (closeness, e621 score, Fur Affinity favorites per view and views), already filled in. Change them if you like, then apply them to the matches already waiting; the program keeps the new values. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start check** or **Check again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button. A terminal run without `--apply` never favorites.
+Everything else waits in **To review**. **Auto-favorites** opens a window with the rule's values (closeness, e621 score, Fur Affinity favorites per view and views), already filled in. Change them if you like, then apply them to the matches already waiting; the program keeps the new values. It asks e621 for 100 scores at a time, then opens each waiting Fur Affinity submission, one page a second. It runs beside **Start check** or **Check again**, and **Stop auto-favoriting** stops only it. Both share e621's limit of about one request per second, so each goes a little slower while the other runs. An automatic favorite says "Favorited automatically" with the score, or the favorites and views, and keeps its **Undo** button.
 
 Hold **Ctrl+Shift** and **Auto-favorites** becomes **Nuke all review** (red). It skips the rule and favorites every match waiting in **To review**, after a confirmation. Use it only when you accept the matches you haven't looked at; each card keeps its **Undo**.
 
 ## Keep private
 
-`config.json` and `telegram.session` give access to your accounts. `telegram.session` logs in as you with full access to your Telegram account. Never share or commit them. To cut off access, end the session in Telegram under Settings > Devices.
+`config.json`, the `telegram` folder and `telegram.key` give access to your accounts. Together, the `telegram` folder and `telegram.key` log in as you with full access to your Telegram account. Never share or commit them. To cut off access, end the session in Telegram under Settings > Devices.
 
 On Windows the program doesn't restrict who can open these two files: depending on the folder's permissions, other accounts on the same computer may be able to read them. Keep the project in a folder only you can open, or be careful who uses your computer. Restricting them automatically (with `icacls`) is a possible future improvement.
 
@@ -251,30 +222,6 @@ The page only answers this computer, and only accepts commands from itself.
 
 This repository is public. Everyone who changes this program must check what they are about to commit (`git diff --staged`) and leave out personal data: names, emails, phone numbers, chat names or numbers, usernames, tokens, API keys, local paths, and numbers about their own favorites, chats or computer. Tests and examples use made-up data only.
 
-## Project layout
+## Project layout and tests
 
-| Folder | What it holds |
-| --- | --- |
-| `backend/` | The Python program. `backend/favs.py` starts it; its tests are in `backend/tests/`. |
-| `web/` | The live page (React). |
-| `desktop/` | The installable app: the Electron window, the Windows installer and the Flatpak. |
-| `fa-browser/` | The window that favorites posts on Fur Affinity. |
-| `x-browser/` | The window that likes posts on X, signed in as you. |
-
-## Tests
-
-```bash
-.venv/bin/pip install -r requirements-dev.txt   # once: adds ruff, the Python checker
-.venv/bin/python -m ruff check .
-.venv/bin/python -m unittest discover -s backend
-cd web && npm test && npm run lint
-node --test fa-browser/submission.test.cjs x-browser/like.test.cjs desktop/backend.test.cjs
-```
-
-`cd web && npm run coverage` also shows which lines of the page the tests run.
-
-GitHub runs all of them on every push and pull request (`.github/workflows/tests.yml`), with made-up data only.
-
-## Changing the page
-
-After changing anything in `web/src`, run `cd web && npm run build` and reload the page: the program serves `web/dist`.
+[app/README.md](../app/README.md) lists the folders, the tests and how to build the packages. `cd web && npm run coverage` also shows which lines of the page the tests run.

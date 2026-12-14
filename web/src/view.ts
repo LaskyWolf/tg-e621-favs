@@ -22,18 +22,15 @@ export const zipTabsOf = (filter: Filter) =>
   filter === "all" ? [] : tabs[filter].outcomes.filter((o): o is ZipTab => o in zipped);
 
 /** The cards the page must ask for before it can show this view whole: "all", some outcomes, or null for none.
- * Only the newest cards come with the page, so a tab always asks for its own. All only needs every card once a
- * type or an order picks among them; until then it shows the newest. */
-export function missingFor(filter: Filter, sort: Sort, kind: Kind): "all" | Outcome[] | null {
-  if (filter === "all") return sort !== "usual" || kind !== "all" ? "all" : null;
-  return tabs[filter].outcomes;
+ * Only the newest cards come with the page, so every tab asks for its own, and All for every card. */
+export function missingFor(filter: Filter): "all" | Outcome[] {
+  return filter === "all" ? "all" : tabs[filter].outcomes;
 }
 
 export const SORT_KEY = "sort";
 export const sorts: [Sort, string][] = [
-  ["usual", "Usual order"],
-  ["chosen", "Latest choice first"],
   ["newest", "Newest message first"],
+  ["chosen", "Latest choice first"],
   ["oldest", "Oldest message first"],
   ["score", "Highest e621 score"],
   ["similar", "Most similar match"],

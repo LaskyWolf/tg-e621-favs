@@ -42,11 +42,7 @@ export function useBoard() {
     let cancelled = false;
     let asking = false;
     let timer: number | undefined;
-    async function poll() {
-      window.clearTimeout(timer);
-      timer = undefined;
-      if (asking || cancelled || document.hidden) return; // the answer on its way, or the page shown again, asks next
-      asking = true;
+    async function ask() {
       try {
         const next = await fetchState(seq.current);
         if (cancelled) return;
@@ -55,9 +51,15 @@ export function useBoard() {
         setOffline(false);
       } catch {
         if (!cancelled) setOffline(true);
-      } finally {
-        asking = false;
       }
+    }
+    async function poll() {
+      window.clearTimeout(timer);
+      timer = undefined;
+      if (asking || cancelled || document.hidden) return; // the answer on its way, or the page shown again, asks next
+      asking = true;
+      await ask();
+      asking = false;
       if (!cancelled && !document.hidden) timer = window.setTimeout(poll, working.current ? POLL_MS : IDLE_POLL_MS);
     }
     askNow.current = () => void poll();

@@ -212,6 +212,11 @@ select:disabled {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
+.toast-top {
+  top: var(--space-4);
+  bottom: auto;
+}
+
 .toast button {
   flex: none;
   min-height: 28px;
@@ -413,11 +418,16 @@ main {
   color: var(--ink);
   border-radius: 3px;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
-  /* A sheet far from the screen isn't drawn until it comes near, so a long wall stays light. Its pin and sticker
-     stick out of the paper: the clip margin keeps them whole. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
-  overflow-clip-margin: 60px;
+}
+/* A sheet far from the screen isn't drawn until it comes near, so a long wall stays light. Its pin and sticker
+   stick out of the paper: the clip margin keeps them whole. WebKit has no clip margin and would cut the pin off,
+   so there every sheet is drawn. */
+@supports (overflow-clip-margin: 60px) {
+  .sheet {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 340px;
+    overflow-clip-margin: 60px;
+  }
 }
 
 .sheet ::selection {
@@ -1038,12 +1048,20 @@ button.pics:disabled {
 }
 
 /* Double-click, Ctrl + wheel or a touchpad pinch magnifies the pictures; moving the pointer looks around. */
-.viewer-pics img {
+.viewer-pics img,
+.viewer-pics video {
   cursor: zoom-in;
   transform: scale(var(--zoom, 1));
 }
-.viewer-pics img[style*="--zoom"] {
+.viewer-pics img[style*="--zoom"],
+.viewer-pics video[style*="--zoom"] {
   cursor: zoom-out;
+}
+.viewer-wait {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: var(--text-muted);
 }
 
 .viewer img,
@@ -1108,22 +1126,127 @@ button.pics:disabled {
   margin: 0;
 }
 
-/* Welcome screen and chat bar */
+/* Welcome screen and chat bar: a con badge on its lanyard, and the check-in desk below it */
 .welcome {
   min-height: 100vh;
   display: grid;
   align-content: start;
   justify-items: center;
   gap: var(--space-6);
-  padding: var(--space-8) var(--space-4);
+  padding: var(--space-6) var(--space-4);
+  background: var(--ground);
+}
+.badge-holder {
+  display: grid;
+  justify-items: center;
+}
+.lanyard {
+  width: 64px;
+  height: 72px;
+  margin-bottom: -40px;
+  background: repeating-linear-gradient(90deg, var(--red) 0 8px, var(--red-ink) 8px 16px);
+  clip-path: polygon(0 0, 100% 0, 70% 100%, 30% 100%);
+}
+.badge {
+  width: min(360px, 100%);
+  border-radius: 14px;
+  background: var(--sheet);
+  color: var(--ink);
+  overflow: hidden;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45), 0 24px 48px rgba(0, 0, 0, 0.35);
+  transform-origin: 50% -40px;
+  animation: badge-swing 2.4s var(--ease-out);
+}
+/* The slot the lanyard clip goes through. */
+.badge::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 8px;
+  margin: var(--space-3) auto 0;
+  border-radius: 4px;
+  background: var(--ground);
+}
+@keyframes badge-swing {
+  0% { rotate: 5deg; }
+  30% { rotate: -3deg; }
+  60% { rotate: 1.5deg; }
+  100% { rotate: 0deg; }
+}
+.badge header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: var(--space-3);
+  padding: 10px 20px;
+  background: #c4372a;
+  color: #fff;
+  text-transform: uppercase;
+}
+.badge header b {
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+.badge header small {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.badge-who {
+  display: grid;
+  padding: 18px 20px var(--space-2);
+}
+.badge-who b {
+  font-size: 26px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.badge-who b.empty {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.badge-who small {
+  color: var(--ink-muted);
+}
+.badge-sites {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) 20px var(--space-4);
+}
+.badge-sites li {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  /* About 30% of the side reads as a squircle; corner-shape is not in WebKitGTK yet. */
+  border-radius: 11px;
+  corner-shape: squircle;
+  border: 1px dashed #b9b4a8;
+  color: var(--ink-muted);
+  transition: background-color 300ms var(--ease-out), color 300ms var(--ease-out);
+}
+.badge-sites li.on {
+  border: 1px solid transparent;
+  background: var(--blue);
+  color: #fff;
+}
+.badge-sites .site-icon {
+  width: 18px;
+  height: 18px;
 }
 .steps {
   display: flex;
-  gap: var(--space-6);
+  gap: var(--space-5);
   list-style: none;
   margin: 0;
-  padding: 0;
-  color: var(--text-muted);
+  padding: var(--space-3) 20px;
+  border-top: 1px dashed #d6d1c4;
+  color: var(--ink-muted);
+  font-size: 12px;
 }
 .steps li {
   display: flex;
@@ -1133,17 +1256,26 @@ button.pics:disabled {
 .steps b {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  border: 1px solid var(--line);
+  border: 1px solid #b9b4a8;
+  font-size: 11px;
+}
+.steps svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .steps [aria-current="step"] {
-  color: var(--text);
+  color: var(--ink);
+  font-weight: 700;
 }
 .steps [aria-current="step"] b {
-  background: var(--red);
-  border-color: var(--red);
+  background: #c4372a;
+  border-color: #c4372a;
   color: #fff;
 }
 .steps .done b {
@@ -1151,12 +1283,16 @@ button.pics:disabled {
   border-color: var(--blue);
   color: #fff;
 }
+@media (prefers-reduced-motion: reduce) {
+  .badge { animation: none; }
+}
 .welcome-card {
-  width: min(560px, 100%);
-  background: var(--sheet);
-  color: var(--ink);
-  border-radius: var(--radius);
-  padding: var(--space-6);
+  width: min(460px, 100%);
+  background: var(--bar);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: var(--space-5);
 }
 .welcome-card form,
 .welcome-card > :not(form) {
@@ -1165,52 +1301,146 @@ button.pics:disabled {
 }
 .welcome-card h1 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: 22px;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 .welcome-card .lead,
 .welcome-card .hint,
 .welcome-card small {
-  color: var(--ink-muted);
+  color: var(--text-muted);
   margin: 0;
 }
 .welcome-card a {
-  color: var(--red-ink);
+  color: var(--text);
+  text-underline-offset: 3px;
 }
 .welcome-card label {
   display: grid;
-  gap: var(--space-1);
+  gap: 6px;
+}
+.welcome-card label > span:first-child {
+  font-size: 12px;
+  font-weight: 600;
 }
 .welcome-card fieldset {
   display: grid;
   gap: var(--space-3);
-  border: 1px solid var(--sheet-rule);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: var(--space-4);
 }
+.welcome-card legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
 .welcome-card input:not([type="checkbox"]) {
   font: inherit;
-  min-height: 38px;
+  min-height: 40px;
   padding: 0 var(--space-3);
-  border: 1px solid #aab3c2;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
-  color: var(--ink);
+  background: var(--hole);
+  color: var(--text);
+}
+.welcome-card input:not([type="checkbox"]):focus {
+  outline: none;
+  border-color: var(--text-muted);
+  box-shadow: 0 0 0 3px rgba(236, 234, 228, 0.1);
 }
 .welcome-card button {
-  color: var(--ink);
-  background: #e6e2d8;
-  border-color: #b9b4a7;
+  color: var(--text);
+  background: none;
+  border-color: var(--line);
+}
+.welcome-card button:hover:not(:disabled) {
+  border-color: var(--text-muted);
 }
 .welcome-card button.primary {
-  background: var(--red);
-  border-color: var(--red-ink);
+  justify-self: end;
+  background: #c4372a;
+  border-color: #c4372a;
   color: #fff;
+  font-weight: 600;
+}
+.welcome-card button.primary:hover:not(:disabled) {
+  background: var(--red-ink);
+  border-color: var(--red-ink);
 }
 .welcome-card .banner {
   margin: 0;
 }
+/* Phone: country picker with its flag, then the number with the country code drawn in front. */
+.phone {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.phone-select,
+.phone-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+/* The closed picker shows only the flag and the code; the open list keeps the country names. */
+.phone-dial {
+  position: absolute;
+  left: 40px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.phone-dial::after {
+  content: attr(data-dial);
+}
+.welcome-card .phone option {
+  color: var(--text);
+  background: var(--bar);
+}
+.phone-flag {
+  position: absolute;
+  left: var(--space-3);
+  display: flex;
+  width: 20px;
+  pointer-events: none;
+}
+.phone-flag img {
+  width: 20px;
+  height: 14px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.welcome-card .phone select {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-3) 0 40px;
+  font: inherit;
+  color: transparent;
+  background: var(--hole);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.welcome-card .phone-field input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+@media (max-width: 480px) {
+  .phone {
+    grid-template-columns: 1fr;
+  }
+}
+.welcome-card .qr {
+  justify-self: center;
+  width: 220px;
+  height: 220px;
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  background: #fff;
+}
 .welcome .actions {
   display: flex;
+  justify-content: flex-end;
   gap: var(--space-3);
 }
 .chat-list {
@@ -1219,7 +1449,7 @@ button.pics:disabled {
   padding: 0;
   max-height: 320px;
   overflow: auto;
-  border: 1px solid var(--sheet-rule);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 .chat-list label {
@@ -1230,13 +1460,13 @@ button.pics:disabled {
   cursor: pointer;
 }
 .chat-list label.picked {
-  background: #fbe4df;
+  background: rgba(216, 64, 47, 0.18);
 }
 .chat-list .chat-name {
   flex: 1;
 }
 .chat-list .chat-kind {
-  color: var(--ink-muted);
+  color: var(--text-muted);
   font-size: 0.85em;
 }
 .welcome-card label.check {
@@ -1252,15 +1482,21 @@ button.pics:disabled {
 :root {
   --cork: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.85'%20numOctaves%3D'3'%20seed%3D'3'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.1568627450980392%200%200%200%200%200.08627450980392157%200%200%200%200%200.03137254901960784%200%200%200%202.2%20-0.9'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'0.35'%20numOctaves%3D'3'%20seed%3D'9'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.7843137254901961%200%200%200%200%200.6078431372549019%200%200%200%200%200.39215686274509803%200%200%200%201.8%20-0.7'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'240'%20height%3D'240'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'1.4'%20numOctaves%3D'3'%20seed%3D'5'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%200.1568627450980392%200%200%200%200%200.08627450980392157%200%200%200%200%200.03137254901960784%200%200%200%201.6%20-0.55'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'240'%20height%3D'240'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"),#8a6036;
 }
-body {
-  background: var(--cork);
-  background-attachment: fixed;
-}
+/* The cork and its shading are layers of their own that stay still: a fixed background would be painted again on
+   every frame of a scroll, which WebKit does on the processor. */
+body::before,
 body::after {
   content: "";
   position: fixed;
   inset: 0;
   pointer-events: none;
+  will-change: transform;
+}
+body::before {
+  z-index: -1;
+  background: var(--cork);
+}
+body::after {
   background: radial-gradient(ellipse at 55% 40%, transparent 50%, rgba(30, 15, 0, 0.5));
 }
 .shell {
@@ -1547,6 +1783,7 @@ option:checked {
 }
 
 .auto-rule {
+  margin: auto;
   width: min(440px, calc(100vw - 32px));
   padding: var(--space-5);
   border: 1px solid var(--chrome-line);
@@ -1668,7 +1905,7 @@ option:checked {
   z-index: 5;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 2px;
   min-width: max-content;
   padding: var(--space-2);
   background: var(--sheet);
@@ -1677,9 +1914,14 @@ option:checked {
   box-shadow: 0 6px 16px rgba(30, 15, 0, 0.35);
 }
 
+/* Entries are rows of the menu, not buttons of their own: only the menu has an outline. */
 .other-menu .pen {
   justify-content: flex-start;
   text-align: left;
+  border-color: transparent;
+}
+.other-menu .pen:hover:not(:disabled) {
+  border-color: transparent;
 }
 
 .viewer-actions .other-menu {
@@ -1786,12 +2028,11 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
   align-items: flex-start;
   justify-content: center;
   gap: 2px;
-  min-width: 110px;
-  padding: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-3);
   border-radius: 8px;
   font-size: 13px;
 }
-.chips-tabs button.tab-all strong { font-size: 22px; line-height: 1.2; }
+.chips-tabs button.tab-all strong { align-self: flex-end; font-size: 22px; line-height: 1.2; }
 
 /* The services card keeps its place on the right; the tabs give way and scroll sideways when the room is short. */
 .chips-top .chips-tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; padding-bottom: var(--space-1); }

@@ -1,0 +1,17 @@
+[package]
+name = "tdlib-rs-gen"
+version = "1.4.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+documentation = "https://docs.rs/tdlib-rs-gen"
+keywords = [
+    "tdlib",
+    "telegram",
+    "codegen",
+    "api",
+    "tdlib-rs"
+]
+description = "Rust code generator from TDLib's API definitions."
+
+[dependencies]
+tdlib-rs-parser = { path = "../tdlib-rs-parser" }
