@@ -6,12 +6,19 @@ pub const X_HOSTS: &[&str] = &["x.com", "twitter.com", "mobile.x.com"];
 
 /// A plain https page of one of `hosts`: default port, no user name or password.
 pub fn site_page(url: &Url, hosts: &[&str]) -> bool {
+    // On Linux the rule also sees the frames inside a page: the empty ones pages build, and Cloudflare's browser check.
+    if matches!(url.as_str(), "about:blank" | "about:srcdoc") {
+        return true;
+    }
     url.scheme() == "https"
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
-        && url.host_str().is_some_and(|host| hosts.contains(&host))
+        && url.host_str().is_some_and(|host| hosts.contains(&host) || host == CLOUDFLARE_CHECK)
 }
+
+/// Where Cloudflare's "verify you are human" check loads from, inside Fur Affinity's and X's pages.
+const CLOUDFLARE_CHECK: &str = "challenges.cloudflare.com";
 
 /// Whether the main window may show `url`: only the program's own server.
 pub fn is_own_page(url: &Url, origin: &Url) -> bool {
@@ -41,6 +48,9 @@ mod tests {
         assert!(!site_page(&url("https://www.furaffinity.net:8443/"), FA_HOSTS));
         assert!(!site_page(&url("https://x.com/"), FA_HOSTS));
         assert!(site_page(&url("https://mobile.x.com/i/status/1"), X_HOSTS));
+        assert!(site_page(&url("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/if/ov2/av0/rcv/x"), FA_HOSTS));
+        assert!(site_page(&url("about:blank"), FA_HOSTS) && site_page(&url("about:srcdoc"), FA_HOSTS));
+        assert!(!site_page(&url("https://cloudflare.com/"), FA_HOSTS));
         assert!(!site_page(&url("https://evil.example/x.com"), X_HOSTS));
     }
 
