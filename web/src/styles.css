@@ -1897,7 +1897,7 @@ option:checked {
   z-index: 5;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 2px;
   min-width: max-content;
   padding: var(--space-2);
   background: var(--sheet);
@@ -1906,9 +1906,14 @@ option:checked {
   box-shadow: 0 6px 16px rgba(30, 15, 0, 0.35);
 }
 
+/* Entries are rows of the menu, not buttons of their own: only the menu has an outline. */
 .other-menu .pen {
   justify-content: flex-start;
   text-align: left;
+  border-color: transparent;
+}
+.other-menu .pen:hover:not(:disabled) {
+  border-color: transparent;
 }
 
 .viewer-actions .other-menu {
