@@ -71,8 +71,10 @@ export default function PhoneInput({ name, label }: { name: string; label: strin
     <div className="phone">
       <label className="phone-country">
         <span>Country</span>
-        <span className="phone-select" data-dial={dial ? `+${dial}` : "Choose"}>
+        <span className="phone-select">
           <Flag country={country} />
+          {/* WebKitGTK does not redraw attr() when the attribute changes: a new element per code does. */}
+          <span key={dial} className="phone-dial" data-dial={dial ? `+${dial}` : "Choose"} />
           <select value={country} required autoComplete="tel-country-code"
                   onChange={(event) => { setCountry(event.target.value as CountryCode); setTyped(""); }}>
             <option value="" disabled>Choose…</option>

@@ -517,7 +517,11 @@ impl Hub {
     /// Switches the sign-in to a QR code scanned with the Telegram app.
     pub async fn request_qr(&self) -> Result<(), HubError> {
         let _step = self.steps.lock().await;
-        self.session()?.request_qr().await.map_err(telegram_refusal)?;
+        let session = self.session()?;
+        // Another window may have asked already: Telegram refuses a second request while it shows the code.
+        if !matches!(session.login_state(), LoginState::Qr { .. }) {
+            session.request_qr().await.map_err(telegram_refusal)?;
+        }
         lock(&self.inner).new_number = false;
         Ok(())
     }

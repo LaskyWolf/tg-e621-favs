@@ -62,6 +62,9 @@ impl Session for FakeSession {
     }
 
     async fn request_qr(&self) -> telegram::Result<LoginState> {
+        if matches!(*lock(&self.state), LoginState::Qr { .. }) {
+            return Err(telegram::Error::Telegram { code: 400, message: "Call to requestQrCodeAuthentication unexpected".into() });
+        }
         let qr = LoginState::Qr { link: "tg://login?token=abc".into() };
         *lock(&self.state) = qr.clone();
         Ok(qr)
@@ -437,6 +440,7 @@ async fn a_qr_code_signs_in_without_a_code_and_the_next_look_reads_the_account()
     let qr = rig.post_json("/api/hub/qr", json!({})).await;
     assert_eq!(qr["step"], "qr");
     assert!(qr["qr"].as_str().is_some_and(|svg| svg.contains("<svg")), "{qr}");
+    assert_eq!(rig.post_json("/api/hub/qr", json!({})).await["step"], "qr", "a second window asks again");
     *lock(&rig.session(0).state) = LoginState::Ready; // the phone scanned it
     let hub = json_of(rig.get("/api/hub").await).await;
     assert_eq!((&hub["step"], &hub["account"]), (&json!("chats"), &json!("Ann")));

@@ -1365,7 +1365,7 @@ button.pics:disabled {
   align-items: center;
 }
 /* The closed picker shows only the flag and the code; the open list keeps the country names. */
-.phone-select::after {
+.phone-dial::after {
   content: attr(data-dial);
   position: absolute;
   left: 40px;
