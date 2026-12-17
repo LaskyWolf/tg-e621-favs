@@ -262,7 +262,7 @@ function Sheet({ row, onChoose, faPending = false, onToggle, leftOut = false,
       {comparing && <CardCompare row={row} onDelete={onDelete} onDifferent={onDifferent} onSame={onSame}
                                  onClose={() => setComparing(false)} />}
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
-             onCompare={row.images.length ? () => setComparing(true) : undefined} />
+             onCompare={row.images.length && !row.deleted ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
             onKeep={onKeep} onLike={onLike} />
     </article>

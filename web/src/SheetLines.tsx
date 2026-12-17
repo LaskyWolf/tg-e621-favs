@@ -139,6 +139,7 @@ function Summary({ row, found }: { row: Row; found: Found }) {
   return (
     <>
       <Heading row={row} />
+      {row.deleted && <p><strong>Deleted from Telegram</strong></p>}
       <OutcomeLine row={row} found={found} />
       {main && <MainNotes main={main} />}
       {tweet && <p className="muted">{tweetHow(tweet)}</p>}
@@ -206,8 +207,9 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
       <PickLine leftOut={leftOut} picking={picking} />
       <OtherMatches row={row} matches={found.matches} />
       {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
-      {/* Older checks wrote a note again for each picture of a message that said the same. */}
-      {[...new Set(row.notes)].map((note) => (
+      {/* Older checks wrote a note again for each picture of a message that said the same. The one about the deleted
+          message is the line under the heading. */}
+      {[...new Set(row.notes)].filter((note) => !note.startsWith("Deleted from Telegram")).map((note) => (
         <p key={note} className="muted">
           {note[0].toUpperCase() + note.slice(1)}
         </p>

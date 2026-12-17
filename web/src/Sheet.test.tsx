@@ -239,10 +239,21 @@ describe("Sheet", () => {
     expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();  // already gone from Telegram
   });
 
-  it("says a duplicate of the same file is not downloaded again, and offers no delete once it is deleted", () => {
-    show(row(9, "no_match", { duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+  it("says once, under the heading, that a message was deleted from Telegram", () => {
+    show(row(6, "favorited", { deleted: true, notes: ["Deleted from Telegram after favoriting or skipping", "another note"] }));
+    expect(screen.getAllByText(/Deleted from Telegram/).map((line) => line.textContent)).toEqual(["Deleted from Telegram"]);
+    expect(screen.getByText("Another note")).toBeTruthy();
+    cleanup();
+    show(row(6, "favorited"));
+    expect(screen.queryByText(/Deleted from Telegram/)).toBeNull();
+  });
+
+  it("says a duplicate of the same file is not downloaded again, and offers no delete or Compare once it is deleted", () => {
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
     expect(screen.getByText(/Same file as/).textContent).toBe("Same file as #2. Not downloaded again");
     expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Compare" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "The picture of message 2" })).toBeNull();
   });
 
   it("compares a duplicate with the older message side by side, and deletes it from there", () => {
@@ -265,15 +276,6 @@ describe("Sheet", () => {
     fireEvent.click(button("The picture of message 2"));  // the small picture opens it too
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete #9 from Telegram" }));
     expect(onDelete).toHaveBeenCalledWith(9, 2, false);
-    cleanup();
-    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }),
-         { onDelete, onDifferent });
-    fireEvent.click(button("Compare"));
-    const done = screen.getByRole("dialog");
-    expect(within(done).queryByRole("button", { name: /They are/ })).toBeNull();
-    expect(within(done).getByText("Same file.")).toBeTruthy();
-    expect(within(done).queryByRole("button", { name: /Delete/ })).toBeNull();  // already gone from Telegram
-    expect(within(done).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close"]);
   });
 
   it("never offers to call a video the same as its look-alike, since only a frame of it is kept", () => {
