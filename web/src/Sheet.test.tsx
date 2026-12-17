@@ -73,26 +73,26 @@ describe("Sheet", () => {
   it("lets you say a match isn't your picture, and take it back, under the pictures", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7")] }), { onWrong });
-    expect(choices()).toEqual(["Add", "Skip", "Not my picture"]);
-    fireEvent.click(button("Not my picture"));
+    expect(choices()).toEqual(["Add", "Skip", "Wrong match"]);
+    fireEvent.click(button("Wrong match"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
     expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "My picture after all"]);  // you may still like the post
-    fireEvent.click(button("My picture after all"));
+    expect(choices()).toEqual(["Add", "Skip", "Right match after all"]);  // you may still like the post
+    fireEvent.click(button("Right match after all"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited" })], deleted: true }), { onWrong });
-    expect(screen.queryByRole("button", { name: /Not my picture/ })).toBeNull();  // its message is gone already
+    expect(screen.queryByRole("button", { name: /Wrong match/ })).toBeNull();  // its message is gone already
   });
 
-  it("keeps one Not my picture button and puts the other matches' in the … menu", () => {
+  it("keeps one Wrong match button and puts the other matches' in the … menu", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7"), e621("8"), e621("9")] }), { onWrong });
-    expect(screen.getAllByRole("button", { name: /^Not my picture/ }).map((b) => b.textContent)).toEqual(["Not my picture #7"]);
+    expect(screen.getAllByRole("button", { name: /^Wrong match/ }).map((b) => b.textContent)).toEqual(["Wrong match #7"]);
     fireEvent.click(button("More options"));
-    fireEvent.click(button("Not my picture #9"));
+    fireEvent.click(button("Wrong match #9"));
     expect(onWrong).toHaveBeenCalledWith(12, "9", undefined, true);
   });
 
@@ -100,14 +100,14 @@ describe("Sheet", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });
     expect(screen.getByText("In your favorites, but is it your picture? The message stays in Telegram until you say")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "…", "Undo e621 favorite"]);
-    fireEvent.click(button("Add"));  // my picture
+    expect(choices()).toEqual(["Same picture", "Not the same picture", "…", "Undo e621 favorite"]);
+    fireEvent.click(button("Same picture"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, false);
-    fireEvent.click(button("Skip"));  // not my picture
+    fireEvent.click(button("Not the same picture"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited", probable: true, mine: true })] }), { onWrong });
-    expect(screen.queryByRole("button", { name: "My picture" })).toBeNull();  // you said it is
+    expect(screen.queryByRole("button", { name: "Same picture" })).toBeNull();  // you said it is
   });
 
   it("names the post number when two matches share a site", () => {
