@@ -101,13 +101,24 @@ async fn check_all_checks_the_videos_after_the_new_messages_but_not_after_a_stop
 }
 
 #[tokio::test]
-async fn check_everything_checks_the_chat_and_each_site_with_their_own_counts() {
+async fn check_everything_checks_the_chat_and_each_connected_site_with_their_own_counts() {
+    let env = chat(2).await;
+    let live = env.live();
+    live.set_x(true);
+    live.check_everything(&CancellationToken::new()).await;
+    let notices = live.state(0).notices;
+    assert!(!notices.iter().any(|text| text.contains("Connect Bluesky")), "{notices:?}");
+    assert!(notices.iter().any(|text| text == "Checked your X likes."), "{notices:?}");
+    assert!(notices.iter().any(|text| text == "Run finished."), "{notices:?}");
+}
+
+#[tokio::test]
+async fn check_everything_leaves_out_the_accounts_you_never_connected() {
     let env = chat(2).await;
     let live = env.live();
     live.check_everything(&CancellationToken::new()).await;
     let notices = live.state(0).notices;
-    assert!(notices.iter().any(|text| text.contains("Connect Bluesky")), "{notices:?}");
-    assert!(notices.iter().any(|text| text == "Checked your X likes."), "{notices:?}");
+    assert!(!notices.iter().any(|text| text.contains("X likes") || text.contains("Bluesky")), "{notices:?}");
     assert!(notices.iter().any(|text| text == "Run finished."), "{notices:?}");
 }
 

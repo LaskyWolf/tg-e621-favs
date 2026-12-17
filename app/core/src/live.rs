@@ -54,6 +54,8 @@ pub struct Parts {
     pub telegram: Arc<dyn Telegram>,
     pub services: Arc<Services>,
     pub bluesky: Option<bluesky::Account>,
+    /// Whether you signed in on X in the program's X window.
+    pub x: bool,
     /// The Fur Affinity login, or why there is none.
     pub fa: std::result::Result<furaffinity::Account, String>,
     pub window: Arc<dyn LikeWindow>,
@@ -73,6 +75,7 @@ pub struct Parts {
 
 struct Accounts {
     bluesky: Option<Arc<bluesky::Account>>,
+    x: bool,
     fa: Option<Arc<furaffinity::Account>>,
     fa_off: Option<String>,
 }
@@ -201,7 +204,7 @@ impl Live {
             rule,
             choices,
             board: Mutex::new(board),
-            accounts: Mutex::new(Accounts { bluesky: parts.bluesky.map(Arc::new), fa, fa_off }),
+            accounts: Mutex::new(Accounts { bluesky: parts.bluesky.map(Arc::new), x: parts.x, fa, fa_off }),
             jobs: Mutex::new(JobState { task: None, auto: None, job: None, nuking: false, workers: DEFAULT_WORKERS, counters: vec![] }),
             fa_tabs: Mutex::new(FaTabs::default()),
             previews: Mutex::new(previews),
@@ -264,6 +267,22 @@ impl Live {
 
     pub(crate) fn bluesky(&self) -> Option<Arc<bluesky::Account>> {
         lock(&self.accounts).bluesky.clone()
+    }
+
+    /// Says you signed in on X, so Start check reads your X likes too.
+    pub fn set_x(&self, signed_in: bool) {
+        lock(&self.accounts).x = signed_in;
+    }
+
+    /// Whether Start check should read your likes on `site`: only for an account you connected, so a check never
+    /// opens the X window, or reports a missing Bluesky login, unasked.
+    pub(crate) fn likes_connected(&self, site: &str) -> bool {
+        let accounts = lock(&self.accounts);
+        match site {
+            "bluesky" => accounts.bluesky.is_some(),
+            "x" => accounts.x,
+            _ => false,
+        }
     }
 
     /// Takes the Fur Affinity login again, such as one just made in the program's own window.

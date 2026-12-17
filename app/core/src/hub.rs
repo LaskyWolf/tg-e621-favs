@@ -490,6 +490,9 @@ impl Hub {
         self.windows.x_sign_in().await.map_err(|error| refused(format!("{error:#}")))?;
         let mut inner = lock(&self.inner);
         inner.settings.set("x_signed_in", true);
+        if let Some(live) = &inner.live {
+            live.set_x(true);
+        }
         self.save(&inner)
     }
 
@@ -661,6 +664,7 @@ impl Hub {
             telegram,
             services: Arc::new(services),
             bluesky: bluesky::account_from(&http, settings.bluesky_handle(), settings.get_str("bluesky_app_password")),
+            x: settings.get("x_signed_in") == Some(&Value::Bool(true)),
             fa: saved_fa(settings),
             window: Arc::clone(&self.windows) as Arc<dyn LikeWindow>,
             fa_browser: Arc::clone(&self.windows) as Arc<dyn FaBrowser>,

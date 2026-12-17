@@ -234,7 +234,8 @@ impl Live {
     /// ends all of them; a site that can't be read says why on the page and the others go on.
     pub async fn check_everything(self: &Arc<Self>, cancel: &CancellationToken) {
         let chat = self.counter();
-        let sites: Vec<_> = SITES.iter().map(|site| (*site, self.counter())).collect();
+        // Only connected accounts: reading X likes opens a window, which must not happen when you never signed in.
+        let sites: Vec<_> = SITES.iter().filter(|site| self.likes_connected(site)).map(|site| (*site, self.counter())).collect();
         let chat_job = self.check_all(&chat, cancel);
         let site_jobs = futures_util::future::join_all(sites.iter().map(|(site, counter)| self.import_likes(site, counter, cancel)));
         tokio::join!(chat_job, site_jobs);

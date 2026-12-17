@@ -401,6 +401,7 @@ impl Env {
             telegram: Arc::new(Arc::clone(&self.telegram)) as Arc<dyn Telegram>,
             services: self.services(),
             bluesky: None::<bluesky::Account>,
+            x: false,
             fa,
             window: Arc::new(Windows),
             fa_browser: Arc::new(Window(MatchState::Favorited)),
