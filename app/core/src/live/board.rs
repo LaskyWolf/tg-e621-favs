@@ -316,7 +316,7 @@ impl Board {
             if let Some(judged) = wrong.get(&(row.message, found.site.clone(), found.post.clone())) {
                 mark_wrong(found, *judged); // a new check finds it again
             }
-            found.probable = (!rule.auto_match(found, None)).then_some(true);
+            found.probable = (!rule.sure_enough(found)).then_some(true);
         }
     }
 
