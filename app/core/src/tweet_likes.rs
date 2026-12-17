@@ -57,7 +57,16 @@ pub async fn like_bluesky(account: Option<&Account>, url: &str, liked: bool) -> 
     } else {
         account.unlike(&post).await?;
     }
-    account.state(&post).await
+    Ok(account.state(&post).await?.map(|state| after_click(state, liked)))
+}
+
+/// Bluesky takes a few seconds to show a new like: read right after the click, it may still tell the old state. What
+/// you just did is what counts, and the count moves by one if Bluesky hasn't caught up yet.
+fn after_click(state: LikeState, liked: bool) -> LikeState {
+    if state.liked == liked {
+        return state;
+    }
+    LikeState { count: (state.count + if liked { 1 } else { -1 }).max(0), liked }
 }
 
 /// The like state of a tweet after the X window ran: `result` is what it reported ("gone", "unliked", ...).
@@ -145,6 +154,14 @@ mod tests {
         let mut again = row(1, false, vec![tweet(BSKY, true, 1.0)]);
         likes.apply_likes(&mut again);
         assert_eq!(again.tweets.unwrap()[0].like, None);
+    }
+
+    #[test]
+    fn a_like_bluesky_has_not_shown_yet_still_counts() {
+        assert_eq!(after_click(LikeState { count: 1929, liked: false }, true), LikeState { count: 1930, liked: true });
+        assert_eq!(after_click(LikeState { count: 1930, liked: true }, true), LikeState { count: 1930, liked: true });
+        assert_eq!(after_click(LikeState { count: 5, liked: true }, false), LikeState { count: 4, liked: false });
+        assert_eq!(after_click(LikeState { count: 0, liked: true }, false), LikeState { count: 0, liked: false });
     }
 
     #[tokio::test]
