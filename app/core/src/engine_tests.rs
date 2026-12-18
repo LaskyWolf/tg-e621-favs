@@ -207,6 +207,31 @@ async fn the_automatic_rule_leaves_a_video_for_you_however_close_and_liked() {
 }
 
 #[tokio::test]
+async fn a_video_matched_to_a_still_picture_is_not_trusted() {
+    let env = Env::new().await;
+    env.telegram.add(video(1));
+    env.e621_has(vec![e621_post(7, false, 0)]).await;
+    env.fluffle_answers(exact(7)).await;
+    env.run(env.check(env.options(), &notices()), &[1]).await.unwrap();
+    let found = &env.card(1)["matches"][0];
+    assert_eq!((found["trusted"].as_bool(), found["fit"]["moving"].as_bool()), (Some(false), Some(false)));
+    assert!(env.card(1)["notes"].to_string().contains("still picture"));
+}
+
+#[tokio::test]
+async fn the_version_as_long_and_shaped_as_the_video_becomes_its_match() {
+    let env = Env::new().await;
+    env.telegram.add(video(1)); // 4 seconds, 640 × 360
+    // Fluffle finds #7, a longer cut; #6, its parent, lasts as long as the video
+    env.e621_has(vec![e621_video(6, 4.2, 1280, 720, None), e621_video(7, 12.0, 1280, 720, Some(6))]).await;
+    env.fluffle_answers(exact(7)).await;
+    env.run(env.check(env.options(), &notices()), &[1]).await.unwrap();
+    let found = &env.card(1)["matches"][0];
+    assert_eq!(found["post"], "6");
+    assert_eq!((found["fit"]["length"].as_bool(), found["fit"]["shape"].as_bool()), (Some(true), Some(true)));
+}
+
+#[tokio::test]
 async fn a_post_you_turned_down_is_never_favorited_again() {
     let env = chat_with_match(1, false, 0).await;
     let check = env.check(applying(&env), &notices());

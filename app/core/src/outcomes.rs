@@ -218,7 +218,7 @@ mod tests {
         Match {
             post: post.into(), via, score: Some(score), trusted: true, site: None, thumb: None, state: Some(state),
             auto: None, wrong: None, mine: None, probable: None, post_score: None, views: None, faves: None,
-            in_favorites: None, close_versions: None,
+            in_favorites: None, close_versions: None, fit: None,
         }
     }
 

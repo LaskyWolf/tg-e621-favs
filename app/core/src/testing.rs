@@ -81,6 +81,7 @@ pub fn found(post: &str, site: Option<&str>, state: MatchState) -> Match {
         faves: None,
         in_favorites: None,
         close_versions: None,
+        fit: None,
     }
 }
 
@@ -132,6 +133,16 @@ pub fn video(id: i64) -> Message {
 pub fn e621_post(id: i64, favorited: bool, score: i64) -> Value {
     json!({"id": id, "stats": {"is_favorited": favorited, "score": {"total": score}}, "sources": [],
            "files": {"preview": {"jpg": "p.jpg"}, "sample": {"jpg": "s.jpg"}, "original": {"url": "f.jpg"}}})
+}
+
+/// An e621 video post lasting `seconds`, `width` × `height`, the child of `parent` when given.
+pub fn e621_video(id: i64, seconds: f64, width: u32, height: u32, parent: Option<i64>) -> Value {
+    let mut post = e621_post(id, false, 0);
+    post["files"]["meta"] = json!({"ext": "webm", "duration": seconds});
+    post["files"]["original"] = json!({"url": format!("{id}.webm"), "width": width, "height": height});
+    post["files"]["video"] = json!({"has": true, "original": {"url": format!("{id}.webm")}});
+    post["relationships"] = json!({"parent_id": parent, "children": if parent.is_none() { json!([0]) } else { json!([]) }});
+    post
 }
 
 pub fn fluffle_hit(url: &str, kind: &str, distance: f64, platform: &str) -> Value {
@@ -325,6 +336,13 @@ impl Env {
         let answer = move |request: &wiremock::Request| {
             let tags = request.url.query_pairs().find(|(key, _)| key == "tags").map(|(_, tags)| tags.into_owned()).unwrap_or_default();
             let favorites_only = tags.contains(" fav:");
+            // the versions of a drawing: "~id:4 ~parent:4 ~parent:5" lists 4 and the children of 4 and 5
+            if tags.starts_with('~') {
+                let wanted = |key: &str| tags.split(' ').filter_map(|tag| tag.strip_prefix(key)).map(str::to_owned).collect::<Vec<_>>();
+                let (ids, parents) = (wanted("~id:"), wanted("~parent:"));
+                let found: Vec<&Value> = posts.iter().filter(|post| ids.contains(&post["id"].to_string()) || parents.contains(&post["relationships"]["parent_id"].to_string())).collect();
+                return ResponseTemplate::new(200).set_body_json(found);
+            }
             let ids: Vec<&str> = tags.trim_start_matches("id:").split(' ').next().unwrap_or("").split(',').collect();
             let found: Vec<&Value> = posts.iter().filter(|post| ids.contains(&post["id"].to_string().as_str())).filter(|post| !favorites_only || post["stats"]["is_favorited"] == true).collect();
             ResponseTemplate::new(200).set_body_json(found)

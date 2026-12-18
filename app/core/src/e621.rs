@@ -30,6 +30,33 @@ pub struct PostFiles {
 pub struct Version {
     pub post: String,
     pub preview: Option<String>,
+    pub motion: Motion,
+}
+
+/// What tells a video or GIF post apart without opening it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Motion {
+    /// A video or GIF, not a still picture.
+    pub moving: bool,
+    /// How long it lasts, when e621 says.
+    pub seconds: Option<f64>,
+    pub width: u32,
+    pub height: u32,
+    /// The smallest copy ffmpeg can take frames from: e621's 480p copy of a video when it made one.
+    pub frames_from: Option<String>,
+}
+
+pub fn motion_of(post: &Value) -> Motion {
+    let files = &post["files"];
+    let text = |value: &Value| value.as_str().filter(|url| !url.is_empty()).map(str::to_owned);
+    let video = &files["video"];
+    let moving = video["has"].as_bool() == Some(true) || files["meta"]["ext"].as_str() == Some("gif");
+    let frames_from = text(&video["samples"]["480p"]["url"])
+        .or_else(|| text(&video["variants"]["mp4"]["url"]))
+        .or_else(|| text(&files["original"]["url"]))
+        .filter(|_| moving);
+    let side = |key: &str| files["original"][key].as_u64().unwrap_or(0) as u32;
+    Motion { moving, seconds: files["meta"]["duration"].as_f64().filter(|seconds| *seconds > 0.0), width: side("width"), height: side("height"), frames_from }
 }
 
 /// The file a video or GIF post plays.
@@ -90,7 +117,13 @@ pub struct E621Account {
     waits: Vec<Duration>,
     /// When the previous request started; held across a request so only one runs at a time.
     turn: Mutex<Option<Instant>>,
+    /// Posts e621 sent lately, so the next question about one of them, as a check asks two or three, takes no request.
+    known: std::sync::Mutex<HashMap<String, (Instant, Value)>>,
 }
+
+/// How long a post e621 sent answers for it: a check's questions about one post come within seconds of each other.
+/// A favorite added or removed here forgets the post at once.
+const KNOWN_FOR: Duration = Duration::from_secs(600);
 
 impl E621Account {
     pub fn new(http: Client, user: &str, api_key: &str) -> Self {
@@ -99,7 +132,7 @@ impl E621Account {
 
     /// An account that asks `base`, pauses `pause` between requests and waits `waits` before each new try.
     pub fn with_base(http: Client, base: &str, user: &str, api_key: &str, pause: Duration, waits: Vec<Duration>) -> Self {
-        Self { http, base: base.to_owned(), user: user.to_owned(), key: api_key.to_owned(), pause, waits, turn: Mutex::new(None) }
+        Self { http, base: base.to_owned(), user: user.to_owned(), key: api_key.to_owned(), pause, waits, turn: Mutex::new(None), known: Default::default() }
     }
 
     /// The answer to one request, tried again on temporary failures. A 429 is `LimitReached`.
@@ -140,18 +173,64 @@ impl E621Account {
     }
 
     pub async fn is_favorite(&self, post: &str) -> Result<bool> {
-        let tags = format!("id:{post} fav:{}", self.user);
-        let response = self.request(Method::GET, "/posts.json", &[("tags", tags)], &[], None).await?;
-        let found: Vec<Value> = response.error_for_status()?.json().await?;
-        Ok(!found.is_empty())
+        let Some(found) = self.post(post).await? else { return Ok(false) };
+        Ok(post_files(&found)?.favorited)
+    }
+
+    /// What e621 sent about `post`, None for a post it doesn't have; asked once for the questions of a check.
+    pub async fn post(&self, post: &str) -> Result<Option<Value>> {
+        if let Some(found) = self.known(post) {
+            return Ok(Some(found));
+        }
+        Ok(self.posts_json(&[post.to_owned()]).await?.into_iter().next())
+    }
+
+    fn known(&self, post: &str) -> Option<Value> {
+        let known = crate::shared::lock(&self.known);
+        known.get(post).filter(|(when, _)| when.elapsed() < KNOWN_FOR).map(|(_, found)| found.clone())
+    }
+
+    fn remember(&self, found: &[Value]) {
+        let mut known = crate::shared::lock(&self.known);
+        known.retain(|_, (when, _)| when.elapsed() < KNOWN_FOR);
+        for post in found {
+            if let Some(id) = post["id"].as_i64() {
+                known.insert(id.to_string(), (Instant::now(), post.clone()));
+            }
+        }
+    }
+
+    fn forget(&self, post: &str) {
+        crate::shared::lock(&self.known).remove(post);
+    }
+
+    /// The posts e621 sent for these numbers, up to 100; the ones it sent lately take no request.
+    async fn posts_json(&self, posts: &[String]) -> Result<Vec<Value>> {
+        let (mut found, asked): (Vec<Value>, Vec<String>) = {
+            let mut found = vec![];
+            let mut asked = vec![];
+            for post in posts {
+                match self.known(post) {
+                    Some(known) => found.push(known),
+                    None => asked.push(post.clone()),
+                }
+            }
+            (found, asked)
+        };
+        if !asked.is_empty() {
+            let query = [("tags", format!("id:{}", asked.join(","))), ("limit", "100".to_owned())];
+            let response = self.request(Method::GET, "/posts.json", &query, &[], None).await?;
+            let sent: Vec<Value> = response.error_for_status()?.json().await?;
+            self.remember(&sent);
+            found.extend(sent);
+        }
+        Ok(found)
     }
 
     /// `{post: files}` for up to 100 posts. Deleted posts are missing.
     pub async fn posts(&self, posts: &[String]) -> Result<HashMap<String, PostFiles>> {
-        let query = [("tags", format!("id:{}", posts.join(","))), ("limit", "100".to_owned())];
-        let response = self.request(Method::GET, "/posts.json", &query, &[], None).await?;
-        let found: Vec<Value> = response.error_for_status()?.json().await?;
-        found
+        self.posts_json(posts)
+            .await?
             .iter()
             .map(|post| Ok((post["id"].as_i64().context("e621 sent a post without an id")?.to_string(), post_files(post)?)))
             .collect()
@@ -161,9 +240,7 @@ impl E621Account {
     /// other children and its own children, as e621 groups the versions of one drawing (with or without text, other
     /// colors...). Empty when e621 links no other version to it, or doesn't have it.
     pub async fn family(&self, post: &str) -> Result<Vec<Version>> {
-        let response = self.request(Method::GET, "/posts.json", &[("tags", format!("id:{post}"))], &[], None).await?;
-        let found: Vec<Value> = response.error_for_status()?.json().await?;
-        let Some(first) = found.first() else { return Ok(vec![]) };
+        let Some(first) = self.post(post).await? else { return Ok(vec![]) };
         let relationships = &first["relationships"];
         let parent = relationships["parent_id"].as_i64().map(|parent| parent.to_string());
         let children = relationships["children"].as_array().is_some_and(|children| !children.is_empty());
@@ -174,17 +251,19 @@ impl E621Account {
         let tags = format!("~id:{root} ~parent:{root} ~parent:{post}");
         let response = self.request(Method::GET, "/posts.json", &[("tags", tags), ("limit", "50".to_owned())], &[], None).await?;
         let found: Vec<Value> = response.error_for_status()?.json().await?;
+        self.remember(&found);
         Ok(found
             .iter()
             .filter_map(|other| {
                 let preview = url_at(other, &["files", "preview", "jpg"]).ok().flatten();
-                Some(Version { post: other["id"].as_i64()?.to_string(), preview })
+                Some(Version { post: other["id"].as_i64()?.to_string(), preview, motion: motion_of(other) })
             })
             .collect())
     }
 
     /// True when this added the favorite, false when it was already there.
     pub async fn favorite(&self, post: &str) -> Result<bool> {
+        self.forget(post);
         let mut failed = vec![];
         let form = [("post_id", post.to_owned())];
         let response = self.request(Method::POST, "/favorites.json", &[], &form, Some(&mut failed)).await?;
@@ -198,6 +277,7 @@ impl E621Account {
     }
 
     pub async fn unfavorite(&self, post: &str) -> Result<()> {
+        self.forget(post);
         let response = self.request(Method::DELETE, &format!("/favorites/{post}.json"), &[], &[], None).await?;
         if response.status() != StatusCode::NOT_FOUND {
             response.error_for_status()?;
@@ -243,11 +323,28 @@ mod tests {
         let account = account(&server, Duration::ZERO);
         let family = account.family("5").await.unwrap();
         assert_eq!(family.iter().map(|version| version.post.as_str()).collect::<Vec<_>>(), ["4", "5", "6"]);
-        assert_eq!(family[1], Version { post: "5".into(), preview: Some("p.jpg".into()) });
+        assert_eq!((family[1].post.as_str(), family[1].preview.as_deref()), ("5", Some("p.jpg")));
         assert!(account.family("9").await.unwrap().is_empty());
         let before = server.received_requests().await.unwrap().len();
         assert!(account.family("8").await.unwrap().is_empty());
         assert_eq!(server.received_requests().await.unwrap().len(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn a_check_asks_e621_about_a_post_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/posts.json")).respond_with(ResponseTemplate::new(200).set_body_json(json!([e621_post(5)]))).mount(&server).await;
+        Mock::given(method("POST")).and(path("/favorites.json")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let account = account(&server, Duration::ZERO);
+        // the versions, whether it is a favorite, and its score: one request
+        assert!(account.family("5").await.unwrap().is_empty());
+        assert!(!account.is_favorite("5").await.unwrap());
+        assert_eq!(account.posts(&["5".into()]).await.unwrap()["5"].score, 3);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        // a favorite added here makes the next question a new one
+        account.favorite("5").await.unwrap();
+        account.is_favorite("5").await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
     }
 
     #[test]
@@ -319,7 +416,9 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST")).respond_with(first).up_to_n_times(1).mount(&server).await;
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(422)).mount(&server).await;
-        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(json!([e621_post(7)]))).mount(&server).await;
+        let mut favorited = e621_post(7);
+        favorited["stats"]["is_favorited"] = json!(true);
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(json!([favorited]))).mount(&server).await;
         account(&server, Duration::ZERO).favorite("7").await.unwrap()
     }
 
