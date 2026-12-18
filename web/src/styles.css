@@ -225,7 +225,7 @@ select:disabled {
 
 .browser-status {
   background: var(--bar);
-  color: var(--wall-text);
+  color: var(--text);
   border-color: var(--line);
   pointer-events: none;
 }
@@ -2127,3 +2127,16 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
   .dd-list { animation: none; }
   .dd-button svg, .pager .dot { transition: none; }
 }
+
+/* How a video's e621 post compares with it: the ✓ and ✗ carry the meaning, the colour only helps. */
+.fit { font-variant-numeric: tabular-nums; }
+.fit-on { color: var(--ink); font-weight: 600; }
+.fit-off { color: var(--red-ink); }
+
+/* The wait before a delete leaves Telegram: neutral, as it is no error. */
+.toast-undo {
+  background: var(--bar);
+  color: var(--text);
+  border-color: var(--line);
+}
+.toast-undo strong { font-variant-numeric: tabular-nums; }

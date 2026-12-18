@@ -3,7 +3,7 @@ import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
 import xIcon from "./icons/x.svg";
-import type { Copy, Match, Row } from "./api";
+import { isMoving, type Copy, type Match, type Row } from "./api";
 import LikeButton from "./LikeButton";
 import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
@@ -69,7 +69,6 @@ function KeepButton({ row, onKeep }: { row: Row; onKeep: (message: number, kept:
 }
 
 /** A video or GIF: only one frame of it is kept when its message is deleted. */
-const isMoving = (row: Row) => row.source === "video" || row.source === "gif";
 
 /** The duplicate a card may still delete from Telegram, if any. Only a frame of a video is kept, so a video that
  * merely looks like another isn't offered for deleting. */
@@ -288,7 +287,7 @@ function CardCompare({ row, onDelete, onDifferent, onSame, onClose }: Pick<Props
       moving={isMoving(row)}
       onDelete={deletes && onDelete && (() => onDelete(row.message, deletes.of, deletes.same))}
       onDifferent={ask(asks, onDifferent)}
-      onSame={ask(asks && !isMoving(row), onSame)}
+      onSame={ask(asks, onSame)}
       onClose={onClose}
     />
   );

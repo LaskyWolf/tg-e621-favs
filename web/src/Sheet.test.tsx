@@ -324,14 +324,24 @@ describe("Sheet", () => {
     expect(onDelete).toHaveBeenCalledWith(9, 2, false);
   });
 
-  it("never offers to call a video the same as its look-alike, since only a frame of it is kept", () => {
-    show(row(9, "no_match", { source: "video", images: ["/thumb/9"], duplicate: { of: 2, same: false } }),
-         { onDifferent: vi.fn<(message: number) => void>(), onSame: vi.fn<(message: number) => void>() });
+  it("says how a video's e621 post compares with it, with a mark besides the colour", () => {
+    show(row(9, "would_favorite", { moving: true, seconds: 8, matches: [e621("7", { fit: { moving: true, length: false, shape: true, seconds: 12 } })] }));
+    expect(screen.getByText(/Lasts/).parentElement?.textContent).toBe("✗ Lasts 0:12, yours 0:08 · ✓ same shape");
+    cleanup();
+    show(row(9, "would_favorite", { source: "video", matches: [e621("7", { fit: { moving: false } })] }));
+    expect(screen.getByText("✗ e621's post is a still picture, not a video")).toBeTruthy();
+  });
+
+  it("plays both look-alike videos, so you can call them the same after watching", () => {
+    const onSame = vi.fn<(message: number) => void>();
+    show(row(9, "no_match", { moving: true, source: "e621 link", images: ["/thumb/9"], duplicate: { of: 2, same: false } }),
+         { onDifferent: vi.fn<(message: number) => void>(), onSame });
     fireEvent.click(button("Compare"));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "They are different" })).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: "They are the same" })).toBeNull();
-    expect(dialog.textContent).not.toContain("press They are the same");
+    expect(within(dialog).getByLabelText("The video of message 9").getAttribute("src")).toBe("/video/9");
+    expect(within(dialog).getByLabelText("The video of message 2").getAttribute("src")).toBe("/video/2");
+    fireEvent.click(within(dialog).getByRole("button", { name: "They are the same" }));
+    expect(onSame).toHaveBeenCalledWith(9);
   });
 
   it("says a look-alike you called the same goes with the older card", () => {
@@ -434,7 +444,7 @@ describe("likes on Bluesky posts", () => {
   it("shows the count and asks to like the post of the card", () => {
     const onLike = vi.fn<(message: number, url: string, liked: boolean) => void>();
     show(tweet(bsky, { count: 1200, liked: false }), { onLike });
-    fireEvent.click(button(/^Like · 1,200$/));
+    fireEvent.click(button(`Like · ${(1200).toLocaleString()}`));
     expect(onLike).toHaveBeenCalledWith(60, bsky, true);
   });
 

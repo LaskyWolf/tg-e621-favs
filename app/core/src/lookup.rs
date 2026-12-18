@@ -145,6 +145,8 @@ pub struct Found {
     pub source: &'static str,
     /// A video or GIF: only a frame of it was searched.
     pub moving: bool,
+    /// How many seconds a video or GIF lasts, when Telegram says.
+    pub seconds: Option<u32>,
     pub images: Vec<String>,
     pub matches: Vec<Match>,
     pub closest: Option<Match>,
@@ -534,6 +536,7 @@ impl<'a> Lookup<'a> {
         Found {
             source: source_of(self.item, &self.posts, &self.tweets, &self.fa_posts),
             moving: self.item.message().is_some_and(Message::is_moving),
+            seconds: self.item.message().filter(|message| message.is_moving()).and_then(|message| message.file.as_ref()).map(|file| file.duration).filter(|seconds| *seconds > 0),
             images,
             matches: matches.into_values().collect(),
             closest: self.closest,

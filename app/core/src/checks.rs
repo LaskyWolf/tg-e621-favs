@@ -341,6 +341,9 @@ fn row_of(item: &Item, apply: bool, outcome: Outcome, found: Option<Found>, erro
     if let Some(found) = found {
         extra.insert("file".into(), found.file.into());
         extra.insert("looks".into(), found.looks.into());
+        if let Some(seconds) = found.seconds {
+            extra.insert("seconds".into(), seconds.into());
+        }
         row.source = Some(found.source.to_owned());
         row.moving = found.moving.then_some(true);
         row.images = found.images;

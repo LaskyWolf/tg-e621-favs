@@ -323,9 +323,13 @@ impl Live {
     pub fn same(&self, message: i64) -> Answer {
         let older = self.look_alike(message)?;
         let before = self.seq();
-        let moving = self.board().rows.get(&message).is_some_and(is_moving);
-        if moving {
-            return Err(bad("Only a frame of a video is kept, so two videos can't be called the same from their pictures."));
+        let board = self.board();
+        let gone = |number| board.rows.get(&number).is_some_and(|row| row.deleted == Some(true));
+        // Compare plays both videos from Telegram: one deleted left only a frame, too little to call them the same
+        let refused = board.rows.get(&message).is_some_and(is_moving) && (gone(message) || gone(older));
+        drop(board);
+        if refused {
+            return Err(bad("One of the two videos is gone from Telegram and only a frame of it is kept, so they can't be called the same."));
         }
         self.board().record_same(message, older);
         Ok(self.state(before))

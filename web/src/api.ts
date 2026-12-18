@@ -36,6 +36,20 @@ export interface Match {
   in_favorites?: boolean;
   /** e621 has other versions of the drawing about as like the picture: you tell which it is. */
   close_versions?: boolean;
+  /** For a video or GIF: how the e621 post compares with it. */
+  fit?: Fit;
+}
+
+/** How an e621 post compares with a video or GIF without opening either; a missing field is unknown. */
+export interface Fit {
+  /** As long, within a second. */
+  length?: boolean;
+  /** The same width to height. */
+  shape?: boolean;
+  /** The post is a video or GIF, not a still picture. */
+  moving: boolean;
+  /** How long the post lasts. */
+  seconds?: number;
 }
 
 /** Where an image found nowhere but X is on X. */
@@ -77,7 +91,14 @@ export interface Row {
    * the same, and can be another version of it. */
   /** `checked`: a look-alike you called the same picture; it goes from Telegram with the older card. */
   duplicate?: { of: number; same: boolean; checked?: boolean };
+  /** A video or GIF, whatever led to its post. Older cards only say so by their source. */
+  moving?: boolean;
+  /** How many seconds a video or GIF lasts, when Telegram said. */
+  seconds?: number;
 }
+
+/** Whether a card is a video or GIF: only a frame of it is searched and kept. */
+export const isMoving = (row: Row) => Boolean(row.moving) || row.source === "video" || row.source === "gif";
 
 export type Counts = Record<Outcome, number>;
 
@@ -112,6 +133,8 @@ export interface State {
   nuking: boolean;
   /** A Bluesky account is connected, so its posts can be liked. */
   bluesky?: boolean;
+  /** Messages that leave Telegram unless you press Undo, and the milliseconds left. */
+  deleting?: { message: number; left_ms: number }[];
 }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="token"]')?.content ?? "";
@@ -241,6 +264,8 @@ export async function fetchVersions(message: number): Promise<string[]> {
 export const pickVersion = (message: number, post: string) => send("/api/version", { message, post });
 /** Deletes the messages of a card whose e621 match you called wrong, favoriting nothing. */
 export const deleteUnmatched = (message: number) => send("/api/delete-unmatched", { message });
+/** Takes back the deletes from Telegram still waiting: their messages stay, kept in Telegram. */
+export const undoDelete = () => send("/api/undo-delete", {});
 export const likeTweet = (message: number, url: string, liked: boolean) => send("/api/like", { message, url, liked });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */

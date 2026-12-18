@@ -254,8 +254,10 @@ function Verdict({ kind, original }: { kind: "checked" | "same" | "moving" | "al
     ),
     moving: (
       <>
-        <strong>They only look alike.</strong> These are single frames of two videos, so neither can go because of
-        them. If they differ, press They are different: both stay, unrelated from then on.
+        <strong>They only look alike.</strong> Play both: their start can match while the rest differs. If anything
+        differs, press They are different: both stay, unrelated from then on. If they are the same video, press They
+        are the same: nothing happens now, and this copy goes with message #{original} once you favorite or skip
+        that one.
       </>
     ),
     alike: (
@@ -302,7 +304,7 @@ export function Compare({ mine, message, original, same, checked = false, moving
   same: boolean;
   /** A look-alike you already called the same picture. */
   checked?: boolean;
-  /** A video or GIF: the two pictures are one frame each, too little to call them the same. */
+  /** A video or GIF: both play, side by side and in step. */
   moving?: boolean;
   /** Given while the duplicate can be deleted from Telegram. */
   onDelete?: () => void;
@@ -313,8 +315,15 @@ export function Compare({ mine, message, original, same, checked = false, moving
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [together] = useState(() => new Together());
   useModalZoom(dialog);
   const close = () => dialog.current?.close();
+  const side = (number: number, still: string, text: string) =>
+    moving ? (
+      <SyncedVideo id={String(number)} src={`/video/${number}`} poster={still} label={`The video of message ${number}`} controls />
+    ) : (
+      <img src={still} alt={text} />
+    );
   return (
     // As in the viewer: a click on the backdrop closes it, as Escape and the buttons do, and zoom is an extra.
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events
@@ -333,20 +342,18 @@ export function Compare({ mine, message, original, same, checked = false, moving
       <p className={`compare-verdict compare-${same ? "same" : "alike"}`}>
         <Verdict original={original} kind={checked ? "checked" : same ? "same" : moving ? "moving" : "alike"} />
       </p>
-      <div className="viewer-pics">
-        <figure>
-          <span className="pic-frame">
-            <img src={large(mine)} alt={`The picture of message ${message}, larger`} />
-          </span>
-          <figcaption>This card · message #{message}</figcaption>
-        </figure>
-        <figure>
-          <span className="pic-frame">
-            <img src={`/full/${original}`} alt={`The picture of message ${original}, larger`} />
-          </span>
-          <figcaption>The older message #{original}</figcaption>
-        </figure>
-      </div>
+      <TogetherContext.Provider value={together}>
+        <div className="viewer-pics">
+          <figure>
+            <span className="pic-frame">{side(message, large(mine), `The picture of message ${message}, larger`)}</span>
+            <figcaption>This card · message #{message}</figcaption>
+          </figure>
+          <figure>
+            <span className="pic-frame">{side(original, `/full/${original}`, `The picture of message ${original}, larger`)}</span>
+            <figcaption>The older message #{original}</figcaption>
+          </figure>
+        </div>
+      </TogetherContext.Provider>
       <p className="compare-actions">
         <CloseThen className="compare-delete" close={close} run={onDelete}>Delete #{message} from Telegram</CloseThen>
         <CloseThen title="Both stay, and the two cards are no longer linked" close={close} run={onDifferent}>
