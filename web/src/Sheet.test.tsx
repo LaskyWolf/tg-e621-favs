@@ -185,6 +185,7 @@ describe("Sheet", () => {
     fireEvent.click(sheet);
     fireEvent.click(button("Leave out"));
     expect(onToggle.mock.calls).toEqual([[7], [7]]);
+    expect(button("Leave out").title).toBe("Leaves this picture out of the zip download. Nothing else changes");
     cleanup();
     const left = show(row(7, "twitter", { tweets: [{ url: "https://x.com/fox/status/1", via: "fluffle", score: 0.9, trusted: true, thumb: null }] }),
                       { onToggle, leftOut: true });

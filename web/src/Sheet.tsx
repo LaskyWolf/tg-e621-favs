@@ -110,7 +110,13 @@ function CardActions({ row, tweet, onKeep, onLike }: {
   );
 }
 
-const toggleLabels = { pick: ["Unpick", "Pick"], download: ["Leave out", "Put back"] };
+/** The label and the explanation of the footer's toggle: [picked or in the zip, left out]. */
+const toggleLabels = {
+  pick: [["Unpick", "Takes this card out of the ones Favorite on FA opens"],
+         ["Pick", "Adds this card to the ones Favorite on FA opens in your browser"]],
+  download: [["Leave out", "Leaves this picture out of the zip download. Nothing else changes"],
+             ["Put back", "Puts this picture back in the zip download"]],
+};
 
 function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike }: {
   row: Row;
@@ -128,8 +134,9 @@ function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike
       <DeleteButton row={row} onDelete={onDelete} />
       {!picking && <CardActions row={row} tweet={found.tweet} onKeep={onKeep} onLike={onLike} />}
       {onToggle && (
-        <button className="pen" onClick={() => onToggle(row.message)}>
-          {toggleLabels[picking ? "pick" : "download"][Number(leftOut)]}
+        <button className="pen" title={toggleLabels[picking ? "pick" : "download"][Number(leftOut)][1]}
+                onClick={() => onToggle(row.message)}>
+          {toggleLabels[picking ? "pick" : "download"][Number(leftOut)][0]}
         </button>
       )}
     </footer>
