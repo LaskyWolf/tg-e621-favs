@@ -79,6 +79,7 @@ pub fn found(post: &str, site: Option<&str>, state: MatchState) -> Match {
         views: None,
         faves: None,
         in_favorites: None,
+        close_versions: None,
     }
 }
 
@@ -401,6 +402,8 @@ impl Env {
             telegram: Arc::new(Arc::clone(&self.telegram)) as Arc<dyn Telegram>,
             services: self.services(),
             bluesky: None::<bluesky::Account>,
+            x: false,
+            import_likes: false,
             fa,
             window: Arc::new(Windows),
             fa_browser: Arc::new(Window(MatchState::Favorited)),

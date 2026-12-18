@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import App from "./App";
-import { activateChat, connectFa, connectX, fetchHub, logOut, messageOf, type Hub } from "./api";
+import { activateChat, connectFa, connectX, fetchHub, logOut, messageOf, setImportLikes, type Hub } from "./api";
 import ConnectBluesky from "./ConnectBluesky";
 import Rail from "./Rail";
 import Welcome from "./Welcome";
@@ -77,6 +77,7 @@ function Shell({ hub, shell, apply, onChooseChats }: {
         onX={() => void signIn("x")}
         onFa={() => void signIn("fa")}
         connecting={connecting}
+        onImportLikes={(on) => void change(() => setImportLikes(on))}
       />
       {blueskyOpen && (
         <ConnectBluesky connected={Boolean(hub.bluesky)} onClose={() => setBlueskyOpen(false)}

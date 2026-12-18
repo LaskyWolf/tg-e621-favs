@@ -35,6 +35,8 @@ pub enum Via {
     Fluffle,
     Saucenao,
     Link,
+    /// You picked this version of the picture with Find the right version.
+    Chosen,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +69,10 @@ pub struct Match {
     pub faves: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_favorites: Option<bool>,
+    /// e621 has other versions of the drawing about as like the picture as this post: you tell which it is, and the
+    /// card is never one of a group of copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_versions: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

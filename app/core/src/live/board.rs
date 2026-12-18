@@ -128,6 +128,19 @@ fn drop_link_previews(row: &mut Row) {
     }
 }
 
+/// The outcome of a card by the current rules. The yes a probable favorite waits for only protects its message, so once
+/// that was deleted from Telegram, as by a skip you then took back, the favorite counts without it.
+fn outcome_now(row: &Row, rule: &crate::outcomes::AutoRule) -> Outcome {
+    if row.deleted != Some(true) {
+        return rule.outcome_of(&row.matches, rows_of(row));
+    }
+    let mut matches = row.matches.clone();
+    for found in &mut matches {
+        found.mine = Some(true);
+    }
+    rule.outcome_of(&matches, rows_of(row))
+}
+
 /// A kept card is shown in its own tab; its own outcome comes back when it is put back.
 fn keep_outcome(row: &mut Row) {
     if row.kept != Some(true) {
@@ -229,11 +242,13 @@ impl Board {
         }
     }
 
-    /// A line that marks a card from before as deleted, as a GIF, with its looks, as another picture than a look-alike,
-    /// or the same one, as kept, as a wrong match, or with its likes.
+    /// A line that marks a card from before as deleted (by the program, or outside it), as a GIF, with its looks, as
+    /// another picture than a look-alike, or the same one, as kept, as a wrong match, or with its likes.
     fn load_mark(&mut self, message: i64, line: Map<String, Value>) {
         if is_true(&line, "deleted") {
             self.set_deleted(message);
+        } else if is_true(&line, "gone") {
+            self.set_gone(message);
         } else if is_true(&line, "gif") {
             self.set_gif(message);
         } else if let Some(looks) = line.get("looks").and_then(Value::as_array) {
@@ -286,7 +301,7 @@ impl Board {
         self.judge_matches(row, &rule);
         if !row.matches.is_empty() {
             // recomputed, so saved rows follow the current outcome rules
-            row.outcome = rule.outcome_of(&row.matches, rows_of(row));
+            row.outcome = outcome_now(row, &rule);
         }
         keep_outcome(row);
         let message = row.message;
@@ -309,14 +324,15 @@ impl Board {
         }
     }
 
-    /// Gives the matches the judgements made on them and tells the page which favorites wait for your yes.
+    /// Gives the matches the judgements made on them and tells the page which favorites wait for your yes: none on a
+    /// message already deleted from Telegram.
     fn judge_matches(&self, row: &mut Row, rule: &crate::outcomes::AutoRule) {
         let wrong = lock(&self.choices.wrong);
         for found in &mut row.matches {
             if let Some(judged) = wrong.get(&(row.message, found.site.clone(), found.post.clone())) {
                 mark_wrong(found, *judged); // a new check finds it again
             }
-            found.probable = (!rule.auto_match(found, None)).then_some(true);
+            found.probable = (row.deleted != Some(true) && !rule.sure_enough(found)).then_some(true);
         }
     }
 
@@ -363,6 +379,18 @@ impl Board {
         self.set_same(message, other);
     }
 
+    /// A message was deleted from Telegram outside the program: its card says it is deleted, and its copies no
+    /// longer count on it.
+    pub fn record_gone(&mut self, message: i64) {
+        self.save([serde_json::json!({"message": message, "gone": true})]);
+        self.set_gone(message);
+    }
+
+    fn set_gone(&mut self, message: i64) {
+        self.set_deleted(message);
+        self.links.set_gone(&mut self.rows, &mut self.seq, message);
+    }
+
     fn set_different(&mut self, message: i64, other: i64) {
         self.links.set_different(&mut self.rows, &mut self.seq, message, other);
     }
@@ -383,7 +411,6 @@ impl Board {
     }
 
     pub fn set_state(&mut self, message: i64, post: &str, state: MatchState, auto: bool, site: &Site) {
-        let rule = self.rule.get();
         let Some(row) = self.rows.get_mut(&message) else { return };
         let mut chosen = false;
         for found in row.matches.iter_mut().filter(|found| found.post == post && site.matches(found)) {
@@ -402,8 +429,7 @@ impl Board {
             self.choices_made += 1;
             row.chosen = Some(self.choices_made);
         }
-        row.outcome = rule.outcome_of(&row.matches, rows_of(row));
-        self.refresh(message);
+        self.refresh(message); // gives the card its new outcome
     }
 
     /// A miss whose picture was downloaded moves to its own category, so it isn't downloaded again.
@@ -447,11 +473,12 @@ impl Board {
         self.refresh(message);
     }
 
-    /// Says the match isn't your picture (or is), for every message the card stands for. One that isn't never counts
-    /// as in your favorites: it isn't favorited by itself and its message stays in Telegram. One that is counts even
-    /// below the automatic rule's similarity, so once in your favorites its message can go.
-    pub fn record_wrong(&mut self, message: i64, post: &str, site: &Option<String>, wrong: bool) {
-        let messages = self.copies(message, post, site.as_deref());
+    /// Says the match isn't your picture (or is), for every message the card stands for, or for this one alone with
+    /// `only` (a copy taken out of its card). One that isn't never counts as in your favorites: it isn't favorited by
+    /// itself and its message stays in Telegram. One that is counts even below the automatic rule's similarity, so once
+    /// in your favorites its message can go.
+    pub fn record_wrong(&mut self, message: i64, post: &str, site: &Option<String>, wrong: bool, only: bool) {
+        let messages = if only { vec![message] } else { self.copies(message, post, site.as_deref()) };
         self.save(messages.iter().map(|number| serde_json::json!({"message": number, "post": post, "site": site, "wrong": wrong})).collect::<Vec<_>>());
         for number in messages {
             self.set_wrong(number, post, site, wrong);
@@ -487,16 +514,40 @@ impl Board {
         self.set_state(message, post, state, auto, &Site::Is(site.map(str::to_owned)));
     }
 
+    /// Makes `post`, a version you picked, the card's only match, and keeps the card so in results.jsonl.
+    pub fn record_version(&mut self, message: i64, post: &str) {
+        let Some(mut row) = self.rows.get(&message).cloned() else { return };
+        let mut chosen = crate::searches::new_match(post.to_owned(), Via::Chosen, 0.0, true, None);
+        chosen.score = None;
+        chosen.mine = Some(true);
+        row.matches = vec![chosen];
+        row.closest = None;
+        self.put(&mut row, true);
+        if let Ok(line) = serde_json::to_value(&row) {
+            self.save([line]);
+        }
+    }
+
     /// The state of the message's match for this post on this site (None for e621).
     pub fn match_state(&self, message: i64, post: &str, site: Option<&str>) -> Option<MatchState> {
         self.rows.get(&message)?.matches.iter().find(|found| found.post == post && found.site.as_deref() == site)?.state
     }
 
-    /// The messages, this one included, holding a match for the same post on the same site.
-    pub fn copies(&self, _message: i64, post: &str, site: Option<&str>) -> Vec<i64> {
+    /// The messages the page shows as one card with this one, this one included: they hold a match for the same post on
+    /// the same site, and you called it the wrong match on all of them or on none. A copy you took out of the card with
+    /// Copies ("Not the same picture") is a card of its own, so a choice on the others leaves it alone.
+    pub fn copies(&self, message: i64, post: &str, site: Option<&str>) -> Vec<i64> {
+        let found_in = |row: &Row| row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).cloned();
+        let Some(found) = self.rows.get(&message).and_then(found_in) else { return vec![] };
+        // a picture with versions of its drawing about as like it may be another version than the others' picture
+        let alone = |found: &Match| found.close_versions == Some(true);
+        if alone(&found) {
+            return vec![message];
+        }
+        let wrong = found.wrong == Some(true);
         self.rows
             .iter()
-            .filter(|(_, row)| row.matches.iter().any(|found| found.post == post && found.site.as_deref() == site))
+            .filter(|(_, row)| found_in(row).is_some_and(|other| (other.wrong == Some(true)) == wrong && !alone(&other)))
             .map(|(other, _)| *other)
             .collect()
     }

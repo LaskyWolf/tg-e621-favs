@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { fetchMoving, type Match, type Moving } from "./api";
+import { fetchMoving, fetchVersions, type Match, type Moving } from "./api";
 import { SyncedGif, SyncedVideo, Together, TogetherContext } from "./Moving";
 import { Fallback, fromLine, picturesOf } from "./Pictures";
 import { onFa, siteName } from "./sites";
@@ -358,6 +358,140 @@ export function Compare({ mine, message, original, same, checked = false, moving
         </CloseThen>
         {same && onDelete && <button onClick={close}>Not now</button>}
       </p>
+    </dialog>
+  );
+}
+
+/** Every message of a card side by side, the card's own first, each with a button that takes it out of the card when
+ * it isn't the same picture. A copy already deleted from Telegram has none. */
+export function Copies({ mine, copies, onTakeOut, onClose }: {
+  /** The card's own picture, as its sheet shows it. */
+  mine?: string;
+  copies: { message: number; note: "same file" | "looks alike" | null; deleted?: boolean }[];
+  onTakeOut: (message: number) => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModalZoom(dialog);
+  const close = () => dialog.current?.close();
+  return (
+    // As in the viewer: a click on the backdrop closes it, as Escape and the buttons do, and zoom is an extra.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events
+    <dialog
+      ref={dialog}
+      className="viewer viewer-compare viewer-copies"
+      aria-label={`The ${copies.length} copies of message ${copies[0].message}`}
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && close()}
+      onDoubleClick={toggleZoom}
+      onMouseMove={followPointer}
+    >
+      <button className="viewer-close" onClick={close} aria-label="Close">
+        ✕
+      </button>
+      <p className="compare-verdict">
+        <strong>The program found the same picture in these messages.</strong> Add favorites it and deletes them all
+        from Telegram. If one isn't the same picture, take it out: it stays in Telegram, with a card of its own.
+      </p>
+      <div className="viewer-pics" style={{ gridTemplateColumns: `repeat(${copies.length}, minmax(0, 1fr))` }}>
+        {copies.map(({ message, note, deleted }, i) => (
+          <figure key={message}>
+            <span className="pic-frame">
+              <img src={i === 0 && mine ? large(mine) : `/full/${message}`} alt={`The picture of message ${message}, larger`} />
+            </span>
+            <figcaption>
+              #{message}{i === 0 ? " · this card" : note ? ` · ${note}` : ""}{deleted ? " · deleted from Telegram" : ""}
+            </figcaption>
+            {!deleted && (
+              <CloseThen title="This copy isn't favorited with the others and stays in Telegram, with a card of its own"
+                         close={close} run={() => onTakeOut(message)}>
+                Not the same picture
+              </CloseThen>
+            )}
+          </figure>
+        ))}
+      </div>
+    </dialog>
+  );
+}
+
+/** Your picture beside the e621 versions of the post its card found, that post too in case Wrong match was a
+ * mistake, to pick the one that is your picture. */
+export function Versions({ mine, message, post, onPick, onKeep, onDelete, onClose }: {
+  mine?: string;
+  message: number;
+  /** The post you said isn't your picture. */
+  post: string;
+  onPick: (post: string) => void;
+  /** None of them: keeps the message in Telegram for good. */
+  onKeep?: () => void;
+  /** None of them: deletes the message from Telegram with nothing favorited, after asking. */
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [found, setFound] = useState<string[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useModalZoom(dialog);
+  useEffect(() => {
+    fetchVersions(message).then(setFound, (error: unknown) => setProblem(error instanceof Error ? error.message : String(error)));
+  }, [message]);
+  const close = () => dialog.current?.close();
+  const posts = found ?? [];
+  return (
+    // As in the viewer: a click on the backdrop closes it, as Escape and the buttons do, and zoom is an extra.
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/click-events-have-key-events
+    <dialog
+      ref={dialog}
+      className="viewer viewer-compare viewer-copies"
+      aria-label={`Other versions of e621 #${post}`}
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && close()}
+      onDoubleClick={toggleZoom}
+      onMouseMove={followPointer}
+    >
+      <button className="viewer-close" onClick={close} aria-label="Close">
+        ✕
+      </button>
+      <p className="compare-verdict" role="status">
+        {problem ?? (found === null
+          ? "Asking e621 for the other versions…"
+          : posts.every((other) => other === post)
+            ? `e621 links no other version to #${post}. Pick it if Wrong match was a mistake; else the message stays in Telegram: Keep it, or leave it for later.`
+            : "Pick the version that is your picture: it goes in your favorites and the message leaves Telegram.")}
+      </p>
+      {found !== null && (onKeep || onDelete) && (
+        <p className="compare-actions">
+          <span>None of these:</span>
+          <CloseThen title="The message stays in Telegram for good, and the card goes to Kept" close={close} run={onKeep}>
+            Keep in Telegram
+          </CloseThen>
+          <CloseThen className="compare-delete" title="Deletes the message from Telegram with nothing favorited, after asking"
+                     close={close} run={onDelete}>
+            Delete from Telegram
+          </CloseThen>
+        </p>
+      )}
+      <div className="viewer-pics" style={{ gridTemplateColumns: `repeat(${posts.length + 1}, minmax(0, 1fr))` }}>
+        <figure>
+          <span className="pic-frame">
+            {mine && <img src={large(mine)} alt={`The picture of message ${message}, larger`} />}
+          </span>
+          <figcaption>Your picture · message #{message}</figcaption>
+        </figure>
+        {posts.map((other) => (
+          <figure key={other}>
+            <span className="pic-frame">
+              <img src={`/e621/${other}?size=large`} alt={`e621 #${other}, larger`} />
+            </span>
+            <figcaption>e621 #{other}{other === post && " · the match found"}</figcaption>
+            <CloseThen title={`Adds e621 #${other} to your favorites and deletes the message from Telegram`}
+                       close={close} run={() => onPick(other)}>
+              This one
+            </CloseThen>
+          </figure>
+        ))}
+      </div>
     </dialog>
   );
 }

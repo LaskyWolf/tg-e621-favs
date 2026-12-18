@@ -70,13 +70,20 @@ impl AutoRule {
         found.score.is_some_and(|score| score >= self.similarity * scale)
     }
 
-    /// Whether a match is in your favorites without counting as your picture: the program wouldn't have favorited it
-    /// by itself (it is below the automatic rule's similarity), and you haven't said it is your picture ("mine"). It
-    /// may be another version of the picture, so its message stays in Telegram and its card waits in To review.
+    /// Whether a match counts as your picture without asking you: a link to the post, or a trusted match (an exact
+    /// copy at Fluffle's or SauceNAO's 90%) that also reaches the automatic rule's similarity. Anything less may be
+    /// another version of the picture.
+    pub fn sure_enough(&self, found: &Match) -> bool {
+        self.auto_match(found, None) && sure(found, None)
+    }
+
+    /// Whether a match is in your favorites without counting as your picture: it isn't sure_enough(), and you haven't
+    /// said it is your picture ("mine"). It may be another version of the picture, so its message stays in Telegram
+    /// and its card waits in To review.
     pub fn unconfirmed(&self, found: &Match) -> bool {
         matches!(found.state, Some(MatchState::Favorited | MatchState::Already))
             && found.mine != Some(true)
-            && !self.auto_match(found, None)
+            && !self.sure_enough(found)
     }
 
     pub fn fa_liked(&self, views: i64, favorites: i64) -> bool {
@@ -165,7 +172,7 @@ fn is_moving(source: Option<&str>) -> bool {
 /// Whether a match is surely the message's picture: a link to the post, or a trusted match of a picture. A probable
 /// match, or one found by a video's single frame, may be another picture.
 pub fn sure(found: &Match, source: Option<&str>) -> bool {
-    found.via == Via::Link || (found.trusted && !is_moving(source))
+    matches!(found.via, Via::Link | Via::Chosen) || (found.trusted && !is_moving(source))
 }
 
 /// A match not sure() to be your picture doesn't count as saved because its post is already in your favorites: it
@@ -209,7 +216,7 @@ mod tests {
         Match {
             post: post.into(), via, score: Some(score), trusted: true, site: None, thumb: None, state: Some(state),
             auto: None, wrong: None, mine: None, probable: None, post_score: None, views: None, faves: None,
-            in_favorites: None,
+            in_favorites: None, close_versions: None,
         }
     }
 
@@ -259,6 +266,21 @@ mod tests {
         assert!(rule.done_with(&[link], 0, true)); // the message links it
         assert!(!rule.unconfirmed(&Match { score: Some(rule.similarity), ..probable.clone() }));
         assert!(rule.unconfirmed(&Match { via: Via::Saucenao, score: Some(80.0), ..probable }));
+    }
+
+    #[test]
+    fn a_match_that_is_not_trusted_waits_for_your_yes_even_above_the_automatic_rule() {
+        use MatchState::*;
+        let rule = AutoRule::default();
+        let close = Match { trusted: false, ..found("7", Via::Fluffle, 0.888, Favorited) };
+        assert!(rule.auto_match(&close, None)); // close enough to favorite by itself
+        assert!(rule.unconfirmed(&close)); // but not sure enough to delete the message
+        assert!(!rule.done_with(std::slice::from_ref(&close), 0, true));
+        let mine = Match { mine: Some(true), ..close.clone() };
+        assert!(rule.done_with(&[mine], 0, true)); // once you say it is your picture
+        let trusted = Match { trusted: true, ..close };
+        assert!(!rule.unconfirmed(&trusted));
+        assert!(rule.done_with(&[trusted], 0, true));
     }
 
     #[test]

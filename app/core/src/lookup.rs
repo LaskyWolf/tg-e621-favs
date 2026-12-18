@@ -17,6 +17,7 @@ use crate::shared::{Limited, lock};
 use crate::socials::{Socials, TweetUnavailable};
 use crate::telegram::{Kind as MessageKind, Message};
 use crate::types::{Match, Tweet, Via};
+use crate::versions::{self, Pick};
 
 pub const THUMB_SIDE: u32 = 240;
 
@@ -355,7 +356,10 @@ impl<'a> Lookup<'a> {
         let small = pictures::preview_later(image.to_vec(), PREVIEW_SIDE, Kind::Png).await?;
         let sauce = sauce.then_some(&self.services.sauce);
         let (found, near, elsewhere) = searches::find_post(&self.services.http, &self.services.fluffle, sauce, &small).await?;
-        if let Some(found) = found {
+        if let Some(mut found) = found {
+            if found.site.is_none() && !self.item.is_video() {
+                self.check_version(image, &mut found).await;
+            }
             self.matches.push(found);
             return Ok(true);
         }
@@ -372,6 +376,38 @@ impl<'a> Lookup<'a> {
             self.miss(near, &elsewhere);
         }
         Ok(false)
+    }
+
+    /// Compares the picture with every version of the drawing e621 links to the post found, and takes the one it
+    /// is when that is clear; otherwise the match waits for you. Anything that fails leaves the match as found.
+    async fn check_version(&mut self, image: &[u8], found: &mut Match) {
+        let Ok(family) = self.services.e621.family(&found.post).await else { return };
+        let mut apart = vec![];
+        for version in family {
+            let Some(url) = version.preview else { continue };
+            let Some(preview) = self.download(&url).await else { continue };
+            if let Some(distance) = pictures::distance_later(image.to_vec(), preview).await {
+                apart.push((version.post, distance));
+            }
+        }
+        match versions::pick(&found.post, &apart) {
+            Pick::Keep => {}
+            Pick::Other(post) => {
+                self.notes.push(format!("e621 has other versions of this drawing: #{post} is the one like your picture, not #{}", found.post));
+                found.post = post;
+                found.thumb = None;
+            }
+            Pick::Unsure => {
+                self.notes.push("e621 has other versions of this drawing very like your picture: check this is the right one".into());
+                found.trusted = false;
+                found.close_versions = Some(true);
+            }
+        }
+    }
+
+    async fn download(&self, url: &str) -> Option<Vec<u8>> {
+        let response = self.services.http.get(url).send().await.ok()?.error_for_status().ok()?;
+        Some(response.bytes().await.ok()?.to_vec())
     }
 
     fn miss(&mut self, near: Option<Match>, elsewhere: &[searches::Row]) {

@@ -5,7 +5,8 @@ export type Outcome = MatchState | "no_match" | "failed" | "twitter" | "download
 
 export interface Match {
   post: string;
-  via: "fluffle" | "saucenao" | "link";
+  /** "chosen": you picked this version with Find the right version. */
+  via: "fluffle" | "saucenao" | "link" | "chosen";
   /** Fluffle: 0 to 1, higher is closer to a copy. SauceNAO: similarity in percent. Links: null. */
   score: number | null;
   /** False for a probable match that a person should check before favoriting. */
@@ -33,6 +34,8 @@ export interface Match {
   /** The post was already in your favorites when checked, but the match may be another picture (a probable match,
    * or a video's frame), so it waits for you instead of counting as saved. */
   in_favorites?: boolean;
+  /** e621 has other versions of the drawing about as like the picture: you tell which it is. */
+  close_versions?: boolean;
 }
 
 /** Where an image found nowhere but X is on X. */
@@ -226,8 +229,18 @@ export const markDifferent = (message: number) => send("/api/different", { messa
 export const markSame = (message: number) => send("/api/same", { message });
 /** Keeps a card's message in Telegram, or puts the card back where it was. */
 export const keepCard = (message: number, kept: boolean) => send("/api/keep", { message, kept });
-export const markWrong = (message: number, post: string, site: Match["site"], wrong: boolean) =>
-  send("/api/wrong", { message, post, site: site ?? null, wrong });
+export const markWrong = (message: number, post: string, site: Match["site"], wrong: boolean, only = false) =>
+  send("/api/wrong", { message, post, site: site ?? null, wrong, ...(only ? { only } : {}) });
+/** The other e621 versions of the post a card found, for a card whose match you called wrong. */
+export async function fetchVersions(message: number): Promise<string[]> {
+  const response = await fetch(`/api/versions?message=${message}`);
+  if (!response.ok) throw new Error((await response.text()) || `The program answered ${response.status}`);
+  return ((await response.json()) as { posts: string[] }).posts;
+}
+/** Makes the picked version the card's match and favorites it; its message then leaves Telegram. */
+export const pickVersion = (message: number, post: string) => send("/api/version", { message, post });
+/** Deletes the messages of a card whose e621 match you called wrong, favoriting nothing. */
+export const deleteUnmatched = (message: number) => send("/api/delete-unmatched", { message });
 export const likeTweet = (message: number, url: string, liked: boolean) => send("/api/like", { message, url, liked });
 export const showInTelegram = (message: number) => send("/api/show-in-telegram", { message });
 /** `site` tells an e621 post (undefined) from a Fur Affinity one with the same number. */
@@ -279,7 +292,10 @@ export const e621First = (matches: Match[]): Match[] =>
 /** What a row found. Rows that found the same post, or the same tweet, show as one card. */
 function findOf(row: Row): string {
   const main = e621First(row.matches)[0];
-  if (main) return `${main.site ?? "e621"}:${main.post}`;
+  // A copy you said isn't the same picture is a card of its own, as the program's copies() has it.
+  // A picture with other versions of its drawing about as like it is never a copy of another card's picture.
+  if (main?.close_versions) return `message:${row.message}`;
+  if (main) return `${main.site ?? "e621"}:${main.post}${main.wrong ? ":wrong" : ""}`;
   return row.tweets?.[0]?.url ?? `message:${row.message}`;
 }
 
@@ -298,6 +314,8 @@ export function copies(rows: Row[]): Map<number, number[]> {
 export interface Copy {
   message: number;
   note: "same file" | "looks alike" | null;
+  /** Its message was deleted from Telegram already. */
+  deleted?: boolean;
 }
 
 type Duplicate = Row["duplicate"];
@@ -318,7 +336,7 @@ function sameFile(row: Row, other: Row | undefined, message: number): boolean | 
  * message are the same file only when both are. */
 export function copyOf(row: Row, other: Row | undefined, message: number): Copy {
   const same = sameFile(row, other, message);
-  return { message, note: same === null ? null : same ? "same file" : "looks alike" };
+  return { message, note: same === null ? null : same ? "same file" : "looks alike", ...(other?.deleted ? { deleted: true } : {}) };
 }
 
 /** The cards one tab shows, one per find: every row, or the rows with one of `outcomes`. A tab with Favorited
@@ -425,6 +443,8 @@ export interface Hub {
   bluesky?: string | null;
   /** The X window holds a login. */
   x?: boolean;
+  /** Start check also reads your Bluesky and X likes; off until you turn it on. */
+  import_likes?: boolean;
   /** Fur Affinity favorites by the program are on: it found a login. */
   fa?: boolean;
   /** At the code step: where Telegram sent the code, in a sentence. */
@@ -456,6 +476,7 @@ export const connectBluesky = (handle: string, password: string) => hubSend("blu
 /** Opens the X window to sign in; the answer comes once it closes. */
 export const connectFa = () => hubSend("fa");
 export const connectX = () => hubSend("x");
+export const setImportLikes = (on: boolean) => hubSend("likes", { on });
 export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });

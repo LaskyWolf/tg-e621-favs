@@ -1,4 +1,4 @@
-import { memo, useState, type CSSProperties } from "react";
+import { memo, useState, type CSSProperties, type ReactNode } from "react";
 import blueskyIcon from "./icons/bluesky.svg";
 import e621Icon from "./icons/e621.svg";
 import faIcon from "./icons/furaffinity.svg";
@@ -9,7 +9,7 @@ import { Picture, picturesOf, Slot, tweetPicture } from "./Pictures";
 import Lines, { outcomeLabel } from "./SheetLines";
 import Choices, { type OnChoose, type OnWrong } from "./SheetChoices";
 import { foundOf, pageOf, place, siteName, type Found } from "./sites";
-import Viewer, { Compare, largePictures } from "./Viewer";
+import Viewer, { Compare, Copies, largePictures, Versions } from "./Viewer";
 
 const siteIcons: Record<string, string> = { e621: e621Icon, "Fur Affinity": faIcon, Twitter: xIcon, Bluesky: blueskyIcon };
 
@@ -110,9 +110,15 @@ function CardActions({ row, tweet, onKeep, onLike }: {
   );
 }
 
-const toggleLabels = { pick: ["Unpick", "Pick"], download: ["Leave out", "Put back"] };
+/** The label and the explanation of the footer's toggle: [picked or in the zip, left out]. */
+const toggleLabels = {
+  pick: [["Unpick", "Takes this card out of the ones Favorite on FA opens"],
+         ["Pick", "Adds this card to the ones Favorite on FA opens in your browser"]],
+  download: [["Leave out", "Leaves this picture out of the zip download. Nothing else changes"],
+             ["Put back", "Puts this picture back in the zip download"]],
+};
 
-function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike }: {
+function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike, children }: {
   row: Row;
   found: Found;
   leftOut: boolean;
@@ -121,15 +127,18 @@ function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike
   onDelete?: (message: number, original: number, same: boolean) => void;
   onKeep?: (message: number, kept: boolean) => void;
   onLike?: (message: number, url: string, liked: boolean) => void;
+  children?: ReactNode;
 }) {
   return (
     <footer className="foot">
       <FoundLink {...found} />
       <DeleteButton row={row} onDelete={onDelete} />
+      {children}
       {!picking && <CardActions row={row} tweet={found.tweet} onKeep={onKeep} onLike={onLike} />}
       {onToggle && (
-        <button className="pen" onClick={() => onToggle(row.message)}>
-          {toggleLabels[picking ? "pick" : "download"][Number(leftOut)]}
+        <button className="pen" title={toggleLabels[picking ? "pick" : "download"][Number(leftOut)][1]}
+                onClick={() => onToggle(row.message)}>
+          {toggleLabels[picking ? "pick" : "download"][Number(leftOut)][0]}
         </button>
       )}
     </footer>
@@ -137,28 +146,64 @@ function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike
 }
 
 /** The viewer of a card, with the card's choices. A saved video plays, unless it was deleted from Telegram. A
- * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view. */
-function CardViewer({ row, matches, faPending, onChoose, onWrong, onClose }: {
+ * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view.
+ * Wrong match stays on the card and, once the program has it, shows the other e621 versions to pick from. */
+function CardViewer({ row, matches, faPending, onChoose, onWrong, onPickVersion, onKeep, onDeleteUnmatched, onClose }: {
   row: Row;
   matches: Match[];
   faPending: boolean;
   onChoose: OnChoose;
   onWrong?: OnWrong;
+  onPickVersion?: Props["onPickVersion"];
+  onKeep?: Props["onKeep"];
+  onDeleteUnmatched?: Props["onDeleteUnmatched"];
   onClose: () => void;
 }) {
   const moving = isMoving(row);
+  const main = matches[0];
+  const versionsOf = main?.wrong && !main.site && !row.deleted && onPickVersion ? main.post : null;
+  // the post you just called wrong here, until the card says so
+  const [asked, setAsked] = useState<string | null>(null);
+  const [opened, setOpened] = useState(false);
+  const showing = opened || (asked !== null && asked === versionsOf);
+  const setShowing = (open: boolean) => {
+    setOpened(open);
+    setAsked(null);
+  };
+  const wrong: OnWrong | undefined = onWrong && ((message, post, site, isWrong) => {
+    onWrong(message, post, site, isWrong);
+    if (isWrong && !site && onPickVersion) setAsked(post);
+  });
+  const actions = (
+    <>
+      <Choices message={row.message} matches={matches} faPending={faPending} onChoose={onChoose} onWrong={wrong} inViewer />
+      {versionsOf && (
+        <button className="pen pen-favorite" title={`Shows the other versions of e621 #${versionsOf}, to pick the one that is your picture`}
+                onClick={() => setShowing(true)}>
+          Find the right version
+        </button>
+      )}
+    </>
+  );
   return (
-    <Viewer
-      mine={row.images[0]}
-      match={matches[0]}
-      matches={matches}
-      video={moving && !row.deleted ? row.message : undefined}
-      gone={moving && row.deleted}
-      message={row.message}
-      actions={row.kept ? undefined : <Choices message={row.message} matches={matches} faPending={faPending}
-                                              onChoose={onChoose} onWrong={onWrong} inViewer />}
-      onClose={onClose}
-    />
+    <>
+      <Viewer
+        mine={row.images[0]}
+        match={main}
+        matches={matches}
+        video={moving && !row.deleted ? row.message : undefined}
+        gone={moving && row.deleted}
+        message={row.message}
+        actions={row.kept ? undefined : actions}
+        onClose={onClose}
+      />
+      {showing && versionsOf && onPickVersion && (
+        <Versions mine={row.images[0]} message={row.message} post={versionsOf} onClose={() => setShowing(false)}
+                  onPick={(post) => onPickVersion(row.message, post)}
+                  onKeep={onKeep && (() => onKeep(row.message, true))}
+                  onDelete={onDeleteUnmatched && (() => onDeleteUnmatched(row.message))} />
+      )}
+    </>
   );
 }
 
@@ -188,6 +233,12 @@ interface Props {
   onWrong?: OnWrong;
   /** Likes (true) or unlikes (false) a Bluesky post the card found. */
   onLike?: (message: number, url: string, liked: boolean) => void;
+  /** Takes one copy out of the card: it isn't the same picture, so it stays in Telegram with a card of its own. */
+  onTakeOut?: (message: number, post: string, site: Match["site"]) => void;
+  /** Makes another e621 version of the post the card's match, and favorites it. */
+  onPickVersion?: (message: number, post: string) => void;
+  /** Deletes the card's messages from Telegram with nothing favorited, when no version is your picture. */
+  onDeleteUnmatched?: (message: number) => void;
 }
 
 /** A fixed tilt and drop per message, so a sheet hangs the same way after filtering or reloading. */
@@ -243,8 +294,57 @@ function CardCompare({ row, onDelete, onDifferent, onSame, onClose }: Pick<Props
   );
 }
 
+/** On a card whose e621 match you called wrong: the other versions e621 links to that post, to pick the right one. */
+function VersionsButton({ row, found, onPickVersion, onKeep, onDeleteUnmatched }: {
+  row: Row;
+  found: Found;
+  onPickVersion?: Props["onPickVersion"];
+  onKeep?: Props["onKeep"];
+  onDeleteUnmatched?: Props["onDeleteUnmatched"];
+}) {
+  const [open, setOpen] = useState(false);
+  const main = found.matches[0];
+  if (!main?.wrong || main.site || row.deleted || !onPickVersion) return null;
+  return (
+    <>
+      <button className="pen pen-favorite" title={`Shows the other versions of e621 #${main.post}, to pick the one that is your picture`}
+              onClick={() => setOpen(true)}>
+        Find the right version
+      </button>
+      {open && <Versions mine={row.images[0]} message={row.message} post={main.post} onClose={() => setOpen(false)}
+                         onPick={(post) => onPickVersion(row.message, post)}
+                         onKeep={onKeep && (() => onKeep(row.message, true))}
+                         onDelete={onDeleteUnmatched && (() => onDeleteUnmatched(row.message))} />}
+    </>
+  );
+}
+
+/** The Copies button: every message of the card side by side, to take out one that isn't the same picture. */
+function CopiesButton({ row, found, alsoIn, onTakeOut }: {
+  row: Row;
+  found: Found;
+  alsoIn: Copy[];
+  onTakeOut?: Props["onTakeOut"];
+}) {
+  const [open, setOpen] = useState(false);
+  const main = found.matches[0];
+  if (alsoIn.length === 0 || !main || !onTakeOut || main.wrong) return null;
+  const messages = [{ message: row.message, note: null, deleted: row.deleted }, ...alsoIn];
+  return (
+    <>
+      <button className="pen" title="Shows every copy side by side, to take out one that isn't the same picture"
+              onClick={() => setOpen(true)}>
+        Copies ({messages.length})
+      </button>
+      {open && <Copies mine={row.images[0]} copies={messages} onClose={() => setOpen(false)}
+                       onTakeOut={(message) => onTakeOut(message, main.post, main.site)} />}
+    </>
+  );
+}
+
 function Sheet({ row, onChoose, faPending = false, onToggle, leftOut = false,
-                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame, onWrong, onLike }: Props) {
+                pickFor = "download", alsoIn = [], onFind, onDelete, onKeep, onDifferent, onSame, onWrong, onLike,
+                onTakeOut, onPickVersion, onDeleteUnmatched }: Props) {
   const picking = pickFor === "favorite";
   const [viewing, setViewing] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -256,21 +356,26 @@ function Sheet({ row, onChoose, faPending = false, onToggle, leftOut = false,
       <Pair row={row} found={found} onOpen={() => setViewing(true)} />
       {!row.kept && <Choices message={row.message} matches={found.matches} faPending={faPending} onChoose={onChoose}
                              onWrong={choosing ? onWrong : undefined} />}
+      {!row.kept && !picking && <VersionsButton row={row} found={found} onPickVersion={onPickVersion}
+                                                           onKeep={onKeep} onDeleteUnmatched={onDeleteUnmatched} />}
       {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
-                              onWrong={row.deleted ? undefined : onWrong} onClose={() => setViewing(false)} />}
+                              onWrong={row.deleted ? undefined : onWrong} onPickVersion={onPickVersion} onKeep={onKeep}
+                              onDeleteUnmatched={onDeleteUnmatched} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
       {comparing && <CardCompare row={row} onDelete={onDelete} onDifferent={onDifferent} onSame={onSame}
                                  onClose={() => setComparing(false)} />}
       <Lines row={row} found={found} alsoIn={alsoIn} leftOut={leftOut} picking={picking} onFind={onFind}
-             onCompare={row.images.length ? () => setComparing(true) : undefined} />
+             onCompare={row.images.length && !row.deleted ? () => setComparing(true) : undefined} />
       <Foot row={row} found={found} leftOut={leftOut} picking={picking} onToggle={onToggle} onDelete={onDelete}
-            onKeep={onKeep} onLike={onLike} />
+            onKeep={onKeep} onLike={onLike}>
+        {!picking && <CopiesButton row={row} found={found} alsoIn={alsoIn} onTakeOut={onTakeOut} />}
+      </Foot>
     </article>
   );
 }
 
 const sameCopies = (a: Copy[] = [], b: Copy[] = []) =>
-  a.length === b.length && a.every((copy, i) => copy.message === b[i].message && copy.note === b[i].note);
+  a.length === b.length && a.every((copy, i) => copy.message === b[i].message && copy.note === b[i].note && copy.deleted === b[i].deleted);
 
 /** Whether a card would look the same with `next`: the wall asks the program every second and a half, and only the
  * cards that changed are drawn again. `alsoIn` is made anew each time, so it is compared by what it holds. */

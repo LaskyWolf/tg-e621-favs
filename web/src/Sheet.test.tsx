@@ -73,26 +73,56 @@ describe("Sheet", () => {
   it("lets you say a match isn't your picture, and take it back, under the pictures", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7")] }), { onWrong });
-    expect(choices()).toEqual(["Add", "Skip", "Not my picture"]);
-    fireEvent.click(button("Not my picture"));
+    expect(choices()).toEqual(["Add", "Skip", "Wrong match"]);
+    fireEvent.click(button("Wrong match"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
     expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "My picture after all"]);  // you may still like the post
-    fireEvent.click(button("My picture after all"));
+    expect(choices()).toEqual(["Right match after all"]);  // not your picture: nothing to add or skip
+    fireEvent.click(button("Right match after all"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited" })], deleted: true }), { onWrong });
-    expect(screen.queryByRole("button", { name: /Not my picture/ })).toBeNull();  // its message is gone already
+    expect(screen.queryByRole("button", { name: /Wrong match/ })).toBeNull();  // its message is gone already
   });
 
-  it("keeps one Not my picture button and puts the other matches' in the … menu", () => {
+  it("on a wrong match, shows the other e621 versions beside your picture and picks one", async () => {
+    const onPickVersion = vi.fn<(message: number, post: string) => void>();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ posts: ["7", "8", "9"] }), { status: 200 })));
+    show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7", { wrong: true })] }), { onPickVersion });
+    fireEvent.click(button("Find the right version"));
+    const dialog = screen.getByRole("dialog", { name: "Other versions of e621 #7" });
+    await screen.findByText(/Pick the version that is your picture/);
+    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src")))
+      .toEqual(["/full/12", "/e621/7?size=large", "/e621/8?size=large", "/e621/9?size=large"]);
+    // the match called wrong is there too, in case Wrong match was a mistake
+    expect(within(dialog).getByText("e621 #7 · the match found")).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "This one" })[2]);
+    expect(onPickVersion).toHaveBeenCalledWith(12, "9");
+    cleanup();
+    const onKeep = vi.fn<(message: number, kept: boolean) => void>();
+    const onDeleteUnmatched = vi.fn<(message: number) => void>();
+    show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7", { wrong: true })] }), { onPickVersion, onKeep, onDeleteUnmatched });
+    fireEvent.click(button("Find the right version"));
+    await screen.findByText(/Pick the version that is your picture/);
+    fireEvent.click(button("Keep in Telegram"));
+    expect(onKeep).toHaveBeenCalledWith(12, true);
+    fireEvent.click(button("Find the right version"));
+    await screen.findByText(/Pick the version that is your picture/);
+    fireEvent.click(button("Delete from Telegram"));
+    expect(onDeleteUnmatched).toHaveBeenCalledWith(12);
+    cleanup();
+    show(row(12, "would_favorite", { matches: [e621("7")] }), { onPickVersion });
+    expect(screen.queryByRole("button", { name: "Find the right version" })).toBeNull();  // not called wrong
+  });
+
+  it("keeps one Wrong match button and puts the other matches' in the … menu", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7"), e621("8"), e621("9")] }), { onWrong });
-    expect(screen.getAllByRole("button", { name: /^Not my picture/ }).map((b) => b.textContent)).toEqual(["Not my picture #7"]);
+    expect(screen.getAllByRole("button", { name: /^Wrong match/ }).map((b) => b.textContent)).toEqual(["Wrong match #7"]);
     fireEvent.click(button("More options"));
-    fireEvent.click(button("Not my picture #9"));
+    fireEvent.click(button("Wrong match #9"));
     expect(onWrong).toHaveBeenCalledWith(12, "9", undefined, true);
   });
 
@@ -100,14 +130,14 @@ describe("Sheet", () => {
     const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
     show(row(12, "would_favorite", { matches: [e621("7", { state: "favorited", probable: true })] }), { onWrong });
     expect(screen.getByText("In your favorites, but is it your picture? The message stays in Telegram until you say")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "…", "Undo e621 favorite"]);
-    fireEvent.click(button("Add"));  // my picture
+    expect(choices()).toEqual(["Same picture", "Not the same picture", "…", "Undo e621 favorite"]);
+    fireEvent.click(button("Same picture"));
     expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, false);
-    fireEvent.click(button("Skip"));  // not my picture
+    fireEvent.click(button("Not the same picture"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, true);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited", probable: true, mine: true })] }), { onWrong });
-    expect(screen.queryByRole("button", { name: "My picture" })).toBeNull();  // you said it is
+    expect(screen.queryByRole("button", { name: "Same picture" })).toBeNull();  // you said it is
   });
 
   it("names the post number when two matches share a site", () => {
@@ -185,6 +215,7 @@ describe("Sheet", () => {
     fireEvent.click(sheet);
     fireEvent.click(button("Leave out"));
     expect(onToggle.mock.calls).toEqual([[7], [7]]);
+    expect(button("Leave out").title).toBe("Leaves this picture out of the zip download. Nothing else changes");
     cleanup();
     const left = show(row(7, "twitter", { tweets: [{ url: "https://x.com/fox/status/1", via: "fluffle", score: 0.9, trusted: true, thumb: null }] }),
                       { onToggle, leftOut: true });
@@ -239,10 +270,36 @@ describe("Sheet", () => {
     expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();  // already gone from Telegram
   });
 
-  it("says a duplicate of the same file is not downloaded again, and offers no delete once it is deleted", () => {
-    show(row(9, "no_match", { duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
+  it("shows every copy side by side and takes out one that isn't the same picture", () => {
+    const onTakeOut = vi.fn<(message: number, post: string, site: Match["site"]) => void>();
+    show(row(1, "would_favorite", { images: ["/thumb/1"], matches: [e621("7")] }),
+         { onTakeOut, alsoIn: [{ message: 2, note: "same file" }, { message: 3, note: null, deleted: true }] });
+    fireEvent.click(button("Copies (3)"));
+    const dialog = screen.getByRole("dialog", { name: "The 3 copies of message 1" });
+    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual(["/full/1", "/full/2", "/full/3"]);
+    expect(within(dialog).getAllByRole("button", { name: "Not the same picture" })).toHaveLength(2);  // #3 is gone already
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Not the same picture" })[1]);
+    expect(onTakeOut).toHaveBeenCalledWith(2, "7", undefined);
+    cleanup();
+    show(row(1, "would_favorite", { matches: [e621("7")] }), { onTakeOut });
+    expect(screen.queryByRole("button", { name: /^Copies/ })).toBeNull();  // a card without copies
+  });
+
+  it("says once, under the heading, that a message was deleted from Telegram", () => {
+    show(row(6, "favorited", { deleted: true, notes: ["Deleted from Telegram after favoriting or skipping", "another note"] }));
+    expect(screen.getAllByText(/Deleted from Telegram/).map((line) => line.textContent)).toEqual(["Deleted from Telegram"]);
+    expect(screen.getByText("Another note")).toBeTruthy();
+    cleanup();
+    show(row(6, "favorited"));
+    expect(screen.queryByText(/Deleted from Telegram/)).toBeNull();
+  });
+
+  it("says a duplicate of the same file is not downloaded again, and offers no delete or Compare once it is deleted", () => {
+    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }), { onDelete: vi.fn<(message: number, original: number, same: boolean) => void>() });
     expect(screen.getByText(/Same file as/).textContent).toBe("Same file as #2. Not downloaded again");
     expect(screen.queryByRole("button", { name: "Delete from Telegram" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Compare" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "The picture of message 2" })).toBeNull();
   });
 
   it("compares a duplicate with the older message side by side, and deletes it from there", () => {
@@ -265,15 +322,6 @@ describe("Sheet", () => {
     fireEvent.click(button("The picture of message 2"));  // the small picture opens it too
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete #9 from Telegram" }));
     expect(onDelete).toHaveBeenCalledWith(9, 2, false);
-    cleanup();
-    show(row(9, "no_match", { images: ["/thumb/9"], duplicate: { of: 2, same: true }, deleted: true }),
-         { onDelete, onDifferent });
-    fireEvent.click(button("Compare"));
-    const done = screen.getByRole("dialog");
-    expect(within(done).queryByRole("button", { name: /They are/ })).toBeNull();
-    expect(within(done).getByText("Same file.")).toBeTruthy();
-    expect(within(done).queryByRole("button", { name: /Delete/ })).toBeNull();  // already gone from Telegram
-    expect(within(done).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close"]);
   });
 
   it("never offers to call a video the same as its look-alike, since only a frame of it is kept", () => {
@@ -329,6 +377,27 @@ describe("Sheet", () => {
     expect(within(viewer).getByRole("img", { name: "e621 post 7, larger" }).getAttribute("src")).toBe("/e621/7?size=large");
     fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stays on the card after Wrong match in the viewer, and shows the versions once the card has it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/api/versions")
+      ? new Response(JSON.stringify({ posts: ["7", "8"] }), { status: 200 })
+      : new Response("not here", { status: 404 })));
+    const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
+    const onPickVersion = vi.fn<(message: number, post: string) => void>();
+    const card = row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7")] });
+    const onChoose = vi.fn<OnChoose>();
+    const { rerender } = render(<Sheet row={card} onChoose={onChoose} onWrong={onWrong} onPickVersion={onPickVersion} />);
+    fireEvent.click(button("Show the pictures of message 12 larger"));
+    const viewer = screen.getByRole("dialog", { name: "Both pictures, larger" });
+    const wrong = within(viewer).getByRole("button", { name: "Wrong match" });
+    expect(wrong.hasAttribute("data-next")).toBe(false);
+    fireEvent.click(wrong);
+    expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
+    // the program's answer: the match is wrong now
+    rerender(<Sheet row={{ ...card, matches: [e621("7", { wrong: true })] }} onChoose={onChoose} onWrong={onWrong} onPickVersion={onPickVersion} />);
+    expect(await screen.findByRole("dialog", { name: "Other versions of e621 #7" })).toBeTruthy();
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);  // the viewer is still open under it
   });
 
   it("plays a saved video in the viewer, or says a deleted one only kept a still", () => {

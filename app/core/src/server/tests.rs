@@ -535,6 +535,16 @@ async fn a_chosen_chats_profile_picture_is_fetched_once_and_others_have_none() {
 }
 
 #[tokio::test]
+async fn reading_your_likes_is_off_until_you_turn_it_on_and_is_kept() {
+    let rig = Rig::signed_in(json!({})).await;
+    assert_eq!(rig.hub.state()["import_likes"], false);
+    let state = rig.post_json("/api/hub/likes", json!({"on": true})).await;
+    assert_eq!((state["import_likes"].clone(), rig.config()["import_likes"].clone()), (json!(true), json!(true)));
+    let state = rig.post_json("/api/hub/likes", json!({"on": false})).await;
+    assert_eq!((state["import_likes"].clone(), rig.config()["import_likes"].clone()), (json!(false), json!(false)));
+}
+
+#[tokio::test]
 async fn choosing_keeps_the_chats_opens_the_first_and_deletes_skipped_pictures_only_with_favorites() {
     let rig = Rig::signed_in(json!({})).await;
     rig.post_json("/api/hub/choose", json!({"ids": [-10, -20, 999], "delete_after": false, "delete_skipped": true})).await;
