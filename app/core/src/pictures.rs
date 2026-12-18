@@ -118,21 +118,42 @@ pub async fn video_length(path: &Path) -> f64 {
     probe.ok().and_then(|out| String::from_utf8_lossy(&out.stdout).trim().parse().ok()).unwrap_or(0.0)
 }
 
+/// Where the frames that tell a video apart are taken, as shares of its length. The same for every copy, so two
+/// copies of one video give the same frames, and the same on e621's copy of it.
+pub const FRAME_POINTS: [f64; 3] = [0.25, 0.5, 0.75];
+/// The frame that stands for a video without Telegram's preview picture: its look must not change between checks.
+pub const MIDDLE: f64 = 0.5;
+
 /// JPEG bytes of a frame at a random point between 10% and 90% of the video at `path`, so each search, a Check
 /// again too, looks at another frame and skips title cards and end screens; None when ffmpeg is missing or can't
 /// read it. `duration` is the length Telegram knows; a video sent as a file, such as a webm, may come without it.
 pub async fn video_frame(path: &Path, duration: Option<f64>) -> Option<Vec<u8>> {
-    let length = match duration.filter(|seconds| *seconds > 0.0) {
-        Some(seconds) => seconds,
-        None => video_length(path).await,
-    };
     let mut byte = [0u8; 1];
     // no randomness is no reason to search nothing: the middle stands in
-    let share = getrandom::fill(&mut byte).map_or(0.5, |()| 0.1 + 0.8 * f64::from(byte[0]) / 255.0);
-    let point = format!("{:.2}", length * share);
+    let share = getrandom::fill(&mut byte).map_or(MIDDLE, |()| 0.1 + 0.8 * f64::from(byte[0]) / 255.0);
+    frames_at(path.as_os_str(), duration, &[share]).await.into_iter().next().flatten()
+}
+
+/// JPEG bytes of the frames at these `shares` of the video's length, in order; None for one ffmpeg can't take.
+/// `input` is a file or a web address: ffmpeg then downloads only the parts around each frame. `duration` is the
+/// length when known; else ffprobe reads it.
+pub async fn frames_at(input: &std::ffi::OsStr, duration: Option<f64>, shares: &[f64]) -> Vec<Option<Vec<u8>>> {
+    let length = match duration.filter(|seconds| *seconds > 0.0) {
+        Some(seconds) => seconds,
+        None => video_length(Path::new(input)).await,
+    };
+    let mut frames = vec![];
+    for share in shares {
+        frames.push(frame_at(input, length * share).await);
+    }
+    frames
+}
+
+async fn frame_at(input: &std::ffi::OsStr, seconds: f64) -> Option<Vec<u8>> {
+    let point = format!("{seconds:.2}");
     let frame = Command::new("ffmpeg")
         .args(["-v", "error", "-ss", &point, "-i"])
-        .arg(path)
+        .arg(input)
         .args(["-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -392,6 +413,17 @@ mod tests {
             frames.insert(video_frame(&clip, Some(10.0)).await.unwrap());
         }
         assert!(frames.len() > 1, "six searches all took the same frame");
+    }
+
+    #[tokio::test]
+    async fn frames_at_fixed_points_are_the_same_every_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let Some(clip) = make_clip(folder.path(), "clip.mp4", &["-f", "lavfi", "-i", "testsrc=duration=10:size=64x64:rate=10"]).await else { return };
+        let first = frames_at(clip.as_os_str(), Some(10.0), &FRAME_POINTS).await;
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().all(Option::is_some));
+        assert_eq!(first, frames_at(clip.as_os_str(), None, &FRAME_POINTS).await);
+        assert_ne!(first[0], first[2]);
     }
 
     #[tokio::test]

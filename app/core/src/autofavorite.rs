@@ -72,7 +72,7 @@ impl AutoFavorite {
     }
 
     fn allowed(&self, rule: &AutoRule, found: &Match, row: &Row) -> bool {
-        rule.waits(found, &row.matches) && (self.everything || (rule.auto_match(found, row.source.as_deref()) && found.in_favorites != Some(true)))
+        rule.waits(found, &row.matches) && (self.everything || (rule.auto_match(found, crate::outcomes::moving(row)) && found.in_favorites != Some(true)))
     }
 
     /// Whether the post turned out to be in your favorites already while the match may be another picture: it then
@@ -83,7 +83,7 @@ impl AutoFavorite {
         }
         let board = self.live.board();
         let Some(row) = board.rows.get(&message) else { return false };
-        row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).is_some_and(|found| !sure(found, row.source.as_deref()))
+        row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).is_some_and(|found| !sure(found, crate::outcomes::moving(row)))
     }
 
     async fn chosen(&self, message: i64, post: &str, state: MatchState, site: Option<&str>) {

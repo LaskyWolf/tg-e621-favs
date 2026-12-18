@@ -43,6 +43,9 @@ pub struct FileInfo {
     pub name: String,
     /// Seconds; 0 when unknown.
     pub duration: u32,
+    /// Pixels of a video or GIF; 0 when unknown.
+    pub width: u32,
+    pub height: u32,
     /// The file id of Telegram's preview picture of a video, when it made one.
     pub thumbnail_id: Option<i32>,
 }
@@ -94,6 +97,11 @@ impl Message {
     /// A video or GIF (not a link preview's).
     pub fn is_video(&self) -> bool {
         matches!(self.kind, Kind::Video | Kind::Gif)
+    }
+
+    /// A video, or a GIF however it was sent: a GIF file is searched by its first picture but moves like any GIF.
+    pub fn is_moving(&self) -> bool {
+        self.is_video() || self.file.as_ref().is_some_and(|file| file.mime_type == "image/gif")
     }
 
     /// Whether the file is an image; the caller adds its own size limit.
@@ -187,7 +195,8 @@ fn file_parts(file: &Value) -> Option<(i32, u64, String)> {
 fn photo_of(photo: &Value) -> Option<(FileInfo, String)> {
     let size = photo["sizes"].as_array()?.iter().max_by_key(|size| size["width"].as_i64().unwrap_or(0) * size["height"].as_i64().unwrap_or(0))?;
     let (file_id, bytes, unique) = file_parts(&size["photo"])?;
-    let file = FileInfo { file_id, mime_type: "image/jpeg".into(), size: bytes, name: String::new(), duration: 0, thumbnail_id: None };
+    let (width, height) = (size["width"].as_u64().unwrap_or(0) as u32, size["height"].as_u64().unwrap_or(0) as u32);
+    let file = FileInfo { file_id, mime_type: "image/jpeg".into(), size: bytes, name: String::new(), duration: 0, width, height, thumbnail_id: None };
     Some((file, format!("photo:{unique}")))
 }
 
@@ -201,6 +210,8 @@ fn file_of(object: &Value, field: &str, default_mime: &str) -> Option<(FileInfo,
         size,
         name: object["file_name"].as_str().unwrap_or_default().to_string(),
         duration: object["duration"].as_u64().unwrap_or(0) as u32,
+        width: object["width"].as_u64().unwrap_or(0) as u32,
+        height: object["height"].as_u64().unwrap_or(0) as u32,
         thumbnail_id: object["thumbnail"]["file"]["id"].as_i64().and_then(|id| i32::try_from(id).ok()),
     };
     Some((file, format!("file:{unique}")))
@@ -332,7 +343,7 @@ mod tests {
 
     #[test]
     fn extensions_come_from_the_name_then_the_type() {
-        let file = |name: &str, mime: &str| FileInfo { file_id: 1, mime_type: mime.into(), size: 0, name: name.into(), duration: 0, thumbnail_id: None };
+        let file = |name: &str, mime: &str| FileInfo { file_id: 1, mime_type: mime.into(), size: 0, name: name.into(), duration: 0, width: 0, height: 0, thumbnail_id: None };
         assert_eq!(file("cat.PNG", "image/jpeg").ext(), ".PNG");
         assert_eq!(file("", "image/jpeg").ext(), ".jpg");
         assert_eq!(file("noext", "video/webm").ext(), ".webm");

@@ -58,6 +58,7 @@ pub fn card(message: i64, outcome: Outcome, matches: Vec<Match>) -> Row {
         error: None,
         deleted: None,
         duplicate: None,
+        moving: None,
         extra: serde_json::Map::new(),
     }
 }
@@ -103,15 +104,27 @@ pub fn photo(id: i64) -> Message {
         links: vec![],
         kind: Kind::Photo,
         album_id: None,
-        file: Some(FileInfo { file_id: id as i32, mime_type: "image/jpeg".into(), size: 10, name: String::new(), duration: 0, thumbnail_id: None }),
+        file: Some(FileInfo { file_id: id as i32, mime_type: "image/jpeg".into(), size: 10, name: String::new(), duration: 0, width: 0, height: 0, thumbnail_id: None }),
         file_key: Some(format!("photo:{id}")),
+    }
+}
+
+/// Whether Telegram lists the message under this filter: the fake's videos are messageVideo, files with a name are
+/// documents.
+fn listed(message: &Message, filter: Filter) -> bool {
+    let document = message.file.as_ref().is_some_and(|file| !file.name.is_empty());
+    match filter {
+        Filter::Video => message.kind == Kind::Video && !document,
+        Filter::Gif => message.kind == Kind::Gif,
+        Filter::VideoNote => false,
+        Filter::Document => document,
     }
 }
 
 pub fn video(id: i64) -> Message {
     let mut message = photo(id);
     message.kind = Kind::Video;
-    message.file = Some(FileInfo { file_id: id as i32, mime_type: "video/mp4".into(), size: 3000, name: String::new(), duration: 4, thumbnail_id: Some(1) });
+    message.file = Some(FileInfo { file_id: id as i32, mime_type: "video/mp4".into(), size: 3000, name: String::new(), duration: 4, width: 640, height: 360, thumbnail_id: Some(1) });
     message.file_key = Some(format!("file:{id}"));
     message
 }
@@ -193,11 +206,7 @@ impl Telegram for Arc<Fake> {
             return Err(Fake::lost());
         }
         let all = lock(&self.messages);
-        Ok(all.values().filter(|message| match filter {
-            None => true,
-            Some(Filter::Video) => message.kind == Kind::Video,
-            Some(Filter::Gif) => message.kind == Kind::Gif,
-        }).count() as i64)
+        Ok(all.values().filter(|message| filter.is_none_or(|filter| listed(message, filter))).count() as i64)
     }
 
     async fn history(&self, _chat: i64, min_id: i64) -> ChatResult<Box<dyn Pages>> {
@@ -211,8 +220,7 @@ impl Telegram for Arc<Fake> {
     }
 
     async fn history_of(&self, _chat: i64, filter: Filter) -> ChatResult<Box<dyn Pages>> {
-        let kind = if filter == Filter::Video { Kind::Video } else { Kind::Gif };
-        Ok(Box::new(Page(lock(&self.messages).values().rev().filter(|message| message.kind == kind).cloned().collect(), Arc::clone(self))))
+        Ok(Box::new(Page(lock(&self.messages).values().rev().filter(|message| listed(message, filter)).cloned().collect(), Arc::clone(self))))
     }
 
     async fn delete_messages(&self, _chat: i64, ids: &[i64]) -> ChatResult<()> {

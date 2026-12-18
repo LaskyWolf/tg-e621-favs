@@ -208,7 +208,7 @@ mod tests {
         Row {
             seq: 0, liked_on: None, chosen: None, message, date: None, apply: false, outcome: Outcome::NoMatch, kept: None,
             source: None, images: vec![], matches, closest: None, missed: 0, notes: vec![], tweets: None, error: None,
-            deleted: None, duplicate: None, extra,
+            deleted: None, duplicate: None, moving: None, extra,
         }
     }
 

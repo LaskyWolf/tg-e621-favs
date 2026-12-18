@@ -532,7 +532,7 @@ mod tests {
             links: vec![],
             kind,
             album_id: None,
-            file: Some(FileInfo { file_id: 1, mime_type: mime.into(), size: 1, name: String::new(), duration: 0, thumbnail_id: None }),
+            file: Some(FileInfo { file_id: 1, mime_type: mime.into(), size: 1, name: String::new(), duration: 0, width: 0, height: 0, thumbnail_id: None }),
             file_key: None,
         };
         let photo = file("image/jpeg", Kind::Photo);

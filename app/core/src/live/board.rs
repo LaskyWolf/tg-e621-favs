@@ -526,6 +526,8 @@ impl Board {
         if let Ok(line) = serde_json::to_value(&row) {
             self.save([line]);
         }
+        // A "wrong" said before on this post would be given back to it by every refresh and every restart.
+        self.record_wrong(message, post, &None, false, true);
     }
 
     /// The state of the message's match for this post on this site (None for e621).

@@ -139,6 +139,8 @@ fn found_elsewhere(row: &searches::Row) -> Tweet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub source: &'static str,
+    /// A video or GIF: only a frame of it was searched.
+    pub moving: bool,
     pub images: Vec<String>,
     pub matches: Vec<Match>,
     pub closest: Option<Match>,
@@ -288,8 +290,9 @@ impl<'a> Lookup<'a> {
         let telegram = &self.services.telegram;
         self.still = telegram.download_thumbnail(message).await?.filter(|picture| !picture.is_empty());
         if self.still.is_none() {
-            // no preview, as for a webm sent as a file: a frame stands in for it
-            self.still = telegram.video_frame(message).await?;
+            // no preview, as for a webm sent as a file: its middle frame stands in for it, the same at every check so
+            // its look finds its copies
+            self.still = telegram.video_frames(message, &[pictures::MIDDLE]).await?.into_iter().next().flatten();
             self.still_is_frame = self.still.is_some();
         }
         if let Some(still) = &self.still {
@@ -456,6 +459,7 @@ impl<'a> Lookup<'a> {
         let file = if images.contains(&self.thumb) { self.item.message().and_then(|message| message.file_key.clone()) } else { None };
         Found {
             source: source_of(self.item, &self.posts, &self.tweets, &self.fa_posts),
+            moving: self.item.message().is_some_and(Message::is_moving),
             images,
             matches: matches.into_values().collect(),
             closest: self.closest,

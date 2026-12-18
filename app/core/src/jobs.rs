@@ -464,18 +464,20 @@ impl Live {
     pub async fn check_videos(self: &Arc<Self>, counter: &Arc<Counter>, cancel: &CancellationToken) {
         let work = async {
             // The progress bar counts videos for this job, so a long check shows it is moving.
+            // Videos and GIFs sent as files, and round video messages, have lists of their own.
+            const KINDS: [Filter; 4] = [Filter::Video, Filter::Gif, Filter::VideoNote, Filter::Document];
             let mut total = 0;
-            for kind in [Filter::Video, Filter::Gif] {
+            for kind in KINDS {
                 total += self.telegram.message_count(self.chat, Some(kind)).await?;
             }
             counter.set(Some(total), Some(0));
             let mut parts = vec![];
-            for kind in [Filter::Video, Filter::Gif] {
+            for kind in KINDS {
                 let pages = self.telegram.history_of(self.chat, kind).await?;
                 let (live, counted) = (Arc::clone(self), Arc::clone(counter));
                 parts.push(items_of(pages, move |message| {
                     counted.add_done(1);
-                    (!live.board().rows.contains_key(&message.id)).then_some(Item::Chat(message))
+                    (message.is_moving() && !live.board().rows.contains_key(&message.id)).then_some(Item::Chat(message))
                 }));
             }
             self.check(stream::iter(parts).flatten().boxed(), None, Some(self.folder.position.clone()), false, None, true).await

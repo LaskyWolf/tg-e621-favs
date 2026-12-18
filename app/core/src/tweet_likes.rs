@@ -125,6 +125,7 @@ mod tests {
             error: None,
             deleted: None,
             duplicate: None,
+            moving: None,
             extra: Default::default(),
         }
     }
