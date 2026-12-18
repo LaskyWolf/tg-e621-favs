@@ -9,6 +9,7 @@ function show(open: boolean, error: string | null = null, extra: Partial<Hub> = 
     onOpen: vi.fn<(open: boolean) => void>(), onActivate: vi.fn<(id: ChatId) => void>(),
     onChooseChats: vi.fn<() => void>(), onSignOut: vi.fn<() => void>(),
     onBluesky: vi.fn<() => void>(), onX: vi.fn<() => void>(), onFa: vi.fn<() => void>(),
+    onImportLikes: vi.fn<(on: boolean) => void>(),
   };
   const chats = [{ id: "me" as const, name: "Saved Messages", kind: "saved" as const }, { id: -10, name: "Art", kind: "channel" as const }];
   render(<Rail hub={hub({ chats, active: -10, ...extra })} open={open} error={error} {...props} />);
@@ -49,6 +50,17 @@ describe("Rail", () => {
     expect(onChooseChats).toHaveBeenCalled();
     expect(onSignOut).toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Telegram said no");
+  });
+
+  it("leaves the likes out of Start check until you tick the box", () => {
+    const { onImportLikes } = show(true);
+    const box = screen.getByRole("checkbox", { name: /Start check reads my likes/ });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(box);
+    expect(onImportLikes).toHaveBeenCalledWith(true);
+    cleanup();
+    show(true, null, { import_likes: true });
+    expect((screen.getByRole("checkbox", { name: /Start check reads my likes/ }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("shows which accounts are connected and opens their connection", () => {

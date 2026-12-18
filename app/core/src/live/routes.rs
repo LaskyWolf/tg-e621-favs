@@ -201,7 +201,8 @@ impl Live {
             return Ok((Job::Clear(limit), format!("Deleting {} from Telegram.", plural(count, "message", "messages"))));
         }
         Ok(if request.everything {
-            (Job::Everything, "Started checking the chat and your likes with {workers} at once.".into())
+            let likes = SITES.iter().any(|site| self.likes_connected(site));
+            (Job::Everything, if likes { "Started checking the chat and your likes with {workers} at once." } else { "Started checking the chat with {workers} at once." }.into())
         } else if let Some(site) = &request.likes {
             (Job::Likes(site.clone()), format!("Checking your {site} likes with {{workers}} at once."))
         } else if request.videos {

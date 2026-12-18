@@ -281,6 +281,7 @@ impl Hub {
             "e621_user": settings.e621_user(),
             "bluesky": settings.bluesky_handle(),
             "x": settings.get("x_signed_in") == Some(&Value::Bool(true)),
+            "import_likes": settings.import_likes(),
             "fa": inner.live.as_ref().is_some_and(|live| live.has_fa()),
         })
     }
@@ -496,6 +497,16 @@ impl Hub {
         self.save(&inner)
     }
 
+    /// Turns on or off the reading of your Bluesky and X likes by Start check, and keeps the choice.
+    pub fn set_import_likes(&self, on: bool) -> Result<(), HubError> {
+        let mut inner = lock(&self.inner);
+        inner.settings.set("import_likes", on);
+        if let Some(live) = &inner.live {
+            live.set_import_likes(on);
+        }
+        self.save(&inner)
+    }
+
     pub async fn send_phone(&self, phone: &str) -> Result<(), HubError> {
         let _step = self.steps.lock().await;
         let phone = phone.trim();
@@ -665,6 +676,7 @@ impl Hub {
             services: Arc::new(services),
             bluesky: bluesky::account_from(&http, settings.bluesky_handle(), settings.get_str("bluesky_app_password")),
             x: settings.get("x_signed_in") == Some(&Value::Bool(true)),
+            import_likes: settings.import_likes(),
             fa: saved_fa(settings),
             window: Arc::clone(&self.windows) as Arc<dyn LikeWindow>,
             fa_browser: Arc::clone(&self.windows) as Arc<dyn FaBrowser>,

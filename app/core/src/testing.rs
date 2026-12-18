@@ -402,6 +402,7 @@ impl Env {
             services: self.services(),
             bluesky: None::<bluesky::Account>,
             x: false,
+            import_likes: false,
             fa,
             window: Arc::new(Windows),
             fa_browser: Arc::new(Window(MatchState::Favorited)),

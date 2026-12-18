@@ -1944,6 +1944,15 @@ option:checked {
   overflow: visible;
 }
 .rail .accounts .account-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rail label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  cursor: pointer;
+}
+.rail label.check span { display: grid; }
+.rail label.check small { opacity: 0.75; }
 .rail .tile {
   flex: none;
   width: 28px;

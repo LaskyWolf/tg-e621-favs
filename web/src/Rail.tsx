@@ -17,6 +17,8 @@ interface Props {
   onFa: () => void;
   /** The account whose sign-in window is open, if any. */
   connecting?: "x" | "fa" | null;
+  /** Turns on or off the reading of your Bluesky and X likes by Start check. */
+  onImportLikes: (on: boolean) => void;
 }
 
 interface Account {
@@ -57,7 +59,7 @@ const ACCOUNT_TILES = [
 ] as const;
 
 /** What stays when the side column is closed: one icon per chat and per account, each opening what its full button does. */
-function Icons({ hub, onActivate, onChooseChats, onBluesky, onX, onFa, connecting }: Omit<Props, "open" | "onOpen" | "error" | "onSignOut">) {
+function Icons({ hub, onActivate, onChooseChats, onBluesky, onX, onFa, connecting }: Omit<Props, "open" | "onOpen" | "error" | "onSignOut" | "onImportLikes">) {
   const open = { bluesky: onBluesky, fa: onFa, x: onX };
   return (
     <div className="rail-icons">
@@ -79,7 +81,8 @@ function Icons({ hub, onActivate, onChooseChats, onBluesky, onX, onFa, connectin
   );
 }
 
-function Accounts({ hub, onBluesky, onX, onFa, connecting }: Pick<Props, "hub" | "onBluesky" | "onX" | "onFa" | "connecting">) {
+function Accounts({ hub, onBluesky, onX, onFa, connecting, onImportLikes }:
+  Pick<Props, "hub" | "onBluesky" | "onX" | "onFa" | "connecting" | "onImportLikes">) {
   const accounts: Account[] = [
     { key: "bluesky", name: "Bluesky", tile: "B", signedIn: Boolean(hub.bluesky), onClick: onBluesky,
       text: hub.bluesky ? `@${hub.bluesky}` : "Connect" },
@@ -104,11 +107,18 @@ function Accounts({ hub, onBluesky, onX, onFa, connecting }: Pick<Props, "hub" |
           </li>
         ))}
       </ul>
+      <label className="check" title="Off: Start check only empties Telegram. On: it also reads the posts you liked on Bluesky and Twitter, and each becomes a card">
+        <input type="checkbox" checked={Boolean(hub.import_likes)} onChange={(event) => onImportLikes(event.target.checked)} />
+        <span>
+          Start check reads my likes
+          <small>Bluesky and Twitter. Off: only Telegram is checked</small>
+        </span>
+      </label>
     </section>
   );
 }
 
-function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, onX, onFa, connecting }: Omit<Props, "open" | "onOpen">) {
+function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, onX, onFa, connecting, onImportLikes }: Omit<Props, "open" | "onOpen">) {
   return (
     <>
       <section>
@@ -128,7 +138,7 @@ function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, on
         </ul>
         <button className="add" onClick={onChooseChats}>Choose chats</button>
       </section>
-      <Accounts hub={hub} onBluesky={onBluesky} onX={onX} onFa={onFa} connecting={connecting} />
+      <Accounts hub={hub} onBluesky={onBluesky} onX={onX} onFa={onFa} connecting={connecting} onImportLikes={onImportLikes} />
       <div className="rail-foot">
         {error && <span role="alert" className="rail-error">{error}</span>}
         <button onClick={onSignOut}>Sign out{hub.account ? ` (${hub.account})` : ""}</button>
@@ -139,7 +149,7 @@ function Chats({ hub, error, onActivate, onChooseChats, onSignOut, onBluesky, on
 
 /** The side column: the chats to switch between, the Bluesky and X accounts, and signing out. Closed, it keeps only its toggle. */
 export default function Rail({ hub, open, onOpen, error, onActivate, onChooseChats, onSignOut, onBluesky, onX,
-                               onFa, connecting }: Props) {
+                               onFa, connecting, onImportLikes }: Props) {
   return (
     <aside className="rail" aria-label="Chats">
       <div className="rail-head">
@@ -160,7 +170,7 @@ export default function Rail({ hub, open, onOpen, error, onActivate, onChooseCha
                        onX={onX} onFa={onFa} connecting={connecting} />}
       {open && <Chats hub={hub} error={error} onActivate={onActivate} onChooseChats={onChooseChats}
                       onSignOut={onSignOut} onBluesky={onBluesky} onX={onX} onFa={onFa}
-                      connecting={connecting} />}
+                      connecting={connecting} onImportLikes={onImportLikes} />}
     </aside>
   );
 }

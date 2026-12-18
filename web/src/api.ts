@@ -425,6 +425,8 @@ export interface Hub {
   bluesky?: string | null;
   /** The X window holds a login. */
   x?: boolean;
+  /** Start check also reads your Bluesky and X likes; off until you turn it on. */
+  import_likes?: boolean;
   /** Fur Affinity favorites by the program are on: it found a login. */
   fa?: boolean;
   /** At the code step: where Telegram sent the code, in a sentence. */
@@ -456,6 +458,7 @@ export const connectBluesky = (handle: string, password: string) => hubSend("blu
 /** Opens the X window to sign in; the answer comes once it closes. */
 export const connectFa = () => hubSend("fa");
 export const connectX = () => hubSend("x");
+export const setImportLikes = (on: boolean) => hubSend("likes", { on });
 export const sendPhone = (phone: string) => hubSend("phone", { phone });
 export const sendCode = (code: string) => hubSend("code", { code });
 export const sendPassword = (password: string) => hubSend("password", { password });
