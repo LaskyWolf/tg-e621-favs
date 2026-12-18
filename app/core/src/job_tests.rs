@@ -290,6 +290,25 @@ async fn without_a_fur_affinity_login_the_board_says_its_automatic_favorites_are
 }
 
 #[tokio::test]
+async fn a_skip_taken_back_with_a_favorite_leaves_review_even_for_a_probable_match() {
+    let env = Env::new().await;
+    let live = env.live();
+    let probable = || crate::types::Match { score: Some(0.88), trusted: false, ..found("7", None, MatchState::WouldFavorite) };
+    for message in [1, 2] {
+        live.report(&mut card(message, Outcome::WouldFavorite, vec![probable()]));
+    }
+    live.board().record_choice(1, "7", MatchState::Skipped, false, None);
+    live.board().set_deleted(1);
+    for message in [1, 2] {
+        live.board().record_choice(message, "7", MatchState::Favorited, false, None);
+    }
+    let state = live.state(0);
+    let by = |message: i64| state.rows.iter().find(|row| row.message == message).cloned().unwrap();
+    assert_eq!((by(1).outcome, by(1).matches[0].probable), (Outcome::Favorited, None));
+    assert_eq!((by(2).outcome, by(2).matches[0].probable), (Outcome::WouldFavorite, Some(true)), "still in Telegram: it asks");
+}
+
+#[tokio::test]
 async fn a_tweet_saved_in_two_messages_counts_once() {
     let env = Env::new().await;
     let live = env.live();

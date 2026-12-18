@@ -128,6 +128,19 @@ fn drop_link_previews(row: &mut Row) {
     }
 }
 
+/// The outcome of a card by the current rules. The yes a probable favorite waits for only protects its message, so once
+/// that was deleted from Telegram, as by a skip you then took back, the favorite counts without it.
+fn outcome_now(row: &Row, rule: &crate::outcomes::AutoRule) -> Outcome {
+    if row.deleted != Some(true) {
+        return rule.outcome_of(&row.matches, rows_of(row));
+    }
+    let mut matches = row.matches.clone();
+    for found in &mut matches {
+        found.mine = Some(true);
+    }
+    rule.outcome_of(&matches, rows_of(row))
+}
+
 /// A kept card is shown in its own tab; its own outcome comes back when it is put back.
 fn keep_outcome(row: &mut Row) {
     if row.kept != Some(true) {
@@ -286,7 +299,7 @@ impl Board {
         self.judge_matches(row, &rule);
         if !row.matches.is_empty() {
             // recomputed, so saved rows follow the current outcome rules
-            row.outcome = rule.outcome_of(&row.matches, rows_of(row));
+            row.outcome = outcome_now(row, &rule);
         }
         keep_outcome(row);
         let message = row.message;
@@ -309,14 +322,15 @@ impl Board {
         }
     }
 
-    /// Gives the matches the judgements made on them and tells the page which favorites wait for your yes.
+    /// Gives the matches the judgements made on them and tells the page which favorites wait for your yes: none on a
+    /// message already deleted from Telegram.
     fn judge_matches(&self, row: &mut Row, rule: &crate::outcomes::AutoRule) {
         let wrong = lock(&self.choices.wrong);
         for found in &mut row.matches {
             if let Some(judged) = wrong.get(&(row.message, found.site.clone(), found.post.clone())) {
                 mark_wrong(found, *judged); // a new check finds it again
             }
-            found.probable = (!rule.sure_enough(found)).then_some(true);
+            found.probable = (row.deleted != Some(true) && !rule.sure_enough(found)).then_some(true);
         }
     }
 
@@ -383,7 +397,6 @@ impl Board {
     }
 
     pub fn set_state(&mut self, message: i64, post: &str, state: MatchState, auto: bool, site: &Site) {
-        let rule = self.rule.get();
         let Some(row) = self.rows.get_mut(&message) else { return };
         let mut chosen = false;
         for found in row.matches.iter_mut().filter(|found| found.post == post && site.matches(found)) {
@@ -402,8 +415,7 @@ impl Board {
             self.choices_made += 1;
             row.chosen = Some(self.choices_made);
         }
-        row.outcome = rule.outcome_of(&row.matches, rows_of(row));
-        self.refresh(message);
+        self.refresh(message); // gives the card its new outcome
     }
 
     /// A miss whose picture was downloaded moves to its own category, so it isn't downloaded again.
