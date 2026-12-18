@@ -326,8 +326,9 @@ impl Live {
     }
 
     /// Says a card's match isn't your picture (`wrong`), or is: then a match below the automatic rule's similarity
-    /// counts as saved once favorited, and its messages leave Telegram.
-    pub async fn mark_wrong(&self, message: i64, post: &str, site: Option<String>, wrong: bool) -> Answer {
+    /// counts as saved once favorited, and its messages leave Telegram. With `only`, just this message: a copy taken
+    /// out of its card, which then has a card of its own.
+    pub async fn mark_wrong(&self, message: i64, post: &str, site: Option<String>, wrong: bool, only: bool) -> Answer {
         if site.as_deref().is_some_and(|site| site != "furaffinity") {
             return Err(bad("That match isn't on this card any more. Reload the page."));
         }
@@ -338,13 +339,70 @@ impl Live {
             if !found {
                 return Err(bad("That match isn't on this card any more. Reload the page."));
             }
-            board.record_wrong(message, post, &site, wrong);
+            board.record_wrong(message, post, &site, wrong, only);
             board.copies(message, post, site.as_deref())
         };
         if !wrong {
             self.clear_done(&copies).await;
         }
         Ok(self.state(before))
+    }
+
+    /// The other e621 versions of the post a card's match found, for a card whose match you said isn't your picture.
+    pub async fn versions(&self, message: i64) -> Result<Vec<String>, Refusal> {
+        let post = {
+            let board = self.board();
+            let found = board.rows.get(&message).and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)));
+            found.map(|found| found.post.clone()).ok_or_else(|| bad("Only a card whose e621 match you called wrong has other versions to pick. Reload the page."))?
+        };
+        self.services.e621.versions(&post).await.map_err(|error| Refusal::BadGateway(format!("e621 didn't list the versions: {error:#}")))
+    }
+
+    /// The version you picked for a card: it becomes the card's match, goes in your e621 favorites, and the message
+    /// leaves Telegram like any favorited one, with the other messages that hold the same post.
+    pub async fn pick_version(&self, message: i64, post: &str) -> Answer {
+        if post.is_empty() || !post.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(bad("That isn't an e621 post number."));
+        }
+        if !self.board().rows.get(&message).is_some_and(|row| row.deleted != Some(true)) {
+            return Err(bad("Only a card still in Telegram can take another version. Reload the page."));
+        }
+        let state = self.state_after("favorite", post, false).await?;
+        let before = self.seq();
+        let copies = {
+            let mut board = self.board();
+            board.record_version(message, post);
+            let copies = board.copies(message, post, None);
+            for copy in &copies {
+                board.record_choice(*copy, post, state, false, None);
+            }
+            copies
+        };
+        self.clear_done(&copies).await;
+        Ok(self.state(before))
+    }
+
+    /// Deletes from Telegram, favoriting nothing, the messages of a card whose e621 match you called wrong, when no
+    /// version of it is your picture. Only pictures: the card keeps a copy of each, as of any deleted message.
+    pub async fn delete_unmatched(&self, message: i64) -> Answer {
+        let messages = {
+            let board = self.board();
+            let row = board.rows.get(&message).filter(|row| row.deleted != Some(true) && row.kept != Some(true));
+            let wrong = row.and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)));
+            let (Some(row), Some(wrong)) = (row, wrong) else {
+                return Err(bad("Only a card in Telegram whose e621 match you called wrong can be deleted like that. Reload the page."));
+            };
+            if row.source.as_deref().is_some_and(|source| MOVING.contains(&source)) {
+                return Err(bad("Only a frame of a video or GIF would be kept, so it isn't deleted without a favorite."));
+            }
+            board.copies(message, &wrong.post, None)
+        };
+        let before = self.seq();
+        for number in &messages {
+            self.delete_message(*number).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't delete #{number}: {error:#}")))?;
+        }
+        self.notice(format!("Deleted {} from Telegram, with nothing favorited.", plural(messages.len(), "message", "messages")));
+        Ok(self.state(before.max(self.seq() - 1)))
     }
 
     /// Likes (`liked`) or unlikes the Bluesky or X post `url` that a card found.

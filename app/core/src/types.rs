@@ -35,6 +35,8 @@ pub enum Via {
     Fluffle,
     Saucenao,
     Link,
+    /// You picked this version of the picture with Find the right version.
+    Chosen,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

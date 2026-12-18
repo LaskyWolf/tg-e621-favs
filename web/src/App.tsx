@@ -93,6 +93,9 @@ function Cards({ view, actions, picks, byMessage, onLike }: {
           onSame={actions.onSame}
           onKeep={actions.onKeep}
           onWrong={actions.onWrong}
+          onTakeOut={actions.onTakeOut}
+          onPickVersion={actions.onPickVersion}
+          onDeleteUnmatched={actions.onDeleteUnmatched}
           onLike={onLike}
         />
       ))}

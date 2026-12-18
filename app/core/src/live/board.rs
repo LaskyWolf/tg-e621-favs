@@ -459,11 +459,12 @@ impl Board {
         self.refresh(message);
     }
 
-    /// Says the match isn't your picture (or is), for every message the card stands for. One that isn't never counts
-    /// as in your favorites: it isn't favorited by itself and its message stays in Telegram. One that is counts even
-    /// below the automatic rule's similarity, so once in your favorites its message can go.
-    pub fn record_wrong(&mut self, message: i64, post: &str, site: &Option<String>, wrong: bool) {
-        let messages = self.copies(message, post, site.as_deref());
+    /// Says the match isn't your picture (or is), for every message the card stands for, or for this one alone with
+    /// `only` (a copy taken out of its card). One that isn't never counts as in your favorites: it isn't favorited by
+    /// itself and its message stays in Telegram. One that is counts even below the automatic rule's similarity, so once
+    /// in your favorites its message can go.
+    pub fn record_wrong(&mut self, message: i64, post: &str, site: &Option<String>, wrong: bool, only: bool) {
+        let messages = if only { vec![message] } else { self.copies(message, post, site.as_deref()) };
         self.save(messages.iter().map(|number| serde_json::json!({"message": number, "post": post, "site": site, "wrong": wrong})).collect::<Vec<_>>());
         for number in messages {
             self.set_wrong(number, post, site, wrong);
@@ -499,18 +500,32 @@ impl Board {
         self.set_state(message, post, state, auto, &Site::Is(site.map(str::to_owned)));
     }
 
+    /// Makes `post`, a version you picked, the card's only match, and keeps the card so in results.jsonl.
+    pub fn record_version(&mut self, message: i64, post: &str) {
+        let Some(mut row) = self.rows.get(&message).cloned() else { return };
+        let mut chosen = crate::searches::new_match(post.to_owned(), Via::Chosen, 0.0, true, None);
+        chosen.score = None;
+        chosen.mine = Some(true);
+        row.matches = vec![chosen];
+        row.closest = None;
+        self.put(&mut row, true);
+        if let Ok(line) = serde_json::to_value(&row) {
+            self.save([line]);
+        }
+    }
+
     /// The state of the message's match for this post on this site (None for e621).
     pub fn match_state(&self, message: i64, post: &str, site: Option<&str>) -> Option<MatchState> {
         self.rows.get(&message)?.matches.iter().find(|found| found.post == post && found.site.as_deref() == site)?.state
     }
 
-    /// The messages, this one included, holding a match for the same post on the same site.
-    pub fn copies(&self, _message: i64, post: &str, site: Option<&str>) -> Vec<i64> {
-        self.rows
-            .iter()
-            .filter(|(_, row)| row.matches.iter().any(|found| found.post == post && found.site.as_deref() == site))
-            .map(|(other, _)| *other)
-            .collect()
+    /// The messages the page shows as one card with this one, this one included: they hold a match for the same post on
+    /// the same site, and you called it the wrong match on all of them or on none. A copy you took out of the card with
+    /// Copies ("Not the same picture") is a card of its own, so a choice on the others leaves it alone.
+    pub fn copies(&self, message: i64, post: &str, site: Option<&str>) -> Vec<i64> {
+        let wrong_in = |row: &Row| row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).map(|found| found.wrong == Some(true));
+        let Some(wrong) = self.rows.get(&message).and_then(wrong_in) else { return vec![] };
+        self.rows.iter().filter(|(_, row)| wrong_in(row) == Some(wrong)).map(|(other, _)| *other).collect()
     }
 
     // --- likes -------------------------------------------------------------------------------------

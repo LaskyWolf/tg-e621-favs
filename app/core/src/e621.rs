@@ -150,6 +150,20 @@ impl E621Account {
             .collect()
     }
 
+    /// The other versions e621 links to `post`: its parent, the parent's other children and its own children, as
+    /// e621 groups the versions of one drawing (with or without text, other colors...). `post` itself is left out.
+    pub async fn versions(&self, post: &str) -> Result<Vec<String>> {
+        let response = self.request(Method::GET, "/posts.json", &[("tags", format!("id:{post}"))], &[], None).await?;
+        let found: Vec<Value> = response.error_for_status()?.json().await?;
+        let Some(first) = found.first() else { return Ok(vec![]) };
+        let parent = first["relationships"]["parent_id"].as_i64().map(|parent| parent.to_string());
+        let root = parent.as_deref().unwrap_or(post);
+        let tags = format!("~id:{root} ~parent:{root} ~parent:{post}");
+        let response = self.request(Method::GET, "/posts.json", &[("tags", tags), ("limit", "50".to_owned())], &[], None).await?;
+        let found: Vec<Value> = response.error_for_status()?.json().await?;
+        Ok(found.iter().filter_map(|other| other["id"].as_i64()).map(|id| id.to_string()).filter(|id| id != post).collect())
+    }
+
     /// True when this added the favorite, false when it was already there.
     pub async fn favorite(&self, post: &str) -> Result<bool> {
         let mut failed = vec![];
@@ -187,6 +201,27 @@ mod tests {
 
     fn account(server: &MockServer, pause: Duration) -> E621Account {
         E621Account::with_base(Client::new(), &server.uri(), "fake-user", "fake-key", pause, vec![Duration::ZERO; 3])
+    }
+
+    #[tokio::test]
+    async fn the_versions_of_a_post_are_its_parent_and_the_parent_s_children() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/posts.json"))
+            .respond_with(|request: &Request| {
+                let tags = request.url.query_pairs().find(|(key, _)| key == "tags").map(|(_, tags)| tags.into_owned()).unwrap_or_default();
+                let mut child = e621_post(5);
+                child["relationships"] = json!({"parent_id": 4});
+                ResponseTemplate::new(200).set_body_json(match tags.as_str() {
+                    "id:5" => json!([child]),
+                    "~id:4 ~parent:4 ~parent:5" => json!([e621_post(4), child, e621_post(6)]),
+                    _ => json!([]),
+                })
+            })
+            .mount(&server)
+            .await;
+        let account = account(&server, Duration::ZERO);
+        assert_eq!(account.versions("5").await.unwrap(), ["4", "6"]);
+        assert!(account.versions("9").await.unwrap().is_empty());
     }
 
     #[test]

@@ -16,6 +16,8 @@ const choicesFor: Partial<Record<Outcome, Choice[]>> = {
  * opening anything. */
 function choicesOf(m: Match): Choice[] {
   const state = m.state ?? "would_favorite";
+  // A match you said isn't your picture is neither added nor skipped: Find the right version picks the post instead.
+  if (m.wrong) return (choicesFor[state] ?? []).filter((action) => action === "undo");
   return [...(choicesFor[state] ?? []), ...(onFa(m) && state === "would_favorite" ? ["done" as const] : [])];
 }
 

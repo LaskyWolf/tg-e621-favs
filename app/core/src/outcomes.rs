@@ -172,7 +172,7 @@ fn is_moving(source: Option<&str>) -> bool {
 /// Whether a match is surely the message's picture: a link to the post, or a trusted match of a picture. A probable
 /// match, or one found by a video's single frame, may be another picture.
 pub fn sure(found: &Match, source: Option<&str>) -> bool {
-    found.via == Via::Link || (found.trusted && !is_moving(source))
+    matches!(found.via, Via::Link | Via::Chosen) || (found.trusted && !is_moving(source))
 }
 
 /// A match not sure() to be your picture doesn't count as saved because its post is already in your favorites: it

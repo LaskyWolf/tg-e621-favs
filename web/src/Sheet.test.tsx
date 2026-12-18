@@ -79,12 +79,39 @@ describe("Sheet", () => {
     cleanup();
     show(row(12, "no_match", { matches: [e621("7", { wrong: true })] }), { onWrong });
     expect(screen.getByText("Not your picture: the message stays in Telegram")).toBeTruthy();
-    expect(choices()).toEqual(["Add", "Skip", "Right match after all"]);  // you may still like the post
+    expect(choices()).toEqual(["Right match after all"]);  // not your picture: nothing to add or skip
     fireEvent.click(button("Right match after all"));
     expect(onWrong).toHaveBeenLastCalledWith(12, "7", undefined, false);
     cleanup();
     show(row(12, "favorited", { matches: [e621("7", { state: "favorited" })], deleted: true }), { onWrong });
     expect(screen.queryByRole("button", { name: /Wrong match/ })).toBeNull();  // its message is gone already
+  });
+
+  it("on a wrong match, shows the other e621 versions beside your picture and picks one", async () => {
+    const onPickVersion = vi.fn<(message: number, post: string) => void>();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ posts: ["8", "9"] }), { status: 200 })));
+    show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7", { wrong: true })] }), { onPickVersion });
+    fireEvent.click(button("Find the right version"));
+    const dialog = screen.getByRole("dialog", { name: "Other versions of e621 #7" });
+    await screen.findByText(/Pick the version that is your picture/);
+    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual(["/full/12", "/e621/8?size=large", "/e621/9?size=large"]);
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "This one" })[1]);
+    expect(onPickVersion).toHaveBeenCalledWith(12, "9");
+    cleanup();
+    const onKeep = vi.fn<(message: number, kept: boolean) => void>();
+    const onDeleteUnmatched = vi.fn<(message: number) => void>();
+    show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7", { wrong: true })] }), { onPickVersion, onKeep, onDeleteUnmatched });
+    fireEvent.click(button("Find the right version"));
+    await screen.findByText(/Pick the version that is your picture/);
+    fireEvent.click(button("Keep in Telegram"));
+    expect(onKeep).toHaveBeenCalledWith(12, true);
+    fireEvent.click(button("Find the right version"));
+    await screen.findByText(/Pick the version that is your picture/);
+    fireEvent.click(button("Delete from Telegram"));
+    expect(onDeleteUnmatched).toHaveBeenCalledWith(12);
+    cleanup();
+    show(row(12, "would_favorite", { matches: [e621("7")] }), { onPickVersion });
+    expect(screen.queryByRole("button", { name: "Find the right version" })).toBeNull();  // not called wrong
   });
 
   it("keeps one Wrong match button and puts the other matches' in the … menu", () => {
@@ -238,6 +265,21 @@ describe("Sheet", () => {
     cleanup();
     show(row(6, "favorited", { deleted: true }), { onKeep });
     expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();  // already gone from Telegram
+  });
+
+  it("shows every copy side by side and takes out one that isn't the same picture", () => {
+    const onTakeOut = vi.fn<(message: number, post: string, site: Match["site"]) => void>();
+    show(row(1, "would_favorite", { images: ["/thumb/1"], matches: [e621("7")] }),
+         { onTakeOut, alsoIn: [{ message: 2, note: "same file" }, { message: 3, note: null, deleted: true }] });
+    fireEvent.click(button("Copies (3)"));
+    const dialog = screen.getByRole("dialog", { name: "The 3 copies of message 1" });
+    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual(["/full/1", "/full/2", "/full/3"]);
+    expect(within(dialog).getAllByRole("button", { name: "Not the same picture" })).toHaveLength(2);  // #3 is gone already
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Not the same picture" })[1]);
+    expect(onTakeOut).toHaveBeenCalledWith(2, "7", undefined);
+    cleanup();
+    show(row(1, "would_favorite", { matches: [e621("7")] }), { onTakeOut });
+    expect(screen.queryByRole("button", { name: /^Copies/ })).toBeNull();  // a card without copies
   });
 
   it("says once, under the heading, that a message was deleted from Telegram", () => {

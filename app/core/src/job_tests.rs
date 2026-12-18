@@ -373,6 +373,57 @@ fn waiting(live: &Live, message: i64, post: &str, site: Option<&str>) {
 }
 
 #[tokio::test]
+async fn a_copy_taken_out_of_its_card_stays_when_the_others_are_favorited() {
+    use crate::live::ChooseRequest;
+    let env = Env::new().await;
+    for message in [1, 2, 3] {
+        env.telegram.add(photo(message));
+    }
+    let live = env.live();
+    for message in [1, 2, 3] {
+        waiting(&live, message, "7", None);
+    }
+    live.mark_wrong(2, "7", None, true, true).await.unwrap();
+    assert_eq!(live.board().copies(1, "7", None), [1, 3]);
+    assert_eq!(live.board().copies(2, "7", None), [2]);
+    let request = ChooseRequest::from_body(json!({"message": 1, "post": "7", "action": "favorite"}).as_object().unwrap()).unwrap();
+    live.choose(&request).await.unwrap();
+    assert_eq!((state_of(&live, 1), state_of(&live, 2), state_of(&live, 3)), (Some(MatchState::Favorited), Some(MatchState::WouldFavorite), Some(MatchState::Favorited)));
+    assert_eq!(env.telegram.deleted(), [1, 3], "the copy taken out stays in Telegram");
+}
+
+#[tokio::test]
+async fn the_version_you_pick_becomes_the_match_is_favorited_and_its_message_leaves() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    live.mark_wrong(1, "7", None, true, true).await.unwrap();
+    assert!(live.pick_version(1, "x").await.is_err());
+    live.pick_version(1, "8").await.unwrap();
+    let row = live.state(0).rows.into_iter().find(|row| row.message == 1).unwrap();
+    assert_eq!(row.matches.iter().map(|found| (found.post.as_str(), found.state, found.via)).collect::<Vec<_>>(), [("8", Some(MatchState::Favorited), crate::types::Via::Chosen)]);
+    assert_eq!(row.outcome, Outcome::Favorited);
+    assert_eq!(env.telegram.deleted(), [1]);
+}
+
+#[tokio::test]
+async fn a_card_with_no_right_version_can_leave_telegram_with_nothing_favorited() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    env.telegram.add(photo(2));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    waiting(&live, 2, "7", None);
+    assert!(live.delete_unmatched(1).await.is_err(), "not called wrong");
+    live.mark_wrong(1, "7", None, true, false).await.unwrap();
+    live.delete_unmatched(1).await.unwrap();
+    assert_eq!(env.telegram.deleted(), [1, 2], "every message of the card");
+    assert_eq!((state_of(&live, 1), state_of(&live, 2)), (Some(MatchState::WouldFavorite), Some(MatchState::WouldFavorite)));
+    assert_eq!(last_notice(&live), "Deleted 2 messages from Telegram, with nothing favorited.");
+}
+
+#[tokio::test]
 async fn a_post_e621_deleted_stays_waiting() {
     let env = Env::new().await;
     env.e621_has(vec![]).await;

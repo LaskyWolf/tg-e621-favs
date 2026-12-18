@@ -32,6 +32,9 @@ pub(super) fn routes() -> Router<App> {
         .route("/api/same", post(same))
         .route("/api/keep", post(keep))
         .route("/api/wrong", post(wrong))
+        .route("/api/versions", get(versions))
+        .route("/api/version", post(pick_version))
+        .route("/api/delete-unmatched", post(delete_unmatched))
         .route("/api/like", post(like))
         .route("/api/show-in-telegram", post(show_in_telegram))
 }
@@ -148,7 +151,30 @@ async fn keep(State(app): State<App>, body: Bytes) -> Answer {
     app.live()?.keep(message, kept).map(Json).map_err(IntoResponse::into_response)
 }
 
-/// Says a card's match isn't your picture ("wrong": true), or is ("wrong": false).
+/// The other e621 versions of the post a card found (?message=N), whose match you called wrong.
+async fn versions(State(app): State<App>, Query(asked): Query<Vec<(String, String)>>) -> Result<Json<Value>, Response> {
+    let message = query(&asked, "message").parse::<i64>().map_err(|_| bad("message must be a number.").into_response())?;
+    let posts = app.live()?.versions(message).await.map_err(IntoResponse::into_response)?;
+    Ok(Json(json!({"posts": posts})))
+}
+
+/// Makes the version you picked ("post") the card's match and favorites it.
+async fn pick_version(State(app): State<App>, body: Bytes) -> Answer {
+    const REFUSAL: &str = "That card isn't on the page any more. Reload the page.";
+    let data = object(&body)?;
+    let message = message(&data, REFUSAL)?;
+    let post = data.get("post").and_then(Value::as_str).ok_or_else(|| bad(REFUSAL))?;
+    app.live()?.pick_version(message, post).await.map(Json).map_err(IntoResponse::into_response)
+}
+
+/// Deletes the messages of a card whose e621 match you called wrong, favoriting nothing.
+async fn delete_unmatched(State(app): State<App>, body: Bytes) -> Answer {
+    let message = message(&object(&body)?, "That card isn't on the page any more. Reload the page.")?;
+    app.live()?.delete_unmatched(message).await.map(Json).map_err(IntoResponse::into_response)
+}
+
+/// Says a card's match isn't your picture ("wrong": true), or is ("wrong": false); with "only": true, for that
+/// message alone.
 async fn wrong(State(app): State<App>, body: Bytes) -> Answer {
     const REFUSAL: &str = "That match isn't on this card any more. Reload the page.";
     let data = object(&body)?;
@@ -160,7 +186,8 @@ async fn wrong(State(app): State<App>, body: Bytes) -> Answer {
         Some(Value::String(site)) => Some(site.clone()),
         Some(_) => return Err(bad(REFUSAL)),
     };
-    app.live()?.mark_wrong(message, post, site, wrong).await.map(Json).map_err(IntoResponse::into_response)
+    let only = data.get("only") == Some(&Value::Bool(true));
+    app.live()?.mark_wrong(message, post, site, wrong, only).await.map(Json).map_err(IntoResponse::into_response)
 }
 
 /// Likes ("liked": true) or unlikes a Bluesky post or tweet a card found, which "url" names.
