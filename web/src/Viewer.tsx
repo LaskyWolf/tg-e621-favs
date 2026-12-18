@@ -415,7 +415,8 @@ export function Copies({ mine, copies, onTakeOut, onClose }: {
   );
 }
 
-/** Your picture beside the other e621 versions of the post its card found, to pick the one that is your picture. */
+/** Your picture beside the e621 versions of the post its card found, that post too in case Wrong match was a
+ * mistake, to pick the one that is your picture. */
 export function Versions({ mine, message, post, onPick, onKeep, onDelete, onClose }: {
   mine?: string;
   message: number;
@@ -455,8 +456,8 @@ export function Versions({ mine, message, post, onPick, onKeep, onDelete, onClos
       <p className="compare-verdict" role="status">
         {problem ?? (found === null
           ? "Asking e621 for the other versions…"
-          : posts.length === 0
-            ? `e621 links no other version to #${post}. The message stays in Telegram: Keep it, or leave it for later.`
+          : posts.every((other) => other === post)
+            ? `e621 links no other version to #${post}. Pick it if Wrong match was a mistake; else the message stays in Telegram: Keep it, or leave it for later.`
             : "Pick the version that is your picture: it goes in your favorites and the message leaves Telegram.")}
       </p>
       {found !== null && (onKeep || onDelete) && (
@@ -483,7 +484,7 @@ export function Versions({ mine, message, post, onPick, onKeep, onDelete, onClos
             <span className="pic-frame">
               <img src={`/e621/${other}?size=large`} alt={`e621 #${other}, larger`} />
             </span>
-            <figcaption>e621 #{other}</figcaption>
+            <figcaption>e621 #{other}{other === post && " · the match found"}</figcaption>
             <CloseThen title={`Adds e621 #${other} to your favorites and deletes the message from Telegram`}
                        close={close} run={() => onPick(other)}>
               This one

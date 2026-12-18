@@ -242,11 +242,13 @@ impl Board {
         }
     }
 
-    /// A line that marks a card from before as deleted, as a GIF, with its looks, as another picture than a look-alike,
-    /// or the same one, as kept, as a wrong match, or with its likes.
+    /// A line that marks a card from before as deleted (by the program, or outside it), as a GIF, with its looks, as
+    /// another picture than a look-alike, or the same one, as kept, as a wrong match, or with its likes.
     fn load_mark(&mut self, message: i64, line: Map<String, Value>) {
         if is_true(&line, "deleted") {
             self.set_deleted(message);
+        } else if is_true(&line, "gone") {
+            self.set_gone(message);
         } else if is_true(&line, "gif") {
             self.set_gif(message);
         } else if let Some(looks) = line.get("looks").and_then(Value::as_array) {
@@ -375,6 +377,18 @@ impl Board {
     pub fn record_same(&mut self, message: i64, other: i64) {
         self.save([serde_json::json!({"message": message, "same_as": other})]);
         self.set_same(message, other);
+    }
+
+    /// A message was deleted from Telegram outside the program: its card says it is deleted, and its copies no
+    /// longer count on it.
+    pub fn record_gone(&mut self, message: i64) {
+        self.save([serde_json::json!({"message": message, "gone": true})]);
+        self.set_gone(message);
+    }
+
+    fn set_gone(&mut self, message: i64) {
+        self.set_deleted(message);
+        self.links.set_gone(&mut self.rows, &mut self.seq, message);
     }
 
     fn set_different(&mut self, message: i64, other: i64) {
@@ -523,9 +537,19 @@ impl Board {
     /// the same site, and you called it the wrong match on all of them or on none. A copy you took out of the card with
     /// Copies ("Not the same picture") is a card of its own, so a choice on the others leaves it alone.
     pub fn copies(&self, message: i64, post: &str, site: Option<&str>) -> Vec<i64> {
-        let wrong_in = |row: &Row| row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).map(|found| found.wrong == Some(true));
-        let Some(wrong) = self.rows.get(&message).and_then(wrong_in) else { return vec![] };
-        self.rows.iter().filter(|(_, row)| wrong_in(row) == Some(wrong)).map(|(other, _)| *other).collect()
+        let found_in = |row: &Row| row.matches.iter().find(|found| found.post == post && found.site.as_deref() == site).cloned();
+        let Some(found) = self.rows.get(&message).and_then(found_in) else { return vec![] };
+        // a picture with versions of its drawing about as like it may be another version than the others' picture
+        let alone = |found: &Match| found.close_versions == Some(true);
+        if alone(&found) {
+            return vec![message];
+        }
+        let wrong = found.wrong == Some(true);
+        self.rows
+            .iter()
+            .filter(|(_, row)| found_in(row).is_some_and(|other| (other.wrong == Some(true)) == wrong && !alone(&other)))
+            .map(|(other, _)| *other)
+            .collect()
     }
 
     // --- likes -------------------------------------------------------------------------------------

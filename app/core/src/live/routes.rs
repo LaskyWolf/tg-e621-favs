@@ -262,7 +262,7 @@ impl Live {
 
     /// Deletes from Telegram a message whose picture an older message holds; its card keeps a copy.
     pub async fn delete_duplicate(&self, message: i64) -> Answer {
-        let of = {
+        let (of, original_here) = {
             let board = self.board();
             let row = board.rows.get(&message).filter(|row| row.duplicate.is_some() && row.deleted != Some(true)).ok_or_else(|| bad("Only a duplicate still in Telegram can be deleted here. Reload the page."))?;
             if row.kept == Some(true) {
@@ -274,12 +274,24 @@ impl Live {
             if moving && !self.rule.get().done_with(&row.matches, row.missed, false) && !(duplicate.same && original_here) {
                 return Err(bad("Only a frame of a video is kept, so it goes only when it is in your favorites, or when an older message still in Telegram has the same file."));
             }
-            duplicate.of
+            (duplicate.of, original_here)
         };
         let before = self.seq();
+        // An older message the program didn't delete must still be in Telegram: deleted by hand, it holds the picture
+        // no more, and this message is its only copy.
+        if original_here && !self.still_in_telegram(of).await? {
+            self.board().record_gone(of);
+            self.notice(format!("Message #{of} is no longer in Telegram, so #{message} is the only copy of its picture: it stays."));
+            return Ok(self.state(before));
+        }
         self.delete_message(message).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't delete it: {error:#}")))?;
         self.notice(format!("Deleted message #{message} from Telegram, a duplicate of #{of}."));
         Ok(self.state(before.max(self.seq() - 1)))
+    }
+
+    async fn still_in_telegram(&self, message: i64) -> Result<bool, Refusal> {
+        let found = self.telegram.messages(self.chat, &[message]).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't answer: {error:#}")))?;
+        Ok(found.into_iter().flatten().next().is_some())
     }
 
     fn look_alike(&self, message: i64) -> Result<i64, Refusal> {
@@ -348,14 +360,18 @@ impl Live {
         Ok(self.state(before))
     }
 
-    /// The other e621 versions of the post a card's match found, for a card whose match you said isn't your picture.
+    /// The e621 versions of the post a card's match found, that post too, for a card whose match you said isn't your
+    /// picture.
     pub async fn versions(&self, message: i64) -> Result<Vec<String>, Refusal> {
         let post = {
             let board = self.board();
             let found = board.rows.get(&message).and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)));
             found.map(|found| found.post.clone()).ok_or_else(|| bad("Only a card whose e621 match you called wrong has other versions to pick. Reload the page."))?
         };
-        self.services.e621.versions(&post).await.map_err(|error| Refusal::BadGateway(format!("e621 didn't list the versions: {error:#}")))
+        // the post you called wrong is among them, in case you pressed Wrong match by mistake
+        let family = self.services.e621.family(&post).await.map_err(|error| Refusal::BadGateway(format!("e621 didn't list the versions: {error:#}")))?;
+        let posts: Vec<String> = family.into_iter().map(|version| version.post).collect();
+        Ok(if posts.is_empty() { vec![post] } else { posts })
     }
 
     /// The version you picked for a card: it becomes the card's match, goes in your e621 favorites, and the message

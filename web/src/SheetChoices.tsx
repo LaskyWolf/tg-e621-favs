@@ -138,7 +138,8 @@ function skipEntry(c: Card, m: Match, skippable: Match[]): Entry[] {
 }
 
 function wrongEntry(c: Card, m: Match): Entry {
-  return { key: keyOf(m, "wrong"), next: c.inViewer && !m.wrong, title: wrongText(m).title,
+  // stays on the card in the viewer, to pick the right version
+  return { key: keyOf(m, "wrong"), next: false, title: wrongText(m).title,
            label: `${wrongText(m).label} #${m.post}`, run: () => c.onWrong!(c.message, m.post, m.site, !m.wrong) };
 }
 
@@ -147,7 +148,7 @@ function wrongEntry(c: Card, m: Match): Entry {
 function WrongButton({ c, m, several }: { c: Card; m: Match; several: boolean }) {
   const { label, title } = wrongText(m);
   return (
-    <button className="pen pen-wrong" title={title} data-next={nextAttr(c.inViewer && !m.wrong)}
+    <button className="pen pen-wrong" title={title}
             onClick={() => c.onWrong!(c.message, m.post, m.site, !m.wrong)}>
       {label}{several ? ` #${m.post}` : ""}
     </button>

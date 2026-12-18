@@ -60,6 +60,8 @@ pub struct Links {
     different: HashSet<(i64, i64)>,
     /// message → the look-alikes you checked are the same picture, both ways
     called_same: HashMap<i64, BTreeSet<i64>>,
+    /// messages deleted from Telegram outside the program, so no copy goes because of them
+    gone: HashSet<i64>,
 }
 
 fn pair(one: i64, other: i64) -> (i64, i64) {
@@ -142,6 +144,14 @@ impl Links {
         self.relink(rows, seq, &BTreeSet::from([message, other]));
     }
 
+    /// A message was deleted from Telegram outside the program: it no longer holds the picture of its copies, so
+    /// they are linked to another message or to none.
+    pub fn set_gone(&mut self, rows: &mut IndexMap<i64, Row>, seq: &mut i64, message: i64) {
+        self.gone.insert(message);
+        let later: BTreeSet<i64> = self.copied_by.get(&message).cloned().unwrap_or_default();
+        self.relink(rows, seq, &later);
+    }
+
     fn show_original(&self, rows: &mut IndexMap<i64, Row>, message: i64) {
         let original = self.originals.get(&message).copied().flatten();
         let older_file = original.and_then(|(_, of)| rows.get(&of)).and_then(|older| file_of(older).map(str::to_owned));
@@ -169,6 +179,7 @@ impl Links {
             }
         }
         found.remove(&row.message);
+        found.retain(|other, _| !self.gone.contains(other));
         found
     }
 
@@ -268,6 +279,18 @@ mod tests {
         board.put(card(2, Some("photo:1"), &[], &[]));
         assert_eq!(board.duplicate(5), Some((2, true, None)));
         assert_eq!(board.duplicate(7), Some((2, true, None)));
+    }
+
+    #[test]
+    fn a_copy_of_a_message_deleted_outside_the_program_goes_to_another_original_or_none() {
+        let mut board = Board::new();
+        for message in [1, 2, 3] {
+            board.put(card(message, Some("photo:1"), &[], &[]));
+        }
+        let Board { rows, seq, links } = &mut board;
+        links.set_gone(rows, seq, 1);
+        assert_eq!(board.duplicate(2), None);
+        assert_eq!(board.duplicate(3), Some((2, true, None)));
     }
 
     #[test]

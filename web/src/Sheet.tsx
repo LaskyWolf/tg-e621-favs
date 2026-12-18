@@ -146,28 +146,64 @@ function Foot({ row, found, leftOut, picking, onToggle, onDelete, onKeep, onLike
 }
 
 /** The viewer of a card, with the card's choices. A saved video plays, unless it was deleted from Telegram. A
- * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view. */
-function CardViewer({ row, matches, faPending, onChoose, onWrong, onClose }: {
+ * favorite or skip there opens the next card, so the cards can be gone through without leaving the large view.
+ * Wrong match stays on the card and, once the program has it, shows the other e621 versions to pick from. */
+function CardViewer({ row, matches, faPending, onChoose, onWrong, onPickVersion, onKeep, onDeleteUnmatched, onClose }: {
   row: Row;
   matches: Match[];
   faPending: boolean;
   onChoose: OnChoose;
   onWrong?: OnWrong;
+  onPickVersion?: Props["onPickVersion"];
+  onKeep?: Props["onKeep"];
+  onDeleteUnmatched?: Props["onDeleteUnmatched"];
   onClose: () => void;
 }) {
   const moving = isMoving(row);
+  const main = matches[0];
+  const versionsOf = main?.wrong && !main.site && !row.deleted && onPickVersion ? main.post : null;
+  // the post you just called wrong here, until the card says so
+  const [asked, setAsked] = useState<string | null>(null);
+  const [opened, setOpened] = useState(false);
+  const showing = opened || (asked !== null && asked === versionsOf);
+  const setShowing = (open: boolean) => {
+    setOpened(open);
+    setAsked(null);
+  };
+  const wrong: OnWrong | undefined = onWrong && ((message, post, site, isWrong) => {
+    onWrong(message, post, site, isWrong);
+    if (isWrong && !site && onPickVersion) setAsked(post);
+  });
+  const actions = (
+    <>
+      <Choices message={row.message} matches={matches} faPending={faPending} onChoose={onChoose} onWrong={wrong} inViewer />
+      {versionsOf && (
+        <button className="pen pen-favorite" title={`Shows the other versions of e621 #${versionsOf}, to pick the one that is your picture`}
+                onClick={() => setShowing(true)}>
+          Find the right version
+        </button>
+      )}
+    </>
+  );
   return (
-    <Viewer
-      mine={row.images[0]}
-      match={matches[0]}
-      matches={matches}
-      video={moving && !row.deleted ? row.message : undefined}
-      gone={moving && row.deleted}
-      message={row.message}
-      actions={row.kept ? undefined : <Choices message={row.message} matches={matches} faPending={faPending}
-                                              onChoose={onChoose} onWrong={onWrong} inViewer />}
-      onClose={onClose}
-    />
+    <>
+      <Viewer
+        mine={row.images[0]}
+        match={main}
+        matches={matches}
+        video={moving && !row.deleted ? row.message : undefined}
+        gone={moving && row.deleted}
+        message={row.message}
+        actions={row.kept ? undefined : actions}
+        onClose={onClose}
+      />
+      {showing && versionsOf && onPickVersion && (
+        <Versions mine={row.images[0]} message={row.message} post={versionsOf} onClose={() => setShowing(false)}
+                  onPick={(post) => onPickVersion(row.message, post)}
+                  onKeep={onKeep && (() => onKeep(row.message, true))}
+                  onDelete={onDeleteUnmatched && (() => onDeleteUnmatched(row.message))} />
+      )}
+    </>
   );
 }
 
@@ -323,7 +359,8 @@ function Sheet({ row, onChoose, faPending = false, onToggle, leftOut = false,
       {!row.kept && !picking && <VersionsButton row={row} found={found} onPickVersion={onPickVersion}
                                                            onKeep={onKeep} onDeleteUnmatched={onDeleteUnmatched} />}
       {viewing && <CardViewer row={row} matches={found.matches} faPending={faPending} onChoose={onChoose}
-                              onWrong={row.deleted ? undefined : onWrong} onClose={() => setViewing(false)} />}
+                              onWrong={row.deleted ? undefined : onWrong} onPickVersion={onPickVersion} onKeep={onKeep}
+                              onDeleteUnmatched={onDeleteUnmatched} onClose={() => setViewing(false)} />}
       <ExtraImages count={row.images.length} />
       {comparing && <CardCompare row={row} onDelete={onDelete} onDifferent={onDifferent} onSame={onSame}
                                  onClose={() => setComparing(false)} />}

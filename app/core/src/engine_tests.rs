@@ -63,6 +63,70 @@ async fn a_probable_match_is_left_for_you_even_with_apply() {
     assert_eq!(env.card(1)["matches"][0]["state"], "would_favorite");
 }
 
+/// e621 links post 6 (the parent) and 7 (its child) as versions of one drawing, with these preview pictures.
+async fn versions_6_and_7(env: &Env, preview_6: Vec<u8>, preview_7: Vec<u8>) {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, ResponseTemplate};
+    let version = |id: i64, parent: Option<i64>| {
+        let mut post = e621_post(id, false, 0);
+        post["files"]["preview"]["jpg"] = json!(format!("{}/p{id}.jpg", env.e621.uri()));
+        // as e621 sends them: a parent lists its children
+        post["relationships"] = json!({"parent_id": parent, "children": if parent.is_none() { json!([7]) } else { json!([]) }});
+        post
+    };
+    env.e621_has(vec![version(6, None), version(7, Some(6))]).await;
+    let family = json!([version(6, None), version(7, Some(6))]);
+    for tags in ["~id:6 ~parent:6 ~parent:7", "~id:6 ~parent:6 ~parent:6"] {
+        Mock::given(method("GET")).and(path("/posts.json")).and(query_param("tags", tags))
+            .respond_with(ResponseTemplate::new(200).set_body_json(family.clone())).with_priority(1).mount(&env.e621).await;
+    }
+    for (id, picture) in [(6, preview_6), (7, preview_7)] {
+        Mock::given(method("GET")).and(path(format!("/p{id}.jpg"))).respond_with(ResponseTemplate::new(200).set_body_bytes(picture)).mount(&env.e621).await;
+    }
+}
+
+fn blue() -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(100, 80, image::Rgb([30, 30, 200])).write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn the_version_of_the_drawing_like_the_picture_wins_over_the_one_the_search_found() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    // Fluffle calls version 7 exact, but the picture is version 6
+    versions_6_and_7(&env, jpeg(), blue()).await;
+    env.fluffle_answers(exact(7)).await;
+    env.run(env.check(applying(&env), &notices()), &[1]).await.unwrap();
+    let card = env.card(1);
+    assert_eq!((card["matches"][0]["post"].as_str(), card["matches"][0]["trusted"].as_bool()), (Some("6"), Some(true)));
+    assert_eq!(card["notes"][0], "e621 has other versions of this drawing: #6 is the one like your picture, not #7");
+}
+
+#[tokio::test]
+async fn a_child_version_like_the_picture_wins_over_the_parent_the_search_found() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    versions_6_and_7(&env, blue(), jpeg()).await;
+    env.fluffle_answers(exact(6)).await;
+    env.run(env.check(env.options(), &notices()), &[1]).await.unwrap();
+    assert_eq!(env.card(1)["matches"][0]["post"], "7");
+}
+
+#[tokio::test]
+async fn versions_too_alike_to_tell_apart_wait_for_you_even_with_apply() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    versions_6_and_7(&env, jpeg(), jpeg()).await;
+    env.fluffle_answers(exact(7)).await;
+    env.run(env.check(applying(&env), &notices()), &[1]).await.unwrap();
+    let card = env.card(1);
+    assert_eq!(env.favorites_asked().await, 0);
+    assert_eq!((card["matches"][0]["post"].as_str(), card["matches"][0]["trusted"].as_bool()), (Some("7"), Some(false)));
+    assert_eq!(card["matches"][0]["close_versions"], true);
+}
+
 #[tokio::test]
 async fn a_miss_is_recorded_with_its_closest_candidate_and_not_searched_again() {
     let env = chat_with_match(1, false, 0).await;

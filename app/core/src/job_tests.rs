@@ -364,6 +364,47 @@ async fn auto(live: &Arc<Live>, everything: bool) {
     crate::autofavorite::AutoFavorite::new(live, everything).run(&CancellationToken::new()).await;
 }
 
+#[tokio::test]
+async fn a_copy_stays_when_its_older_message_was_deleted_by_hand() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    env.telegram.add(photo(2));
+    let rows: Vec<_> = [1, 2]
+        .map(|message| {
+            let mut row = card(message, Outcome::WouldFavorite, vec![found("7", None, MatchState::WouldFavorite)]);
+            row.extra.insert("file".into(), json!("photo:1"));
+            row
+        })
+        .into();
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    assert_eq!(live.board().rows[&2].duplicate.as_ref().map(|found| found.of), Some(1));
+    crate::shared::lock(&env.telegram.messages).remove(&1); // deleted by hand in Telegram
+    live.delete_duplicate(2).await.unwrap();
+    assert!(env.telegram.deleted().is_empty(), "the only copy left stays");
+    assert_eq!(live.board().rows[&2].duplicate, None);
+    assert_eq!(live.board().rows[&1].deleted, Some(true));
+    // and so it is after a restart, read from a copy of the file
+    assert!(env.results().iter().any(|line| line["message"] == 1 && line["gone"] == true));
+    let later = Env::new().await;
+    std::fs::copy(env.dir.path().join("results.jsonl"), later.dir.path().join("results.jsonl")).unwrap();
+    let again = later.live();
+    let board = again.board();
+    assert_eq!((board.rows[&2].duplicate.clone(), board.rows[&1].deleted), (None, Some(true)));
+}
+
+#[tokio::test]
+async fn a_picture_with_versions_about_as_like_it_is_never_a_copy() {
+    let env = Env::new().await;
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    let unsure = crate::types::Match { trusted: false, close_versions: Some(true), ..found("7", None, MatchState::WouldFavorite) };
+    live.report(&mut card(2, Outcome::WouldFavorite, vec![unsure]));
+    waiting(&live, 3, "7", None);
+    assert_eq!(live.board().copies(1, "7", None), [1, 3]);
+    assert_eq!(live.board().copies(2, "7", None), [2]);
+}
+
 fn state_of(live: &Live, message: i64) -> Option<MatchState> {
     live.state(0).rows.iter().find(|row| row.message == message)?.matches.first()?.state
 }

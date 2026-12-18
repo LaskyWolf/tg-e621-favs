@@ -34,6 +34,8 @@ export interface Match {
   /** The post was already in your favorites when checked, but the match may be another picture (a probable match,
    * or a video's frame), so it waits for you instead of counting as saved. */
   in_favorites?: boolean;
+  /** e621 has other versions of the drawing about as like the picture: you tell which it is. */
+  close_versions?: boolean;
 }
 
 /** Where an image found nowhere but X is on X. */
@@ -291,6 +293,8 @@ export const e621First = (matches: Match[]): Match[] =>
 function findOf(row: Row): string {
   const main = e621First(row.matches)[0];
   // A copy you said isn't the same picture is a card of its own, as the program's copies() has it.
+  // A picture with other versions of its drawing about as like it is never a copy of another card's picture.
+  if (main?.close_versions) return `message:${row.message}`;
   if (main) return `${main.site ?? "e621"}:${main.post}${main.wrong ? ":wrong" : ""}`;
   return row.tweets?.[0]?.url ?? `message:${row.message}`;
 }

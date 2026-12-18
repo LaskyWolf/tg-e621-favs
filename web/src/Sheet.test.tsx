@@ -89,13 +89,16 @@ describe("Sheet", () => {
 
   it("on a wrong match, shows the other e621 versions beside your picture and picks one", async () => {
     const onPickVersion = vi.fn<(message: number, post: string) => void>();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ posts: ["8", "9"] }), { status: 200 })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ posts: ["7", "8", "9"] }), { status: 200 })));
     show(row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7", { wrong: true })] }), { onPickVersion });
     fireEvent.click(button("Find the right version"));
     const dialog = screen.getByRole("dialog", { name: "Other versions of e621 #7" });
     await screen.findByText(/Pick the version that is your picture/);
-    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual(["/full/12", "/e621/8?size=large", "/e621/9?size=large"]);
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "This one" })[1]);
+    expect(within(dialog).getAllByRole("img").map((img) => img.getAttribute("src")))
+      .toEqual(["/full/12", "/e621/7?size=large", "/e621/8?size=large", "/e621/9?size=large"]);
+    // the match called wrong is there too, in case Wrong match was a mistake
+    expect(within(dialog).getByText("e621 #7 · the match found")).toBeTruthy();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "This one" })[2]);
     expect(onPickVersion).toHaveBeenCalledWith(12, "9");
     cleanup();
     const onKeep = vi.fn<(message: number, kept: boolean) => void>();
@@ -374,6 +377,27 @@ describe("Sheet", () => {
     expect(within(viewer).getByRole("img", { name: "e621 post 7, larger" }).getAttribute("src")).toBe("/e621/7?size=large");
     fireEvent.click(within(viewer).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stays on the card after Wrong match in the viewer, and shows the versions once the card has it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).includes("/api/versions")
+      ? new Response(JSON.stringify({ posts: ["7", "8"] }), { status: 200 })
+      : new Response("not here", { status: 404 })));
+    const onWrong = vi.fn<(message: number, post: string, site: Match["site"], wrong: boolean) => void>();
+    const onPickVersion = vi.fn<(message: number, post: string) => void>();
+    const card = row(12, "would_favorite", { images: ["/thumb/12"], matches: [e621("7")] });
+    const onChoose = vi.fn<OnChoose>();
+    const { rerender } = render(<Sheet row={card} onChoose={onChoose} onWrong={onWrong} onPickVersion={onPickVersion} />);
+    fireEvent.click(button("Show the pictures of message 12 larger"));
+    const viewer = screen.getByRole("dialog", { name: "Both pictures, larger" });
+    const wrong = within(viewer).getByRole("button", { name: "Wrong match" });
+    expect(wrong.hasAttribute("data-next")).toBe(false);
+    fireEvent.click(wrong);
+    expect(onWrong).toHaveBeenCalledWith(12, "7", undefined, true);
+    // the program's answer: the match is wrong now
+    rerender(<Sheet row={{ ...card, matches: [e621("7", { wrong: true })] }} onChoose={onChoose} onWrong={onWrong} onPickVersion={onPickVersion} />);
+    expect(await screen.findByRole("dialog", { name: "Other versions of e621 #7" })).toBeTruthy();
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);  // the viewer is still open under it
   });
 
   it("plays a saved video in the viewer, or says a deleted one only kept a still", () => {

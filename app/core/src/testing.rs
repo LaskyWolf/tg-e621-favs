@@ -79,6 +79,7 @@ pub fn found(post: &str, site: Option<&str>, state: MatchState) -> Match {
         views: None,
         faves: None,
         in_favorites: None,
+        close_versions: None,
     }
 }
 

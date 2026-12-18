@@ -84,6 +84,29 @@ pub async fn look_later(image: Vec<u8>) -> Option<String> {
     tokio::task::spawn_blocking(move || look(&image)).await.ok()?
 }
 
+/// The side of the grey grid `distance` compares. Finer than a look, so two versions of one drawing that only
+/// differ in a hand or a line of text are far apart.
+const GRID: u32 = 32;
+
+fn grid(image: &[u8]) -> Option<GrayImage> {
+    let grey = image::load_from_memory(image).ok()?.to_luma8();
+    // stretched to a square: a picture and a smaller copy of it, such as e621's preview, stay alike
+    Some(image::imageops::resize(&grey, GRID, GRID, FilterType::Triangle))
+}
+
+/// How far apart two pictures are: the mean difference of their grey points on a 32×32 grid, from 0 (the same) to
+/// 255. A picture and its own e621 preview are about 1 apart; another version of the drawing with a hand or a
+/// text changed, 4 or more. None when either can't be read.
+pub fn distance(one: &[u8], other: &[u8]) -> Option<f64> {
+    let (one, other) = (grid(one)?, grid(other)?);
+    let total: u32 = one.pixels().zip(other.pixels()).map(|(a, b)| u32::from(a.0[0].abs_diff(b.0[0]))).sum();
+    Some(f64::from(total) / f64::from(GRID * GRID))
+}
+
+pub async fn distance_later(one: Vec<u8>, other: Vec<u8>) -> Option<f64> {
+    tokio::task::spawn_blocking(move || distance(&one, &other)).await.ok()?
+}
+
 /// How many seconds the video at `path` lasts, as ffprobe reads it; 0 when it can't.
 pub async fn video_length(path: &Path) -> f64 {
     let probe = Command::new("ffprobe")
@@ -268,6 +291,23 @@ mod tests {
         assert!(apart(&original, &look(&drawing(0, 100)).unwrap()).unwrap() <= SAME_LOOK);
         assert!(apart(&original, &look(&drawing(1, 600)).unwrap()).unwrap() > 10);
         assert_eq!(look(b"not a picture"), None);
+    }
+
+    #[test]
+    fn a_smaller_copy_is_near_and_a_version_with_one_part_changed_is_not() {
+        let original = drawing(0, 600);
+        let near = distance(&original, &drawing(0, 150)).unwrap();
+        // the same drawing with one dark square added, as a hand or a line of text
+        let mut changed = image::load_from_memory(&original).unwrap().to_rgb8();
+        for x in 0..150 {
+            for y in 0..150 {
+                changed.put_pixel(x, y, Rgb([0, 0, 0]));
+            }
+        }
+        let version = distance(&original, &encode(&changed, ImageFormat::Jpeg)).unwrap();
+        assert!(near < 2.0, "{near}");
+        assert!(version > near + 4.0, "{version} vs {near}");
+        assert_eq!(distance(&original, b"not a picture"), None);
     }
 
     #[test]

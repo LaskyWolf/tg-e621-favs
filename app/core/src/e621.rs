@@ -25,6 +25,13 @@ pub struct PostFiles {
     pub moving: Option<Moving>,
 }
 
+/// One version of a drawing on e621 and its small preview picture, None for a deleted file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Version {
+    pub post: String,
+    pub preview: Option<String>,
+}
+
 /// The file a video or GIF post plays.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -150,18 +157,30 @@ impl E621Account {
             .collect()
     }
 
-    /// The other versions e621 links to `post`: its parent, the parent's other children and its own children, as
-    /// e621 groups the versions of one drawing (with or without text, other colors...). `post` itself is left out.
-    pub async fn versions(&self, post: &str) -> Result<Vec<String>> {
+    /// `post` and the other versions e621 links to it, with their small preview pictures: its parent, the parent's
+    /// other children and its own children, as e621 groups the versions of one drawing (with or without text, other
+    /// colors...). Empty when e621 links no other version to it, or doesn't have it.
+    pub async fn family(&self, post: &str) -> Result<Vec<Version>> {
         let response = self.request(Method::GET, "/posts.json", &[("tags", format!("id:{post}"))], &[], None).await?;
         let found: Vec<Value> = response.error_for_status()?.json().await?;
         let Some(first) = found.first() else { return Ok(vec![]) };
-        let parent = first["relationships"]["parent_id"].as_i64().map(|parent| parent.to_string());
+        let relationships = &first["relationships"];
+        let parent = relationships["parent_id"].as_i64().map(|parent| parent.to_string());
+        let children = relationships["children"].as_array().is_some_and(|children| !children.is_empty());
+        if parent.is_none() && !children {
+            return Ok(vec![]);
+        }
         let root = parent.as_deref().unwrap_or(post);
         let tags = format!("~id:{root} ~parent:{root} ~parent:{post}");
         let response = self.request(Method::GET, "/posts.json", &[("tags", tags), ("limit", "50".to_owned())], &[], None).await?;
         let found: Vec<Value> = response.error_for_status()?.json().await?;
-        Ok(found.iter().filter_map(|other| other["id"].as_i64()).map(|id| id.to_string()).filter(|id| id != post).collect())
+        Ok(found
+            .iter()
+            .filter_map(|other| {
+                let preview = url_at(other, &["files", "preview", "jpg"]).ok().flatten();
+                Some(Version { post: other["id"].as_i64()?.to_string(), preview })
+            })
+            .collect())
     }
 
     /// True when this added the favorite, false when it was already there.
@@ -204,7 +223,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_versions_of_a_post_are_its_parent_and_the_parent_s_children() {
+    async fn the_versions_of_a_post_are_its_parent_and_the_parent_s_children_with_itself() {
         let server = MockServer::start().await;
         Mock::given(method("GET")).and(path("/posts.json"))
             .respond_with(|request: &Request| {
@@ -214,14 +233,21 @@ mod tests {
                 ResponseTemplate::new(200).set_body_json(match tags.as_str() {
                     "id:5" => json!([child]),
                     "~id:4 ~parent:4 ~parent:5" => json!([e621_post(4), child, e621_post(6)]),
+                    // a post e621 links nothing to: no second request
+                    "id:8" => json!([e621_post(8)]),
                     _ => json!([]),
                 })
             })
             .mount(&server)
             .await;
         let account = account(&server, Duration::ZERO);
-        assert_eq!(account.versions("5").await.unwrap(), ["4", "6"]);
-        assert!(account.versions("9").await.unwrap().is_empty());
+        let family = account.family("5").await.unwrap();
+        assert_eq!(family.iter().map(|version| version.post.as_str()).collect::<Vec<_>>(), ["4", "5", "6"]);
+        assert_eq!(family[1], Version { post: "5".into(), preview: Some("p.jpg".into()) });
+        assert!(account.family("9").await.unwrap().is_empty());
+        let before = server.received_requests().await.unwrap().len();
+        assert!(account.family("8").await.unwrap().is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), before + 1);
     }
 
     #[test]

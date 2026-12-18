@@ -72,6 +72,7 @@ pub fn new_match(post: String, via: Via, score: f64, trusted: bool, site: Option
         views: None,
         faves: None,
         in_favorites: None,
+        close_versions: None,
     }
 }
 
