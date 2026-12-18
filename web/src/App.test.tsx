@@ -34,6 +34,22 @@ const pick = (label: string, option: string) => {
 };
 
 describe("App", () => {
+  it("counts down a delete from Telegram, and Undo takes it back", async () => {
+    vi.useFakeTimers();
+    const board = state({ rows: [row(4)], deleting: [{ message: 4, left_ms: 3000 }] });
+    const fetch = program(board, { "/api/undo-delete": () => json(state({ deleting: [] })) });
+    render(<App />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const toast = screen.getByRole("status", { name: "" });
+    expect(toast.textContent).toContain("Deleting #4 from Telegram in 3 s");
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(toast.textContent).toContain("in 2 s");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(sent(fetch, "/api/undo-delete")).toEqual([{}]);
+    expect(screen.queryByText(/Deleting #4/)).toBeNull();
+  });
+
   it("shows empty sheets while it loads, then says how to start", async () => {
     program(state());
     render(<App />);

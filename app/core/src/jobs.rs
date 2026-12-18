@@ -506,6 +506,8 @@ impl Live {
                 self.clear_done(&[*message]).await;
                 counter.add_done(1);
             }
+            // asked for by the button that lists how many go: they go now, together
+            self.delete_due(true).await;
             Ok::<(), anyhow::Error>(())
         };
         match until_stopped(cancel, work).await {

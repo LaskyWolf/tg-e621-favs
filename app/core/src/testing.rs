@@ -445,8 +445,11 @@ impl Env {
         }
     }
 
+    /// The board, deleting from Telegram at once: the tests of Undo give it its wait back.
     pub fn live(&self) -> Arc<Live> {
-        Live::new(self.parts(Err("no Fur Affinity login".into())))
+        let live = Live::new(self.parts(Err("no Fur Affinity login".into())));
+        *crate::shared::lock(&live.undo_window) = Duration::ZERO;
+        live
     }
 
     /// Every line of results.jsonl.

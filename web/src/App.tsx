@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { copyOf, downloadedElsewhere, favoriteOnFa, likeTweet, skipOnFa, stopOnFa, type Row, type State } from "./api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { copyOf, downloadedElsewhere, favoriteOnFa, likeTweet, skipOnFa, stopOnFa, undoDelete, type Row, type State } from "./api";
 import ConnectBluesky from "./ConnectBluesky";
 import FaBar from "./FaBar";
 import FilterBar from "./FilterBar";
@@ -42,6 +42,31 @@ function Banners({ offline, error, onDismiss, faPending }: {
         </p>
       )}
     </>
+  );
+}
+
+/** The messages about to leave Telegram, with an Undo, counting down the seconds the program reported. */
+export function DeletingToast({ deleting, onUndo }: { deleting: State["deleting"]; onUndo: () => void }) {
+  const [left, setLeft] = useState(0);
+  const waiting = (deleting?.length ?? 0) > 0;
+  // each answer of the program says again how long is left; the page counts down from there
+  useEffect(() => {
+    if (!deleting || deleting.length === 0) return;
+    const deadline = Date.now() + Math.max(...deleting.map((item) => item.left_ms));
+    const tick = () => setLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [deleting]);
+  if (!deleting || !waiting) return null;
+  const numbers = deleting.map((item) => `#${item.message}`).join(", ");
+  return (
+    <p className="banner toast toast-undo" role="status">
+      <span>
+        Deleting {numbers} from Telegram {left > 0 ? <>in <strong>{left} s</strong></> : "now"}
+      </span>
+      <button onClick={onUndo}>Undo</button>
+    </p>
   );
 }
 
@@ -172,6 +197,7 @@ export default function App() {
       <Toolbar state={state} offline={offline} workers={workers} onWorkers={setWorkers} act={actions.act} />
       <Banners offline={offline} error={actions.error} onDismiss={() => actions.setError(null)}
                faPending={actions.faPending} />
+      <DeletingToast deleting={state?.deleting} onUndo={() => void act(() => undoDelete())} />
 
       <BoardHead state={state} view={view} />
       <Board state={state} offline={offline} rows={rows} view={view} actions={actions} picks={picks}

@@ -5,9 +5,9 @@ mod board;
 mod pictures;
 mod routes;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -118,7 +118,16 @@ pub(crate) struct JobState {
     pub counters: Vec<Arc<Counter>>,
 }
 
+/// How long a delete from Telegram waits, so Undo can take it back.
+pub const UNDO_WINDOW: Duration = Duration::from_secs(3);
+
 pub struct Live {
+    /// This board itself, for the deletes that go later.
+    me: Weak<Live>,
+    /// Messages waiting to leave Telegram, and when they go.
+    deleting: Mutex<BTreeMap<i64, Instant>>,
+    /// `UNDO_WINDOW`; zero deletes at once.
+    pub(crate) undo_window: Mutex<Duration>,
     pub chat: i64,
     pub chat_name: String,
     pub folder: ChatFolder,
@@ -171,6 +180,14 @@ pub struct State {
     pub history: usize,
     pub fa_left: usize,
     pub bluesky: bool,
+    /// The messages that leave Telegram unless you press Undo, with how many milliseconds are left.
+    pub deleting: Vec<Deleting>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Deleting {
+    pub message: i64,
+    pub left_ms: u64,
 }
 
 impl Live {
@@ -194,7 +211,10 @@ impl Live {
             board.notice(format!("Fur Affinity automatic favorites are off: {why}"));
         }
         board.load_history();
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
+            me: me.clone(),
+            deleting: Mutex::new(BTreeMap::new()),
+            undo_window: Mutex::new(UNDO_WINDOW),
             chat: parts.chat,
             chat_name: parts.chat_name,
             folder: parts.folder,
@@ -379,6 +399,10 @@ impl Live {
             history,
             fa_left: queued + tabs,
             bluesky: lock(&self.accounts).bluesky.is_some(),
+            deleting: lock(&self.deleting)
+                .iter()
+                .map(|(message, due)| Deleting { message: *message, left_ms: due.saturating_duration_since(Instant::now()).as_millis() as u64 })
+                .collect(),
         }
     }
 
@@ -389,18 +413,85 @@ impl Live {
 
     // --- deleting from Telegram --------------------------------------------------------------------
 
-    /// Deletes a message from Telegram; its card keeps a copy of the picture. A kept card's message stays.
+    /// Deletes a message from Telegram after `UNDO_WINDOW`, unless Undo takes it back first; its card keeps a copy
+    /// of the picture. A kept card's message stays. A delete that fails then becomes a notice.
     pub async fn delete_message(&self, message: i64) -> Result<()> {
         if self.board().rows.get(&message).is_some_and(|row| row.kept == Some(true)) {
             return Ok(());
         }
-        chat::clear_message(&*self.telegram, self.chat, message, &self.folder.kept).await?;
-        let mut board = self.board();
-        if let Err(error) = storage::record_deleted(&self.folder.results, message) {
-            board.notice(format!("Could not write results.jsonl: {error}"));
+        let window = *lock(&self.undo_window);
+        if window.is_zero() {
+            return self.delete_now(&[message]).await.into_iter().next().map_or(Ok(()), |(_, result)| result);
         }
-        board.set_deleted(message);
+        lock(&self.deleting).insert(message, Instant::now() + window);
+        if let Some(live) = self.me.upgrade() {
+            tokio::spawn(async move {
+                tokio::time::sleep(window).await;
+                live.delete_due(false).await;
+            });
+        }
         Ok(())
+    }
+
+    /// Deletes the messages whose wait is over, or all that wait with `all`, together.
+    pub async fn delete_due(&self, all: bool) {
+        let due: Vec<i64> = {
+            let mut deleting = lock(&self.deleting);
+            let now = Instant::now();
+            let due: Vec<i64> = deleting.iter().filter(|(_, when)| all || **when <= now).map(|(message, _)| *message).collect();
+            for message in &due {
+                deleting.remove(message);
+            }
+            due
+        };
+        for (message, result) in self.delete_now(&due).await {
+            if let Err(error) = result {
+                self.notice(format!("Message #{message} stays in Telegram: {error:#}"));
+            }
+        }
+    }
+
+    async fn delete_now(&self, messages: &[i64]) -> Vec<(i64, Result<()>)> {
+        let messages: Vec<i64> = {
+            let board = self.board();
+            messages.iter().copied().filter(|message| board.rows.get(message).is_none_or(|row| row.kept != Some(true))).collect()
+        };
+        if messages.is_empty() {
+            return vec![];
+        }
+        let results = match chat::clear_messages(&*self.telegram, self.chat, &messages, &self.folder.kept).await {
+            Ok(results) => results,
+            Err(error) => return messages.iter().map(|message| (*message, Err(anyhow::anyhow!("{error:#}")))).collect(),
+        };
+        let mut board = self.board();
+        results
+            .into_iter()
+            .map(|(message, result)| {
+                let result = result.map(|_| {
+                    if let Err(error) = storage::record_deleted(&self.folder.results, message) {
+                        board.notice(format!("Could not write results.jsonl: {error}"));
+                    }
+                    board.set_deleted(message);
+                });
+                (message, result)
+            })
+            .collect()
+    }
+
+    /// Takes back every delete still waiting: those messages stay in Telegram, their cards kept there.
+    pub fn undo_delete(&self) -> State {
+        let taken: Vec<i64> = std::mem::take(&mut *lock(&self.deleting)).into_keys().collect();
+        let before = self.seq();
+        let mut board = self.board();
+        for message in &taken {
+            board.record_kept(*message, true);
+        }
+        if !taken.is_empty() {
+            let numbers: Vec<String> = taken.iter().map(|message| format!("#{message}")).collect();
+            board.notice(format!("Kept {} in Telegram.", numbers.join(", ")));
+        }
+        drop(board);
+        self.state(before)
     }
 
     /// Deletes from Telegram the messages whose pictures are now all in your favorites (or skipped, when the chat

@@ -174,13 +174,36 @@ pub async fn message_picture(telegram: &dyn Telegram, message: &Message) -> AnyR
 /// whose original is kept goes even when its card copy can't be made, so its card shows no picture. False when
 /// Telegram no longer had it.
 pub async fn clear_message(telegram: &dyn Telegram, chat: i64, number: i64, kept: &Path) -> AnyResult<bool> {
-    let Some(message) = telegram.messages(chat, &[number]).await?.into_iter().next().flatten() else {
-        return Ok(false);
-    };
-    if let Some(picture) = message_picture(telegram, &message).await? {
-        let ext = message.file.as_ref().map(|file| file.ext()).ok_or_else(|| anyhow!("message {number} has no file"))?;
-        pictures::keep_picture(kept, number, picture, message.is_video(), &ext).await?;
+    clear_messages(telegram, chat, &[number], kept).await?.into_iter().next().map_or(Ok(false), |(_, result)| result)
+}
+
+/// `clear_message` for several messages, read and deleted with one request each: (number, its result) for each.
+pub async fn clear_messages(telegram: &dyn Telegram, chat: i64, numbers: &[i64], kept: &Path) -> AnyResult<Vec<(i64, AnyResult<bool>)>> {
+    let found = telegram.messages(chat, numbers).await?;
+    let (mut results, mut going) = (vec![], vec![]);
+    for (&number, message) in numbers.iter().zip(found) {
+        let Some(message) = message else {
+            results.push((number, Ok(false)));
+            continue;
+        };
+        match keep_copy(telegram, &message, kept).await {
+            Ok(()) => going.push(number),
+            Err(error) => results.push((number, Err(error))),
+        }
     }
-    telegram.delete_messages(chat, &[number]).await?;
-    Ok(true)
+    if !going.is_empty() {
+        match telegram.delete_messages(chat, &going).await {
+            Ok(()) => results.extend(going.into_iter().map(|number| (number, Ok(true)))),
+            Err(error) => results.extend(going.into_iter().map(|number| (number, Err(anyhow!("{error}"))))),
+        }
+    }
+    Ok(results)
+}
+
+async fn keep_copy(telegram: &dyn Telegram, message: &Message, kept: &Path) -> AnyResult<()> {
+    if let Some(picture) = message_picture(telegram, message).await? {
+        let ext = message.file.as_ref().map(|file| file.ext()).ok_or_else(|| anyhow!("message {} has no file", message.id))?;
+        pictures::keep_picture(kept, message.id, picture, message.is_video(), &ext).await?;
+    }
+    Ok(())
 }

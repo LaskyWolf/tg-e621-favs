@@ -8,7 +8,8 @@ export const IDLE_POLL_MS = 5000;
 
 /** Whether the program is working on something the board shows as it goes. */
 const busy = (state: State) =>
-  state.running || state.auto_running || state.nuking || Boolean(state.job) || (state.fa_left ?? 0) > 0;
+  state.running || state.auto_running || state.nuking || Boolean(state.job) || (state.fa_left ?? 0) > 0 ||
+  (state.deleting?.length ?? 0) > 0;
 
 /** The board as the program reports it, asked again every POLL_MS, or IDLE_POLL_MS while it waits. `take` adds a state an action answered with.
  * `workers` starts at the program's own setting. */

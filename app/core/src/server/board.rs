@@ -31,6 +31,7 @@ pub(super) fn routes() -> Router<App> {
         .route("/api/different", post(different))
         .route("/api/same", post(same))
         .route("/api/keep", post(keep))
+        .route("/api/undo-delete", post(undo_delete))
         .route("/api/wrong", post(wrong))
         .route("/api/versions", get(versions))
         .route("/api/version", post(pick_version))
@@ -140,6 +141,11 @@ async fn different(State(app): State<App>, body: Bytes) -> Answer {
 async fn same(State(app): State<App>, body: Bytes) -> Answer {
     let message = message(&object(&body)?, NOT_A_LOOK_ALIKE)?;
     app.live()?.same(message).map(Json).map_err(IntoResponse::into_response)
+}
+
+/// Takes back the deletes from Telegram still waiting: their messages stay, their cards kept in Telegram.
+async fn undo_delete(State(app): State<App>) -> Answer {
+    Ok(Json(app.live()?.undo_delete()))
 }
 
 /// Keeps a card's message in Telegram ("kept": true), or puts the card back where it was ("kept": false).
