@@ -43,17 +43,32 @@ pub trait Telegram: Send + Sync {
     /// JPEG bytes of a frame inside a video (see `pictures::video_frame`); None when it is too big or ffmpeg can't
     /// read it.
     async fn video_frame(&self, message: &Message) -> AnyResult<Option<Vec<u8>>> {
-        some_frame(self, message).await
+        with_video(self, message, |path, duration| async move { pictures::video_frame(&path, duration).await }).await.map(Option::flatten)
+    }
+
+    /// JPEG bytes of the frames at these shares of a video (see `pictures::frames_at`), the video downloaded once;
+    /// empty when it is too big or can't be had.
+    async fn video_frames(&self, message: &Message, shares: &[f64]) -> AnyResult<Vec<Option<Vec<u8>>>> {
+        let shares = shares.to_vec();
+        let frames = with_video(self, message, |path, duration| async move { pictures::frames_at(path.as_os_str(), duration, &shares).await }).await?;
+        Ok(frames.unwrap_or_default())
     }
 }
 
-async fn some_frame<T: Telegram + ?Sized>(telegram: &T, message: &Message) -> AnyResult<Option<Vec<u8>>> {
+/// Runs `work` on the message's video saved in a folder of its own, with its length when Telegram knows it; None
+/// when the video is too big or Telegram sent none.
+async fn with_video<T, F, R>(telegram: &T, message: &Message, work: impl FnOnce(std::path::PathBuf, Option<f64>) -> F) -> AnyResult<Option<R>>
+where
+    T: Telegram + ?Sized,
+    F: std::future::Future<Output = R>,
+{
     let Some(file) = message.file.as_ref().filter(|file| file.size <= MAX_VIDEO_BYTES) else { return Ok(None) };
     let Some(video) = telegram.download_media(message).await? else { return Ok(None) };
     let folder = tempfile::tempdir()?;
     let path = folder.path().join(format!("video{}", file.ext()));
     std::fs::write(&path, video)?;
-    Ok(pictures::video_frame(&path, Some(f64::from(file.duration))).await)
+    let duration = Some(f64::from(file.duration)).filter(|seconds| *seconds > 0.0);
+    Ok(Some(work(path, duration).await))
 }
 
 struct ClientPages {
@@ -139,7 +154,7 @@ pub fn lost_telegram(error: &anyhow::Error) -> bool {
 pub async fn video_picture(telegram: &dyn Telegram, message: &Message) -> AnyResult<Option<Vec<u8>>> {
     match telegram.download_thumbnail(message).await? {
         Some(picture) if !picture.is_empty() => Ok(Some(picture)),
-        _ => telegram.video_frame(message).await,
+        _ => Ok(telegram.video_frames(message, &[pictures::MIDDLE]).await?.into_iter().next().flatten()),
     }
 }
 
@@ -159,13 +174,36 @@ pub async fn message_picture(telegram: &dyn Telegram, message: &Message) -> AnyR
 /// whose original is kept goes even when its card copy can't be made, so its card shows no picture. False when
 /// Telegram no longer had it.
 pub async fn clear_message(telegram: &dyn Telegram, chat: i64, number: i64, kept: &Path) -> AnyResult<bool> {
-    let Some(message) = telegram.messages(chat, &[number]).await?.into_iter().next().flatten() else {
-        return Ok(false);
-    };
-    if let Some(picture) = message_picture(telegram, &message).await? {
-        let ext = message.file.as_ref().map(|file| file.ext()).ok_or_else(|| anyhow!("message {number} has no file"))?;
-        pictures::keep_picture(kept, number, picture, message.is_video(), &ext).await?;
+    clear_messages(telegram, chat, &[number], kept).await?.into_iter().next().map_or(Ok(false), |(_, result)| result)
+}
+
+/// `clear_message` for several messages, read and deleted with one request each: (number, its result) for each.
+pub async fn clear_messages(telegram: &dyn Telegram, chat: i64, numbers: &[i64], kept: &Path) -> AnyResult<Vec<(i64, AnyResult<bool>)>> {
+    let found = telegram.messages(chat, numbers).await?;
+    let (mut results, mut going) = (vec![], vec![]);
+    for (&number, message) in numbers.iter().zip(found) {
+        let Some(message) = message else {
+            results.push((number, Ok(false)));
+            continue;
+        };
+        match keep_copy(telegram, &message, kept).await {
+            Ok(()) => going.push(number),
+            Err(error) => results.push((number, Err(error))),
+        }
     }
-    telegram.delete_messages(chat, &[number]).await?;
-    Ok(true)
+    if !going.is_empty() {
+        match telegram.delete_messages(chat, &going).await {
+            Ok(()) => results.extend(going.into_iter().map(|number| (number, Ok(true)))),
+            Err(error) => results.extend(going.into_iter().map(|number| (number, Err(anyhow!("{error}"))))),
+        }
+    }
+    Ok(results)
+}
+
+async fn keep_copy(telegram: &dyn Telegram, message: &Message, kept: &Path) -> AnyResult<()> {
+    if let Some(picture) = message_picture(telegram, message).await? {
+        let ext = message.file.as_ref().map(|file| file.ext()).ok_or_else(|| anyhow!("message {} has no file", message.id))?;
+        pictures::keep_picture(kept, message.id, picture, message.is_video(), &ext).await?;
+    }
+    Ok(())
 }

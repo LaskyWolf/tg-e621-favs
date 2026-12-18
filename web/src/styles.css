@@ -225,7 +225,7 @@ select:disabled {
 
 .browser-status {
   background: var(--bar);
-  color: var(--wall-text);
+  color: var(--text);
   border-color: var(--line);
   pointer-events: none;
 }
@@ -1105,6 +1105,19 @@ button.pics:disabled {
   min-height: 0;
 }
 
+/* Copies: each picture with its own button under it. */
+.viewer-copies figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 0;
+}
+.viewer-copies .pic-frame {
+  flex: 1;
+  min-height: 0;
+}
+
 .compare-verdict {
   margin: 0 80px 0 0;
   font-size: 15px;
@@ -1944,6 +1957,15 @@ option:checked {
   overflow: visible;
 }
 .rail .accounts .account-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rail label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  cursor: pointer;
+}
+.rail label.check span { display: grid; }
+.rail label.check small { opacity: 0.75; }
 .rail .tile {
   flex: none;
   width: 28px;
@@ -2105,3 +2127,16 @@ svg.chat-icon { width: 20px; height: 20px; padding: 0; background: none; border-
   .dd-list { animation: none; }
   .dd-button svg, .pager .dot { transition: none; }
 }
+
+/* How a video's e621 post compares with it: the ✓ and ✗ carry the meaning, the colour only helps. */
+.fit { font-variant-numeric: tabular-nums; }
+.fit-on { color: var(--ink); font-weight: 600; }
+.fit-off { color: var(--red-ink); }
+
+/* The wait before a delete leaves Telegram: neutral, as it is no error. */
+.toast-undo {
+  background: var(--bar);
+  color: var(--text);
+  border-color: var(--line);
+}
+.toast-undo strong { font-variant-numeric: tabular-nums; }

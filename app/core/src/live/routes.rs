@@ -12,11 +12,11 @@ use crate::jobs::Job;
 use crate::likes::SITES;
 use crate::links::tweet_id;
 use crate::tweet_likes;
+use crate::outcomes::moving as is_moving;
 use crate::types::{Match, MatchState, Row};
 
 use super::board::Site;
 
-const MOVING: [&str; 2] = ["video", "gif"];
 
 /// A request the board turns down. `status()` is the HTTP status of the route's answer, `text()` its body.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,7 +201,8 @@ impl Live {
             return Ok((Job::Clear(limit), format!("Deleting {} from Telegram.", plural(count, "message", "messages"))));
         }
         Ok(if request.everything {
-            (Job::Everything, "Started checking the chat and your likes with {workers} at once.".into())
+            let likes = SITES.iter().any(|site| self.likes_connected(site));
+            (Job::Everything, if likes { "Started checking the chat and your likes with {workers} at once." } else { "Started checking the chat with {workers} at once." }.into())
         } else if let Some(site) = &request.likes {
             (Job::Likes(site.clone()), format!("Checking your {site} likes with {{workers}} at once."))
         } else if request.videos {
@@ -261,24 +262,42 @@ impl Live {
 
     /// Deletes from Telegram a message whose picture an older message holds; its card keeps a copy.
     pub async fn delete_duplicate(&self, message: i64) -> Answer {
-        let of = {
-            let board = self.board();
-            let row = board.rows.get(&message).filter(|row| row.duplicate.is_some() && row.deleted != Some(true)).ok_or_else(|| bad("Only a duplicate still in Telegram can be deleted here. Reload the page."))?;
-            if row.kept == Some(true) {
-                return Err(bad("This card is kept in Telegram. Put it back first."));
-            }
-            let duplicate = row.duplicate.as_ref().ok_or_else(|| bad("Reload the page."))?;
-            let original_here = board.rows.get(&duplicate.of).is_some_and(|original| original.deleted != Some(true));
-            let moving = row.source.as_deref().is_some_and(|source| MOVING.contains(&source));
-            if moving && !self.rule.get().done_with(&row.matches, row.missed, false) && !(duplicate.same && original_here) {
-                return Err(bad("Only a frame of a video is kept, so it goes only when it is in your favorites, or when an older message still in Telegram has the same file."));
-            }
-            duplicate.of
-        };
+        let (mut of, mut original_here) = self.duplicate_of(message)?;
         let before = self.seq();
+        // An older message the program didn't delete must still be in Telegram: deleted by hand, it holds the picture
+        // no more. The card then goes to the next older copy, checked the same way, until one is there or none is.
+        while original_here && !self.still_in_telegram(of).await? {
+            self.board().record_gone(of);
+            if self.board().rows.get(&message).and_then(|row| row.duplicate.as_ref()).is_none() {
+                self.notice(format!("No older message with this picture is in Telegram any more, so #{message} is its only copy: it stays."));
+                return Ok(self.state(before));
+            }
+            (of, original_here) = self.duplicate_of(message)?;
+        }
         self.delete_message(message).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't delete it: {error:#}")))?;
-        self.notice(format!("Deleted message #{message} from Telegram, a duplicate of #{of}."));
+        self.notice(format!("Deleting message #{message} from Telegram, a duplicate of #{of}."));
         Ok(self.state(before.max(self.seq() - 1)))
+    }
+
+    /// The older message a duplicate goes because of, and whether that one is still in Telegram as far as the program
+    /// knows; refused when this duplicate can't be deleted.
+    fn duplicate_of(&self, message: i64) -> Result<(i64, bool), Refusal> {
+        let board = self.board();
+        let row = board.rows.get(&message).filter(|row| row.duplicate.is_some() && row.deleted != Some(true)).ok_or_else(|| bad("Only a duplicate still in Telegram can be deleted here. Reload the page."))?;
+        if row.kept == Some(true) {
+            return Err(bad("This card is kept in Telegram. Put it back first."));
+        }
+        let duplicate = row.duplicate.as_ref().ok_or_else(|| bad("Reload the page."))?;
+        let original_here = board.rows.get(&duplicate.of).is_some_and(|original| original.deleted != Some(true));
+        if is_moving(row) && !self.rule.get().done_with(&row.matches, row.missed, false) && !(duplicate.same && original_here) {
+            return Err(bad("Only a frame of a video is kept, so it goes only when it is in your favorites, or when an older message still in Telegram has the same file."));
+        }
+        Ok((duplicate.of, original_here))
+    }
+
+    async fn still_in_telegram(&self, message: i64) -> Result<bool, Refusal> {
+        let found = self.telegram.messages(self.chat, &[message]).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't answer: {error:#}")))?;
+        Ok(found.into_iter().flatten().next().is_some())
     }
 
     fn look_alike(&self, message: i64) -> Result<i64, Refusal> {
@@ -304,9 +323,13 @@ impl Live {
     pub fn same(&self, message: i64) -> Answer {
         let older = self.look_alike(message)?;
         let before = self.seq();
-        let moving = self.board().rows.get(&message).and_then(|row| row.source.clone()).is_some_and(|source| MOVING.contains(&source.as_str()));
-        if moving {
-            return Err(bad("Only a frame of a video is kept, so two videos can't be called the same from their pictures."));
+        let board = self.board();
+        let gone = |number| board.rows.get(&number).is_some_and(|row| row.deleted == Some(true));
+        // Compare plays both videos from Telegram: one deleted left only a frame, too little to call them the same
+        let refused = board.rows.get(&message).is_some_and(is_moving) && (gone(message) || gone(older));
+        drop(board);
+        if refused {
+            return Err(bad("One of the two videos is gone from Telegram and only a frame of it is kept, so they can't be called the same."));
         }
         self.board().record_same(message, older);
         Ok(self.state(before))
@@ -325,8 +348,9 @@ impl Live {
     }
 
     /// Says a card's match isn't your picture (`wrong`), or is: then a match below the automatic rule's similarity
-    /// counts as saved once favorited, and its messages leave Telegram.
-    pub async fn mark_wrong(&self, message: i64, post: &str, site: Option<String>, wrong: bool) -> Answer {
+    /// counts as saved once favorited, and its messages leave Telegram. With `only`, just this message: a copy taken
+    /// out of its card, which then has a card of its own.
+    pub async fn mark_wrong(&self, message: i64, post: &str, site: Option<String>, wrong: bool, only: bool) -> Answer {
         if site.as_deref().is_some_and(|site| site != "furaffinity") {
             return Err(bad("That match isn't on this card any more. Reload the page."));
         }
@@ -337,13 +361,79 @@ impl Live {
             if !found {
                 return Err(bad("That match isn't on this card any more. Reload the page."));
             }
-            board.record_wrong(message, post, &site, wrong);
+            board.record_wrong(message, post, &site, wrong, only);
             board.copies(message, post, site.as_deref())
         };
         if !wrong {
             self.clear_done(&copies).await;
         }
         Ok(self.state(before))
+    }
+
+    /// The e621 versions of the post a card's match found, that post too, for a card whose match you said isn't your
+    /// picture.
+    pub async fn versions(&self, message: i64) -> Result<Vec<String>, Refusal> {
+        let post = {
+            let board = self.board();
+            let found = board.rows.get(&message).and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)));
+            found.map(|found| found.post.clone()).ok_or_else(|| bad("Only a card whose e621 match you called wrong has other versions to pick. Reload the page."))?
+        };
+        // the post you called wrong is among them, in case you pressed Wrong match by mistake
+        let family = self.services.e621.family(&post).await.map_err(|error| Refusal::BadGateway(format!("e621 didn't list the versions: {error:#}")))?;
+        let posts: Vec<String> = family.into_iter().map(|version| version.post).collect();
+        Ok(if posts.is_empty() { vec![post] } else { posts })
+    }
+
+    /// The version you picked for a card: it becomes the card's match, goes in your e621 favorites, and the message
+    /// leaves Telegram like any favorited one, with the other messages that hold the same post.
+    pub async fn pick_version(&self, message: i64, post: &str) -> Answer {
+        if post.is_empty() || !post.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(bad("That isn't an e621 post number."));
+        }
+        if !self.board().rows.get(&message).is_some_and(|row| row.deleted != Some(true)) {
+            return Err(bad("Only a card still in Telegram can take another version. Reload the page."));
+        }
+        let state = self.state_after("favorite", post, false).await?;
+        let before = self.seq();
+        let copies = {
+            let mut board = self.board();
+            // every message of the card you called wrong takes the version, not only the one whose button you pressed
+            let wrong = board.rows.get(&message).and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)).map(|found| found.post.clone()));
+            let card = wrong.map_or_else(|| vec![message], |wrong| board.copies(message, &wrong, None));
+            for number in card {
+                board.record_version(number, post);
+            }
+            let copies = board.copies(message, post, None);
+            for copy in &copies {
+                board.record_choice(*copy, post, state, false, None);
+            }
+            copies
+        };
+        self.clear_done(&copies).await;
+        Ok(self.state(before))
+    }
+
+    /// Deletes from Telegram, favoriting nothing, the messages of a card whose e621 match you called wrong, when no
+    /// version of it is your picture. Only pictures: the card keeps a copy of each, as of any deleted message.
+    pub async fn delete_unmatched(&self, message: i64) -> Answer {
+        let messages = {
+            let board = self.board();
+            let row = board.rows.get(&message).filter(|row| row.deleted != Some(true) && row.kept != Some(true));
+            let wrong = row.and_then(|row| row.matches.iter().find(|found| found.site.is_none() && found.wrong == Some(true)));
+            let (Some(row), Some(wrong)) = (row, wrong) else {
+                return Err(bad("Only a card in Telegram whose e621 match you called wrong can be deleted like that. Reload the page."));
+            };
+            if is_moving(row) {
+                return Err(bad("Only a frame of a video or GIF would be kept, so it isn't deleted without a favorite."));
+            }
+            board.copies(message, &wrong.post, None)
+        };
+        let before = self.seq();
+        for number in &messages {
+            self.delete_message(*number).await.map_err(|error| Refusal::BadGateway(format!("Telegram didn't delete #{number}: {error:#}")))?;
+        }
+        self.notice(format!("Deleting {} from Telegram, with nothing favorited.", plural(messages.len(), "message", "messages")));
+        Ok(self.state(before.max(self.seq() - 1)))
     }
 
     /// Likes (`liked`) or unlikes the Bluesky or X post `url` that a card found.

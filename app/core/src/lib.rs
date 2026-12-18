@@ -13,6 +13,7 @@ pub mod storage;
 pub mod telegram;
 pub mod tweet_likes;
 pub mod types;
+pub mod versions;
 pub mod downloads;
 pub mod autofavorite;
 pub mod chat;

@@ -234,7 +234,8 @@ impl Live {
     /// ends all of them; a site that can't be read says why on the page and the others go on.
     pub async fn check_everything(self: &Arc<Self>, cancel: &CancellationToken) {
         let chat = self.counter();
-        let sites: Vec<_> = SITES.iter().map(|site| (*site, self.counter())).collect();
+        // Only connected accounts: reading X likes opens a window, which must not happen when you never signed in.
+        let sites: Vec<_> = SITES.iter().filter(|site| self.likes_connected(site)).map(|site| (*site, self.counter())).collect();
         let chat_job = self.check_all(&chat, cancel);
         let site_jobs = futures_util::future::join_all(sites.iter().map(|(site, counter)| self.import_likes(site, counter, cancel)));
         tokio::join!(chat_job, site_jobs);
@@ -463,18 +464,20 @@ impl Live {
     pub async fn check_videos(self: &Arc<Self>, counter: &Arc<Counter>, cancel: &CancellationToken) {
         let work = async {
             // The progress bar counts videos for this job, so a long check shows it is moving.
+            // Videos and GIFs sent as files, and round video messages, have lists of their own.
+            const KINDS: [Filter; 4] = [Filter::Video, Filter::Gif, Filter::VideoNote, Filter::Document];
             let mut total = 0;
-            for kind in [Filter::Video, Filter::Gif] {
+            for kind in KINDS {
                 total += self.telegram.message_count(self.chat, Some(kind)).await?;
             }
             counter.set(Some(total), Some(0));
             let mut parts = vec![];
-            for kind in [Filter::Video, Filter::Gif] {
+            for kind in KINDS {
                 let pages = self.telegram.history_of(self.chat, kind).await?;
                 let (live, counted) = (Arc::clone(self), Arc::clone(counter));
                 parts.push(items_of(pages, move |message| {
                     counted.add_done(1);
-                    (!live.board().rows.contains_key(&message.id)).then_some(Item::Chat(message))
+                    (message.is_moving() && !live.board().rows.contains_key(&message.id)).then_some(Item::Chat(message))
                 }));
             }
             self.check(stream::iter(parts).flatten().boxed(), None, Some(self.folder.position.clone()), false, None, true).await
@@ -503,6 +506,8 @@ impl Live {
                 self.clear_done(&[*message]).await;
                 counter.add_done(1);
             }
+            // asked for by the button that lists how many go: they go now, together
+            self.delete_due(true).await;
             Ok::<(), anyhow::Error>(())
         };
         match until_stopped(cancel, work).await {

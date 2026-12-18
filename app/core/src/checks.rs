@@ -177,8 +177,8 @@ impl Decider {
         Self { services, fa: Mutex::new(fa), rule, notice, apply: options.apply, auto: options.auto, choices, asked: Mutex::new(HashMap::new()) }
     }
 
-    /// Decides the matches of one message; `source` is what it holds, such as "video".
-    pub async fn settle(&self, matches: &mut [Match], source: Option<&str>) -> Result<()> {
+    /// Decides the matches of one message; `moving` when it holds a video or GIF.
+    pub async fn settle(&self, matches: &mut [Match], moving: bool) -> Result<()> {
         // e621 first: a Fur Affinity copy of a picture already in your e621 favorites is left alone
         let mut order: Vec<usize> = (0..matches.len()).collect();
         order.sort_by_key(|&at| matches[at].site.as_deref() == Some("furaffinity"));
@@ -194,7 +194,7 @@ impl Decider {
                 .get_or_init(|| async {
                     first_asked.store(true, std::sync::atomic::Ordering::SeqCst);
                     let mut item = matches[at].clone();
-                    match self.decide(&mut item, source).await {
+                    match self.decide(&mut item, moving).await {
                         Ok(()) => Ok(item),
                         Err(error) => Err(Shared::of(&error)),
                     }
@@ -212,12 +212,12 @@ impl Decider {
                 let state = if first.in_favorites == Some(true) { MatchState::Already } else { first.state.unwrap_or(MatchState::WouldFavorite) };
                 item.state = Some(decided_again(state));
             }
-            check_already(item, source);
+            check_already(item, moving);
         }
         Ok(())
     }
 
-    async fn decide(&self, item: &mut Match, source: Option<&str>) -> Result<()> {
+    async fn decide(&self, item: &mut Match, moving: bool) -> Result<()> {
         let key = (item.site.clone(), item.post.clone());
         let refused = lock(&self.choices.refused).get(&key).copied();
         let on_fa = item.site.as_deref() == Some("furaffinity");
@@ -228,17 +228,17 @@ impl Decider {
             let state = if on_fa { MatchState::WouldFavorite } else { self.already_or_waiting(&item.post).await? };
             item.state = Some(state);
         } else if on_fa {
-            self.decide_on_fa(item, source).await?;
+            self.decide_on_fa(item, moving).await?;
         } else {
-            self.decide_on_e621(item, source).await?;
+            self.decide_on_e621(item, moving).await?;
         }
         Ok(())
     }
 
-    async fn decide_on_e621(&self, item: &mut Match, source: Option<&str>) -> Result<()> {
+    async fn decide_on_e621(&self, item: &mut Match, moving: bool) -> Result<()> {
         if self.apply && item.trusted {
             item.state = Some(self.favorite(&item.post).await?);
-        } else if self.auto && self.rule.get().auto_match(item, source) {
+        } else if self.auto && self.rule.get().auto_match(item, moving) {
             self.decide_by_score(item).await?;
         } else {
             item.state = Some(self.already_or_waiting(&item.post).await?);
@@ -254,11 +254,11 @@ impl Decider {
         Ok(if self.services.e621.favorite(post).await? { MatchState::Favorited } else { MatchState::Already })
     }
 
-    async fn decide_on_fa(&self, item: &mut Match, source: Option<&str>) -> Result<()> {
+    async fn decide_on_fa(&self, item: &mut Match, moving: bool) -> Result<()> {
         item.state = Some(MatchState::WouldFavorite);
         let rule = self.rule.get();
         let fa = lock(&self.fa).clone();
-        let Some(fa) = fa.filter(|_| self.auto && rule.auto_match(item, source)) else { return Ok(()) };
+        let Some(fa) = fa.filter(|_| self.auto && rule.auto_match(item, moving)) else { return Ok(()) };
         match fa.favorite_if_liked(&item.post, |views, favorites| rule.fa_liked(views, favorites)).await {
             Ok((state, shown)) => {
                 item.state = Some(state);
@@ -335,12 +335,17 @@ fn row_of(item: &Item, apply: bool, outcome: Outcome, found: Option<Found>, erro
         error,
         deleted: None,
         duplicate: None,
+        moving: None,
         extra: serde_json::Map::new(),
     };
     if let Some(found) = found {
         extra.insert("file".into(), found.file.into());
         extra.insert("looks".into(), found.looks.into());
+        if let Some(seconds) = found.seconds {
+            extra.insert("seconds".into(), seconds.into());
+        }
         row.source = Some(found.source.to_owned());
+        row.moving = found.moving.then_some(true);
         row.images = found.images;
         row.matches = found.matches;
         row.closest = found.closest;
@@ -455,7 +460,7 @@ impl Handle {
                 mark_wrong(item_match, wrong);
             }
         }
-        self.decider.settle(&mut found.matches, Some(found.source)).await?;
+        self.decider.settle(&mut found.matches, found.moving).await?;
         Ok(Some(found))
     }
 

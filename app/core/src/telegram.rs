@@ -75,11 +75,20 @@ pub struct Account {
 pub enum Filter {
     Video,
     Gif,
+    /// Round video messages.
+    VideoNote,
+    /// Every file sent as a document; the videos and GIFs among them are picked by their type.
+    Document,
 }
 
 impl Filter {
     fn json(self) -> Value {
-        json!({"@type": match self { Filter::Video => "searchMessagesFilterVideo", Filter::Gif => "searchMessagesFilterAnimation" }})
+        json!({"@type": match self {
+            Filter::Video => "searchMessagesFilterVideo",
+            Filter::Gif => "searchMessagesFilterAnimation",
+            Filter::VideoNote => "searchMessagesFilterVideoNote",
+            Filter::Document => "searchMessagesFilterDocument",
+        }})
     }
 }
 

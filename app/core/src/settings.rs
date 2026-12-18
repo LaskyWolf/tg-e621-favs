@@ -166,6 +166,12 @@ impl Settings {
         self.set("bluesky_app_password", password);
     }
 
+    /// Whether Start check also reads your Bluesky and X likes, each liked post becoming a card. Off until you turn
+    /// it on: the program is first there to empty Telegram.
+    pub fn import_likes(&self) -> bool {
+        truthy(self.get("import_likes"))
+    }
+
     pub fn delete_after(&self) -> bool {
         truthy(self.get("delete_after_favorite"))
     }

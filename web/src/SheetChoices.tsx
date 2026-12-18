@@ -16,6 +16,8 @@ const choicesFor: Partial<Record<Outcome, Choice[]>> = {
  * opening anything. */
 function choicesOf(m: Match): Choice[] {
   const state = m.state ?? "would_favorite";
+  // A match you said isn't your picture is neither added nor skipped: Find the right version picks the post instead.
+  if (m.wrong) return (choicesFor[state] ?? []).filter((action) => action === "undo");
   return [...(choicesFor[state] ?? []), ...(onFa(m) && state === "would_favorite" ? ["done" as const] : [])];
 }
 
@@ -38,11 +40,11 @@ function choiceText(action: Choice, m: Match, sameSite: boolean): { label: strin
   return texts[action];
 }
 
-/** "Not my picture" on a match, or "My picture after all" on one you said isn't. */
+/** "Wrong match" on a match, or "Right match after all" on one you said is wrong. */
 function wrongText(m: Match) {
   return m.wrong
-    ? { label: "My picture after all", title: "It is your picture after all: the match counts again" }
-    : { label: "Not my picture",
+    ? { label: "Right match after all", title: "It is your picture after all: the match counts again" }
+    : { label: "Wrong match",
         title: "The post isn't your picture: it stops waiting, the message stays in Telegram, and you can still favorite the post if you like it" };
 }
 
@@ -136,16 +138,17 @@ function skipEntry(c: Card, m: Match, skippable: Match[]): Entry[] {
 }
 
 function wrongEntry(c: Card, m: Match): Entry {
-  return { key: keyOf(m, "wrong"), next: c.inViewer && !m.wrong, title: wrongText(m).title,
+  // stays on the card in the viewer, to pick the right version
+  return { key: keyOf(m, "wrong"), next: false, title: wrongText(m).title,
            label: `${wrongText(m).label} #${m.post}`, run: () => c.onWrong!(c.message, m.post, m.site, !m.wrong) };
 }
 
-/** "Not my picture" on the likeliest match, or "My picture after all" on one you said isn't. A match in your favorites
- * that may be another version asks with Add and Skip instead (see Choices). */
+/** "Wrong match" on the likeliest match, or "Right match after all" on one you said is wrong. A match in your
+ * favorites that may be another version asks with Same picture and Not the same picture instead (see Choices). */
 function WrongButton({ c, m, several }: { c: Card; m: Match; several: boolean }) {
   const { label, title } = wrongText(m);
   return (
-    <button className="pen pen-wrong" title={title} data-next={nextAttr(c.inViewer && !m.wrong)}
+    <button className="pen pen-wrong" title={title}
             onClick={() => c.onWrong!(c.message, m.post, m.site, !m.wrong)}>
       {label}{several ? ` #${m.post}` : ""}
     </button>
@@ -158,30 +161,39 @@ function AddButton({ c, targets }: { c: Card; targets: Match[] }) {
     if (asks(c, m)) c.onWrong!(c.message, m.post, m.site, false);
     else c.onChoose(c.message, m.post, m.site, "favorite");
   });
-  const names = targets.map((m) => `${asks(c, m) ? "keeps" : "favorites"} ${siteOf(m)} #${m.post}`).join(", ");
+  // Only answering whether a post already in your favorites is your picture: the button says so, it adds nothing.
+  const answers = targets.every((m) => asks(c, m));
+  const names = targets.map((m) => `${asks(c, m) ? "confirms" : "favorites"} ${siteOf(m)} #${m.post}`).join(", ");
+  const title = answers
+    ? "Your picture: the match counts, and the message can be deleted from Telegram"
+    : `The likeliest match on each site: ${names}`;
   return (
     <button className="pen pen-favorite" disabled={targets.every((m) => blocked(c, m))} data-next={nextAttr(c.inViewer)}
-            title={`The likeliest match on each site: ${names}`} onClick={add}>
-      Add
+            title={title} onClick={add}>
+      {answers ? "Same picture" : "Add"}
     </button>
   );
 }
 
 function SkipButton({ c, skippable }: { c: Card; skippable: Match[] }) {
   if (skippable.length === 0) return null;
+  // Only answering that a post already in your favorites isn't your picture: the message stays.
+  const answers = skippable.every((m) => asks(c, m));
   return (
     <button className="pen pen-skip" data-next={nextAttr(c.inViewer)}
-            title="Leaves this picture out: nothing is favorited and the message is handled like a favorited one"
+            title={answers
+              ? "Not your picture: the message stays in Telegram"
+              : "Leaves this picture out: nothing is favorited and the message is handled like a favorited one"}
             onClick={() => skippable.forEach((m) => skipOne(c, m))}>
-      Skip
+      {answers ? "Not the same picture" : "Skip"}
     </button>
   );
 }
 
 /** What a card asks. Add favorites the likeliest match on each site (e621 and Fur Affinity); Skip leaves the picture
  * out; Other lists the near-identical variants, to add one of them instead; "…" holds the rest (undo, "did it on FA"
- * when the Fur Affinity window fails, one site's skip, "not my picture"). On a match already in your favorites that may
- * be another version, Add says "my picture" and Skip "not my picture". */
+ * when the Fur Affinity window fails, one site's skip, "wrong match"). On a match already in your favorites that may
+ * be another version, Add becomes "Same picture" and Skip "Not the same picture". */
 export default function Choices({ message, matches, faPending, onChoose, onWrong, inViewer = false }: {
   message: number;
   matches: Match[];
@@ -196,7 +208,7 @@ export default function Choices({ message, matches, faPending, onChoose, onWrong
   const skippable = matches.filter((m) => asks(c, m) || offers(m, "skip"));
   const others = variantEntries(c, matches, targets);
   const wrong = onWrong ? matches.filter((m) => m.state !== "gone" && !asks(c, m)) : [];
-  // Only the likeliest match keeps its own "not my picture" button; the others wait in "…".
+  // Only the likeliest match keeps its own "wrong match" button; the others wait in "…".
   const more = [...wrong.slice(1).map((m) => wrongEntry(c, m)),
                 ...matches.flatMap((m) => [...actionEntries(c, matches, m), ...skipEntry(c, m, skippable)])];
 

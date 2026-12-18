@@ -58,6 +58,7 @@ pub fn card(message: i64, outcome: Outcome, matches: Vec<Match>) -> Row {
         error: None,
         deleted: None,
         duplicate: None,
+        moving: None,
         extra: serde_json::Map::new(),
     }
 }
@@ -79,6 +80,8 @@ pub fn found(post: &str, site: Option<&str>, state: MatchState) -> Match {
         views: None,
         faves: None,
         in_favorites: None,
+        close_versions: None,
+        fit: None,
     }
 }
 
@@ -102,15 +105,27 @@ pub fn photo(id: i64) -> Message {
         links: vec![],
         kind: Kind::Photo,
         album_id: None,
-        file: Some(FileInfo { file_id: id as i32, mime_type: "image/jpeg".into(), size: 10, name: String::new(), duration: 0, thumbnail_id: None }),
+        file: Some(FileInfo { file_id: id as i32, mime_type: "image/jpeg".into(), size: 10, name: String::new(), duration: 0, width: 0, height: 0, thumbnail_id: None }),
         file_key: Some(format!("photo:{id}")),
+    }
+}
+
+/// Whether Telegram lists the message under this filter: the fake's videos are messageVideo, files with a name are
+/// documents.
+fn listed(message: &Message, filter: Filter) -> bool {
+    let document = message.file.as_ref().is_some_and(|file| !file.name.is_empty());
+    match filter {
+        Filter::Video => message.kind == Kind::Video && !document,
+        Filter::Gif => message.kind == Kind::Gif,
+        Filter::VideoNote => false,
+        Filter::Document => document,
     }
 }
 
 pub fn video(id: i64) -> Message {
     let mut message = photo(id);
     message.kind = Kind::Video;
-    message.file = Some(FileInfo { file_id: id as i32, mime_type: "video/mp4".into(), size: 3000, name: String::new(), duration: 4, thumbnail_id: Some(1) });
+    message.file = Some(FileInfo { file_id: id as i32, mime_type: "video/mp4".into(), size: 3000, name: String::new(), duration: 4, width: 640, height: 360, thumbnail_id: Some(1) });
     message.file_key = Some(format!("file:{id}"));
     message
 }
@@ -118,6 +133,16 @@ pub fn video(id: i64) -> Message {
 pub fn e621_post(id: i64, favorited: bool, score: i64) -> Value {
     json!({"id": id, "stats": {"is_favorited": favorited, "score": {"total": score}}, "sources": [],
            "files": {"preview": {"jpg": "p.jpg"}, "sample": {"jpg": "s.jpg"}, "original": {"url": "f.jpg"}}})
+}
+
+/// An e621 video post lasting `seconds`, `width` × `height`, the child of `parent` when given.
+pub fn e621_video(id: i64, seconds: f64, width: u32, height: u32, parent: Option<i64>) -> Value {
+    let mut post = e621_post(id, false, 0);
+    post["files"]["meta"] = json!({"ext": "webm", "duration": seconds});
+    post["files"]["original"] = json!({"url": format!("{id}.webm"), "width": width, "height": height});
+    post["files"]["video"] = json!({"has": true, "original": {"url": format!("{id}.webm")}});
+    post["relationships"] = json!({"parent_id": parent, "children": if parent.is_none() { json!([0]) } else { json!([]) }});
+    post
 }
 
 pub fn fluffle_hit(url: &str, kind: &str, distance: f64, platform: &str) -> Value {
@@ -192,11 +217,7 @@ impl Telegram for Arc<Fake> {
             return Err(Fake::lost());
         }
         let all = lock(&self.messages);
-        Ok(all.values().filter(|message| match filter {
-            None => true,
-            Some(Filter::Video) => message.kind == Kind::Video,
-            Some(Filter::Gif) => message.kind == Kind::Gif,
-        }).count() as i64)
+        Ok(all.values().filter(|message| filter.is_none_or(|filter| listed(message, filter))).count() as i64)
     }
 
     async fn history(&self, _chat: i64, min_id: i64) -> ChatResult<Box<dyn Pages>> {
@@ -210,8 +231,7 @@ impl Telegram for Arc<Fake> {
     }
 
     async fn history_of(&self, _chat: i64, filter: Filter) -> ChatResult<Box<dyn Pages>> {
-        let kind = if filter == Filter::Video { Kind::Video } else { Kind::Gif };
-        Ok(Box::new(Page(lock(&self.messages).values().rev().filter(|message| message.kind == kind).cloned().collect(), Arc::clone(self))))
+        Ok(Box::new(Page(lock(&self.messages).values().rev().filter(|message| listed(message, filter)).cloned().collect(), Arc::clone(self))))
     }
 
     async fn delete_messages(&self, _chat: i64, ids: &[i64]) -> ChatResult<()> {
@@ -316,6 +336,13 @@ impl Env {
         let answer = move |request: &wiremock::Request| {
             let tags = request.url.query_pairs().find(|(key, _)| key == "tags").map(|(_, tags)| tags.into_owned()).unwrap_or_default();
             let favorites_only = tags.contains(" fav:");
+            // the versions of a drawing: "~id:4 ~parent:4 ~parent:5" lists 4 and the children of 4 and 5
+            if tags.starts_with('~') {
+                let wanted = |key: &str| tags.split(' ').filter_map(|tag| tag.strip_prefix(key)).map(str::to_owned).collect::<Vec<_>>();
+                let (ids, parents) = (wanted("~id:"), wanted("~parent:"));
+                let found: Vec<&Value> = posts.iter().filter(|post| ids.contains(&post["id"].to_string()) || parents.contains(&post["relationships"]["parent_id"].to_string())).collect();
+                return ResponseTemplate::new(200).set_body_json(found);
+            }
             let ids: Vec<&str> = tags.trim_start_matches("id:").split(' ').next().unwrap_or("").split(',').collect();
             let found: Vec<&Value> = posts.iter().filter(|post| ids.contains(&post["id"].to_string().as_str())).filter(|post| !favorites_only || post["stats"]["is_favorited"] == true).collect();
             ResponseTemplate::new(200).set_body_json(found)
@@ -401,6 +428,8 @@ impl Env {
             telegram: Arc::new(Arc::clone(&self.telegram)) as Arc<dyn Telegram>,
             services: self.services(),
             bluesky: None::<bluesky::Account>,
+            x: false,
+            import_likes: false,
             fa,
             window: Arc::new(Windows),
             fa_browser: Arc::new(Window(MatchState::Favorited)),
@@ -416,8 +445,11 @@ impl Env {
         }
     }
 
+    /// The board, deleting from Telegram at once: the tests of Undo give it its wait back.
     pub fn live(&self) -> Arc<Live> {
-        Live::new(self.parts(Err("no Fur Affinity login".into())))
+        let live = Live::new(self.parts(Err("no Fur Affinity login".into())));
+        *crate::shared::lock(&live.undo_window) = Duration::ZERO;
+        live
     }
 
     /// Every line of results.jsonl.

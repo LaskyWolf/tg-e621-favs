@@ -1,4 +1,4 @@
-import { downloadedElsewhere, unconfirmed, zipped, type Copy, type Match, type Outcome, type Row } from "./api";
+import { downloadedElsewhere, isMoving, unconfirmed, zipped, type Copy, type Fit, type Match, type Outcome, type Row } from "./api";
 import { author, how, siteName, tweetHow, type Found } from "./sites";
 
 export const outcomeLabel: Record<Outcome, string> = {
@@ -128,6 +128,32 @@ function MainNotes({ main }: { main: Match }) {
   );
 }
 
+/** "0:08" for 8 seconds. */
+export const clock = (seconds: number) => {
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+};
+
+/** For a video or GIF: what tells whether the e621 post is this video, before either is opened. Each part carries a
+ * ✓ or ✗ besides its words, so the colour-blind and a printout read it too. */
+function FitLine({ fit, seconds }: { fit: Fit; seconds?: number }) {
+  if (!fit.moving) return <p className="fit fit-off">✗ e621's post is a still picture, not a video</p>;
+  const parts: [boolean, string][] = [];
+  if (fit.length === true) parts.push([true, `Same length${fit.seconds ? ` (${clock(fit.seconds)})` : ""}`]);
+  if (fit.length === false) parts.push([false, `Lasts ${fit.seconds ? clock(fit.seconds) : "otherwise"}${seconds ? `, yours ${clock(seconds)}` : ""}`]);
+  if (fit.shape === true) parts.push([true, "same shape"]);
+  if (fit.shape === false) parts.push([false, "another shape, as a crop"]);
+  if (parts.length === 0) return null;
+  const holds = fit.length === true && fit.shape === true;
+  return (
+    <p className={holds ? "fit fit-on" : parts.some(([good]) => !good) ? "fit fit-off" : "fit"}>
+      {parts.map(([good, text], at) => (
+        <span key={text}>{at > 0 && " · "}{good ? "✓" : "✗"} {text}</span>
+      ))}
+    </p>
+  );
+}
+
 function InFavoritesNote({ main }: { main?: Match }) {
   if (!main?.in_favorites || (main.state ?? "would_favorite") !== "would_favorite") return null;
   return <p>Already in your favorites: check it's your picture</p>;
@@ -139,8 +165,10 @@ function Summary({ row, found }: { row: Row; found: Found }) {
   return (
     <>
       <Heading row={row} />
+      {row.deleted && <p><strong>Deleted from Telegram</strong></p>}
       <OutcomeLine row={row} found={found} />
       {main && <MainNotes main={main} />}
+      {main?.fit && isMoving(row) && <FitLine fit={main.fit} seconds={row.seconds} />}
       {tweet && <p className="muted">{tweetHow(tweet)}</p>}
       <InFavoritesNote main={main} />
     </>
@@ -206,8 +234,9 @@ export default function Lines({ row, found, alsoIn, leftOut, picking = false, on
       <PickLine leftOut={leftOut} picking={picking} />
       <OtherMatches row={row} matches={found.matches} />
       {row.outcome === "failed" && <p className="muted">{row.error}. Will retry next run.</p>}
-      {/* Older checks wrote a note again for each picture of a message that said the same. */}
-      {[...new Set(row.notes)].map((note) => (
+      {/* Older checks wrote a note again for each picture of a message that said the same. The one about the deleted
+          message is the line under the heading. */}
+      {[...new Set(row.notes)].filter((note) => !note.startsWith("Deleted from Telegram")).map((note) => (
         <p key={note} className="muted">
           {note[0].toUpperCase() + note.slice(1)}
         </p>

@@ -35,6 +35,8 @@ pub enum Via {
     Fluffle,
     Saucenao,
     Link,
+    /// You picked this version of the picture with Find the right version.
+    Chosen,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +69,41 @@ pub struct Match {
     pub faves: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_favorites: Option<bool>,
+    /// e621 has other versions of the drawing about as like the picture as this post: you tell which it is, and the
+    /// card is never one of a group of copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_versions: Option<bool>,
+    /// For a video or GIF: how the post compares with it in length, shape and kind (see `versions::fit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
+}
+
+/// How an e621 post compares with a video or GIF, without opening either: each is None when one side doesn't say.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fit {
+    /// Whether they last as long, within a second (Telegram counts whole seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<bool>,
+    /// Whether they have the same shape: width to height, within a few percent, as copies of other sizes do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<bool>,
+    /// Whether the post moves too: a video or GIF, not a still picture.
+    pub moving: bool,
+    /// How long the post lasts, to show beside the video's own length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
+impl Fit {
+    /// The post can't be this video: it is a still picture, or lasts or is shaped otherwise.
+    pub fn fails(&self) -> bool {
+        !self.moving || self.length == Some(false) || self.shape == Some(false)
+    }
+
+    /// Everything that can be told without opening them agrees.
+    pub fn holds(&self) -> bool {
+        self.moving && self.length == Some(true) && self.shape == Some(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -116,6 +153,9 @@ pub struct Row {
     pub deleted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplicate: Option<Duplicate>,
+    /// A video or GIF, whatever led to its post (see `outcomes::moving`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<bool>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

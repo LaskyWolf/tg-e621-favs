@@ -101,13 +101,37 @@ async fn check_all_checks_the_videos_after_the_new_messages_but_not_after_a_stop
 }
 
 #[tokio::test]
-async fn check_everything_checks_the_chat_and_each_site_with_their_own_counts() {
+async fn check_everything_checks_the_chat_and_each_connected_site_with_their_own_counts() {
     let env = chat(2).await;
     let live = env.live();
+    live.set_x(true);
+    live.set_import_likes(true);
     live.check_everything(&CancellationToken::new()).await;
     let notices = live.state(0).notices;
-    assert!(notices.iter().any(|text| text.contains("Connect Bluesky")), "{notices:?}");
+    assert!(!notices.iter().any(|text| text.contains("Connect Bluesky")), "{notices:?}");
     assert!(notices.iter().any(|text| text == "Checked your X likes."), "{notices:?}");
+    assert!(notices.iter().any(|text| text == "Run finished."), "{notices:?}");
+}
+
+#[tokio::test]
+async fn check_everything_reads_no_likes_until_you_turn_that_on() {
+    let env = chat(2).await;
+    let live = env.live();
+    live.set_x(true);
+    live.check_everything(&CancellationToken::new()).await;
+    let notices = live.state(0).notices;
+    assert!(!notices.iter().any(|text| text.contains("likes")), "{notices:?}");
+    assert!(notices.iter().any(|text| text == "Run finished."), "{notices:?}");
+}
+
+#[tokio::test]
+async fn check_everything_leaves_out_the_accounts_you_never_connected() {
+    let env = chat(2).await;
+    let live = env.live();
+    live.set_import_likes(true);
+    live.check_everything(&CancellationToken::new()).await;
+    let notices = live.state(0).notices;
+    assert!(!notices.iter().any(|text| text.contains("X likes") || text.contains("Bluesky")), "{notices:?}");
     assert!(notices.iter().any(|text| text == "Run finished."), "{notices:?}");
 }
 
@@ -279,6 +303,25 @@ async fn without_a_fur_affinity_login_the_board_says_its_automatic_favorites_are
 }
 
 #[tokio::test]
+async fn a_skip_taken_back_with_a_favorite_leaves_review_even_for_a_probable_match() {
+    let env = Env::new().await;
+    let live = env.live();
+    let probable = || crate::types::Match { score: Some(0.88), trusted: false, ..found("7", None, MatchState::WouldFavorite) };
+    for message in [1, 2] {
+        live.report(&mut card(message, Outcome::WouldFavorite, vec![probable()]));
+    }
+    live.board().record_choice(1, "7", MatchState::Skipped, false, None);
+    live.board().set_deleted(1);
+    for message in [1, 2] {
+        live.board().record_choice(message, "7", MatchState::Favorited, false, None);
+    }
+    let state = live.state(0);
+    let by = |message: i64| state.rows.iter().find(|row| row.message == message).cloned().unwrap();
+    assert_eq!((by(1).outcome, by(1).matches[0].probable), (Outcome::Favorited, None));
+    assert_eq!((by(2).outcome, by(2).matches[0].probable), (Outcome::WouldFavorite, Some(true)), "still in Telegram: it asks");
+}
+
+#[tokio::test]
 async fn a_tweet_saved_in_two_messages_counts_once() {
     let env = Env::new().await;
     let live = env.live();
@@ -321,12 +364,170 @@ async fn auto(live: &Arc<Live>, everything: bool) {
     crate::autofavorite::AutoFavorite::new(live, everything).run(&CancellationToken::new()).await;
 }
 
+#[tokio::test]
+async fn a_copy_stays_when_its_older_message_was_deleted_by_hand() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    env.telegram.add(photo(2));
+    let rows: Vec<_> = [1, 2]
+        .map(|message| {
+            let mut row = card(message, Outcome::WouldFavorite, vec![found("7", None, MatchState::WouldFavorite)]);
+            row.extra.insert("file".into(), json!("photo:1"));
+            row
+        })
+        .into();
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    assert_eq!(live.board().rows[&2].duplicate.as_ref().map(|found| found.of), Some(1));
+    crate::shared::lock(&env.telegram.messages).remove(&1); // deleted by hand in Telegram
+    live.delete_duplicate(2).await.unwrap();
+    assert!(env.telegram.deleted().is_empty(), "the only copy left stays");
+    assert_eq!(live.board().rows[&2].duplicate, None);
+    assert_eq!(live.board().rows[&1].deleted, Some(true));
+    // and so it is after a restart, read from a copy of the file
+    assert!(env.results().iter().any(|line| line["message"] == 1 && line["gone"] == true));
+    let later = Env::new().await;
+    std::fs::copy(env.dir.path().join("results.jsonl"), later.dir.path().join("results.jsonl")).unwrap();
+    let again = later.live();
+    let board = again.board();
+    assert_eq!((board.rows[&2].duplicate.clone(), board.rows[&1].deleted), (None, Some(true)));
+}
+
+#[tokio::test]
+async fn one_delete_skips_every_older_copy_deleted_by_hand() {
+    let env = Env::new().await;
+    for message in [1, 2, 3, 4] {
+        env.telegram.add(photo(message));
+    }
+    let rows: Vec<_> = [1, 2, 3, 4]
+        .map(|message| {
+            let mut row = card(message, Outcome::WouldFavorite, vec![found("7", None, MatchState::WouldFavorite)]);
+            row.extra.insert("file".into(), json!("photo:1"));
+            row
+        })
+        .into();
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    for message in [1, 2] {
+        crate::shared::lock(&env.telegram.messages).remove(&message); // deleted by hand in Telegram
+    }
+    live.delete_duplicate(4).await.unwrap();
+    assert_eq!(env.telegram.deleted(), [4], "#3 is still there, so #4 goes at the first click");
+    let deleted = |message| live.board().rows[&message].deleted;
+    assert_eq!((deleted(1), deleted(2)), (Some(true), Some(true)));
+    // with every older copy gone, one click says the last one stays
+    let env = Env::new().await;
+    env.telegram.add(photo(4));
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    live.delete_duplicate(4).await.unwrap();
+    assert!(env.telegram.deleted().is_empty());
+    assert_eq!(live.board().rows[&4].duplicate, None);
+}
+
+#[tokio::test]
+async fn picking_the_post_called_wrong_by_mistake_makes_it_right_and_keeps_so() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    live.mark_wrong(1, "7", None, true, true).await.unwrap();
+    live.pick_version(1, "7").await.unwrap();
+    let wrong = |live: &Live| live.board().rows[&1].matches[0].wrong;
+    assert_eq!(wrong(&live), None);
+    assert_eq!(env.telegram.deleted(), [1]);
+    let later = Env::new().await;
+    std::fs::copy(env.dir.path().join("results.jsonl"), later.dir.path().join("results.jsonl")).unwrap();
+    assert_eq!(wrong(&later.live()), None, "after a restart too");
+}
+
+#[tokio::test]
+async fn the_version_you_pick_goes_to_every_message_of_the_card() {
+    let env = Env::new().await;
+    for message in [1, 2, 3] {
+        env.telegram.add(photo(message));
+    }
+    let live = env.live();
+    for message in [1, 2, 3] {
+        waiting(&live, message, "7", None);
+    }
+    live.mark_wrong(1, "7", None, true, false).await.unwrap();
+    live.pick_version(1, "8").await.unwrap();
+    for message in [1, 2, 3] {
+        assert_eq!(live.board().rows[&message].matches.iter().map(|found| found.post.as_str()).collect::<Vec<_>>(), ["8"]);
+    }
+    assert_eq!(env.telegram.deleted(), [1, 2, 3]);
+}
+
+#[tokio::test]
+async fn a_picture_with_versions_about_as_like_it_is_never_a_copy() {
+    let env = Env::new().await;
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    let unsure = crate::types::Match { trusted: false, close_versions: Some(true), ..found("7", None, MatchState::WouldFavorite) };
+    live.report(&mut card(2, Outcome::WouldFavorite, vec![unsure]));
+    waiting(&live, 3, "7", None);
+    assert_eq!(live.board().copies(1, "7", None), [1, 3]);
+    assert_eq!(live.board().copies(2, "7", None), [2]);
+}
+
 fn state_of(live: &Live, message: i64) -> Option<MatchState> {
     live.state(0).rows.iter().find(|row| row.message == message)?.matches.first()?.state
 }
 
 fn waiting(live: &Live, message: i64, post: &str, site: Option<&str>) {
     live.report(&mut card(message, Outcome::WouldFavorite, vec![found(post, site, MatchState::WouldFavorite)]));
+}
+
+#[tokio::test]
+async fn a_copy_taken_out_of_its_card_stays_when_the_others_are_favorited() {
+    use crate::live::ChooseRequest;
+    let env = Env::new().await;
+    for message in [1, 2, 3] {
+        env.telegram.add(photo(message));
+    }
+    let live = env.live();
+    for message in [1, 2, 3] {
+        waiting(&live, message, "7", None);
+    }
+    live.mark_wrong(2, "7", None, true, true).await.unwrap();
+    assert_eq!(live.board().copies(1, "7", None), [1, 3]);
+    assert_eq!(live.board().copies(2, "7", None), [2]);
+    let request = ChooseRequest::from_body(json!({"message": 1, "post": "7", "action": "favorite"}).as_object().unwrap()).unwrap();
+    live.choose(&request).await.unwrap();
+    assert_eq!((state_of(&live, 1), state_of(&live, 2), state_of(&live, 3)), (Some(MatchState::Favorited), Some(MatchState::WouldFavorite), Some(MatchState::Favorited)));
+    assert_eq!(env.telegram.deleted(), [1, 3], "the copy taken out stays in Telegram");
+}
+
+#[tokio::test]
+async fn the_version_you_pick_becomes_the_match_is_favorited_and_its_message_leaves() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    live.mark_wrong(1, "7", None, true, true).await.unwrap();
+    assert!(live.pick_version(1, "x").await.is_err());
+    live.pick_version(1, "8").await.unwrap();
+    let row = live.state(0).rows.into_iter().find(|row| row.message == 1).unwrap();
+    assert_eq!(row.matches.iter().map(|found| (found.post.as_str(), found.state, found.via)).collect::<Vec<_>>(), [("8", Some(MatchState::Favorited), crate::types::Via::Chosen)]);
+    assert_eq!(row.outcome, Outcome::Favorited);
+    assert_eq!(env.telegram.deleted(), [1]);
+}
+
+#[tokio::test]
+async fn a_card_with_no_right_version_can_leave_telegram_with_nothing_favorited() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    env.telegram.add(photo(2));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    waiting(&live, 2, "7", None);
+    assert!(live.delete_unmatched(1).await.is_err(), "not called wrong");
+    live.mark_wrong(1, "7", None, true, false).await.unwrap();
+    live.delete_unmatched(1).await.unwrap();
+    assert_eq!(env.telegram.deleted(), [1, 2], "every message of the card");
+    assert_eq!((state_of(&live, 1), state_of(&live, 2)), (Some(MatchState::WouldFavorite), Some(MatchState::WouldFavorite)));
+    assert_eq!(last_notice(&live), "Deleting 2 messages from Telegram, with nothing favorited.");
 }
 
 #[tokio::test]
@@ -597,4 +798,67 @@ async fn opening_a_chat_does_not_wait_for_its_history() {
     let live = env.live();
     tokio::time::timeout(std::time::Duration::from_secs(5), live.open()).await.expect("open waited for the history").unwrap();
     live.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_delete_waits_for_undo_and_deletes_together_what_comes_due_together() {
+    let env = Env::new().await;
+    for message in [1, 2] {
+        env.telegram.add(photo(message));
+    }
+    let live = env.live();
+    for message in [1, 2] {
+        waiting(&live, message, "7", None);
+    }
+    *crate::shared::lock(&live.undo_window) = std::time::Duration::from_millis(200);
+    live.delete_message(1).await.unwrap();
+    live.delete_message(2).await.unwrap();
+    assert_eq!(live.answer().deleting.iter().map(|waiting| waiting.message).collect::<Vec<_>>(), [1, 2]);
+    assert!(env.telegram.deleted().is_empty(), "nothing goes before the wait is over");
+    until(|| env.telegram.deleted().len() == 2).await;
+    assert_eq!(env.telegram.delete_calls.load(std::sync::atomic::Ordering::SeqCst), 1, "one request for both");
+    assert!(live.answer().deleting.is_empty());
+    assert_eq!(live.board().rows[&1].deleted, Some(true));
+}
+
+#[tokio::test]
+async fn undo_keeps_the_message_in_telegram() {
+    let env = Env::new().await;
+    env.telegram.add(photo(1));
+    let live = env.live();
+    waiting(&live, 1, "7", None);
+    *crate::shared::lock(&live.undo_window) = std::time::Duration::from_millis(100);
+    live.delete_message(1).await.unwrap();
+    let state = live.undo_delete();
+    assert!(state.deleting.is_empty());
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await; // the time the delete would have taken: it must not come
+    assert!(env.telegram.deleted().is_empty());
+    assert_eq!(live.board().rows[&1].kept, Some(true));
+    assert_eq!(last_notice(&live), "Kept #1 in Telegram.");
+}
+
+#[tokio::test]
+async fn two_look_alike_videos_can_be_called_the_same_while_both_play() {
+    let env = Env::new().await;
+    let rows: Vec<_> = [1, 2]
+        .map(|message| {
+            let mut row = card(message, Outcome::NoMatch, vec![]);
+            row.moving = Some(true);
+            row.extra.insert("file".into(), json!(format!("video:{message}")));
+            row.extra.insert("looks".into(), json!(["f0f0f0f0f0f0f0f0"]));
+            row
+        })
+        .into();
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    live.same(2).unwrap();
+    assert_eq!(live.board().rows[&2].duplicate.as_ref().and_then(|duplicate| duplicate.checked), Some(true));
+    // once #1 is deleted only a frame of it is left
+    let env = Env::new().await;
+    let mut rows = rows;
+    rows[0].deleted = Some(true);
+    crate::storage::append_rows(&env.dir.path().join("results.jsonl"), &rows).unwrap();
+    let live = env.live();
+    assert_eq!(live.board().rows[&2].duplicate.as_ref().map(|duplicate| duplicate.of), Some(1));
+    assert!(live.same(2).is_err());
 }

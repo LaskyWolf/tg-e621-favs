@@ -8,6 +8,7 @@ export const pageOf = (m: Match) =>
 /** How the match was found, and how close it is. */
 export function how(match: Match): string {
   if (match.via === "link") return `Direct ${siteName(match)} link`;
+  if (match.via === "chosen") return "You picked this version";
   const probable = match.trusted ? "" : "Probable, check it · ";
   if (match.via === "fluffle") return `${probable}Fluffle, ${percent(match.score ?? 0)}% similar`;
   return `${probable}SauceNAO, ${percent((match.score ?? 0) / 100)}% similar`;

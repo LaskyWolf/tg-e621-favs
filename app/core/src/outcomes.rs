@@ -58,25 +58,32 @@ impl AutoRule {
 
     /// Whether a match is close enough to favorite without asking; how well liked its post is is checked after.
     /// Only the similarity counts, so Fluffle matches between `similarity` and Fluffle's own minimum qualify too.
-    /// A video or GIF (`source`) waits for you unless its message links the post: one frame can't tell two videos apart.
-    pub fn auto_match(&self, found: &Match, source: Option<&str>) -> bool {
+    /// A video or GIF (`moving`) waits for you unless its message links the post: one frame can't tell two videos apart.
+    pub fn auto_match(&self, found: &Match, moving: bool) -> bool {
         if found.via == Via::Link {
             return true;
         }
-        if is_moving(source) {
+        if moving {
             return false;
         }
         let scale = if found.via == Via::Saucenao { 100.0 } else { 1.0 };
         found.score.is_some_and(|score| score >= self.similarity * scale)
     }
 
-    /// Whether a match is in your favorites without counting as your picture: the program wouldn't have favorited it
-    /// by itself (it is below the automatic rule's similarity), and you haven't said it is your picture ("mine"). It
-    /// may be another version of the picture, so its message stays in Telegram and its card waits in To review.
+    /// Whether a match counts as your picture without asking you: a link to the post, or a trusted match (an exact
+    /// copy at Fluffle's or SauceNAO's 90%) that also reaches the automatic rule's similarity. Anything less may be
+    /// another version of the picture.
+    pub fn sure_enough(&self, found: &Match) -> bool {
+        self.auto_match(found, false) && sure(found, false)
+    }
+
+    /// Whether a match is in your favorites without counting as your picture: it isn't sure_enough(), and you haven't
+    /// said it is your picture ("mine"). It may be another version of the picture, so its message stays in Telegram
+    /// and its card waits in To review.
     pub fn unconfirmed(&self, found: &Match) -> bool {
         matches!(found.state, Some(MatchState::Favorited | MatchState::Already))
             && found.mine != Some(true)
-            && !self.auto_match(found, None)
+            && !self.sure_enough(found)
     }
 
     pub fn fa_liked(&self, views: i64, favorites: i64) -> bool {
@@ -158,20 +165,22 @@ fn is_finished(found: &Match, finished: &[MatchState]) -> bool {
     found.state.is_some_and(|state| finished.contains(&state))
 }
 
-fn is_moving(source: Option<&str>) -> bool {
-    source.is_some_and(|source| MOVING.contains(&source))
+/// Whether a card is a video or GIF, so only a frame of it is searched and kept: by its message's type, or by its
+/// source on lines written before the type was kept. The one place that decides it.
+pub fn moving(row: &Row) -> bool {
+    row.moving == Some(true) || row.source.as_deref().is_some_and(|source| MOVING.contains(&source))
 }
 
 /// Whether a match is surely the message's picture: a link to the post, or a trusted match of a picture. A probable
 /// match, or one found by a video's single frame, may be another picture.
-pub fn sure(found: &Match, source: Option<&str>) -> bool {
-    found.via == Via::Link || (found.trusted && !is_moving(source))
+pub fn sure(found: &Match, moving: bool) -> bool {
+    matches!(found.via, Via::Link | Via::Chosen) || (found.trusted && !moving)
 }
 
 /// A match not sure() to be your picture doesn't count as saved because its post is already in your favorites: it
 /// waits for you with `in_favorites`, so its message isn't deleted before you look.
-pub fn check_already(found: &mut Match, source: Option<&str>) {
-    if found.state == Some(MatchState::Already) && found.mine != Some(true) && !sure(found, source) {
+pub fn check_already(found: &mut Match, moving: bool) {
+    if found.state == Some(MatchState::Already) && found.mine != Some(true) && !sure(found, moving) {
         found.state = Some(MatchState::WouldFavorite);
         found.in_favorites = Some(true);
     }
@@ -209,7 +218,7 @@ mod tests {
         Match {
             post: post.into(), via, score: Some(score), trusted: true, site: None, thumb: None, state: Some(state),
             auto: None, wrong: None, mine: None, probable: None, post_score: None, views: None, faves: None,
-            in_favorites: None,
+            in_favorites: None, close_versions: None, fit: None,
         }
     }
 
@@ -262,6 +271,21 @@ mod tests {
     }
 
     #[test]
+    fn a_match_that_is_not_trusted_waits_for_your_yes_even_above_the_automatic_rule() {
+        use MatchState::*;
+        let rule = AutoRule::default();
+        let close = Match { trusted: false, ..found("7", Via::Fluffle, 0.888, Favorited) };
+        assert!(rule.auto_match(&close, false)); // close enough to favorite by itself
+        assert!(rule.unconfirmed(&close)); // but not sure enough to delete the message
+        assert!(!rule.done_with(std::slice::from_ref(&close), 0, true));
+        let mine = Match { mine: Some(true), ..close.clone() };
+        assert!(rule.done_with(&[mine], 0, true)); // once you say it is your picture
+        let trusted = Match { trusted: true, ..close };
+        assert!(!rule.unconfirmed(&trusted));
+        assert!(rule.done_with(&[trusted], 0, true));
+    }
+
+    #[test]
     fn outcome_picks_the_most_important_state() {
         use MatchState::*;
         let rule = AutoRule::default();
@@ -279,20 +303,20 @@ mod tests {
     fn video_matches_wait_unless_linked_and_saucenao_scores_are_percent() {
         let rule = AutoRule::default();
         let m = found("7", Via::Fluffle, 0.9, MatchState::WouldFavorite);
-        assert!(rule.auto_match(&m, None));
-        assert!(!rule.auto_match(&m, Some("gif")));
-        assert!(rule.auto_match(&Match { via: Via::Link, score: None, ..m.clone() }, Some("video")));
-        assert!(!rule.auto_match(&Match { score: Some(rule.similarity - 0.001), ..m.clone() }, None));
-        assert!(rule.auto_match(&Match { via: Via::Saucenao, score: Some(90.0), ..m }, None));
+        assert!(rule.auto_match(&m, false));
+        assert!(!rule.auto_match(&m, true));
+        assert!(rule.auto_match(&Match { via: Via::Link, score: None, ..m.clone() }, true));
+        assert!(!rule.auto_match(&Match { score: Some(rule.similarity - 0.001), ..m.clone() }, false));
+        assert!(rule.auto_match(&Match { via: Via::Saucenao, score: Some(90.0), ..m }, false));
     }
 
     #[test]
     fn an_already_favorited_guess_waits_for_you() {
         let mut probable = Match { trusted: false, ..found("7", Via::Fluffle, 0.6, MatchState::Already) };
-        check_already(&mut probable, None);
+        check_already(&mut probable, false);
         assert_eq!((probable.state, probable.in_favorites), (Some(MatchState::WouldFavorite), Some(true)));
         let mut trusted = found("7", Via::Fluffle, 0.99, MatchState::Already);
-        check_already(&mut trusted, Some("video")); // one frame of a video is not sure
+        check_already(&mut trusted, true); // one frame of a video is not sure
         assert_eq!(trusted.state, Some(MatchState::WouldFavorite));
     }
 

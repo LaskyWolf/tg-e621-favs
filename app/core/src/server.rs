@@ -215,6 +215,7 @@ fn hub_routes() -> Router<App> {
         .route("/api/hub/bluesky", post(hub_step))
         .route("/api/hub/fa", post(hub_step))
         .route("/api/hub/x", post(hub_step))
+        .route("/api/hub/likes", post(hub_step))
         .route("/api/hub/phone", post(hub_step))
         .route("/api/hub/code", post(hub_step))
         .route("/api/hub/code-again", post(hub_step))
@@ -265,6 +266,7 @@ async fn hub_step(State(app): State<App>, uri: axum::http::Uri, body: Bytes) -> 
         "bluesky" => hub.connect_bluesky(&text(&data, "handle"), &text(&data, "password")).await,
         "fa" => hub.connect_fa().await,
         "x" => hub.connect_x().await,
+        "likes" => hub.set_import_likes(data.get("on") == Some(&Value::Bool(true))),
         "phone" => hub.send_phone(&text(&data, "phone")).await,
         "code" => hub.send_code(&text(&data, "code")).await,
         "code-again" => hub.send_code_another_way().await,

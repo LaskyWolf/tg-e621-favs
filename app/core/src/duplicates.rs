@@ -24,6 +24,12 @@ fn other_versions(row: &Row, other: Option<&Row>) -> bool {
     !sites(&mine).is_disjoint(&sites(&theirs)) && mine.is_disjoint(&theirs)
 }
 
+/// Two videos whose lengths differ by more than Telegram's rounding: alike frames don't make them one video.
+fn other_lengths(row: &Row, other: Option<&Row>) -> bool {
+    let seconds = |row: &Row| row.extra.get("seconds").and_then(serde_json::Value::as_i64);
+    other.and_then(|other| seconds(row).zip(seconds(other))).is_some_and(|(mine, theirs)| (mine - theirs).abs() > 1)
+}
+
 /// (which quarter, its 16 bits) of a look as a number. Two looks at most `SAME_LOOK` (under 4) points apart share at
 /// least one quarter, so only looks sharing one are compared.
 fn quarters(bits: u64) -> [(u8, u16); 4] {
@@ -60,6 +66,8 @@ pub struct Links {
     different: HashSet<(i64, i64)>,
     /// message → the look-alikes you checked are the same picture, both ways
     called_same: HashMap<i64, BTreeSet<i64>>,
+    /// messages deleted from Telegram outside the program, so no copy goes because of them
+    gone: HashSet<i64>,
 }
 
 fn pair(one: i64, other: i64) -> (i64, i64) {
@@ -142,6 +150,14 @@ impl Links {
         self.relink(rows, seq, &BTreeSet::from([message, other]));
     }
 
+    /// A message was deleted from Telegram outside the program: it no longer holds the picture of its copies, so
+    /// they are linked to another message or to none.
+    pub fn set_gone(&mut self, rows: &mut IndexMap<i64, Row>, seq: &mut i64, message: i64) {
+        self.gone.insert(message);
+        let later: BTreeSet<i64> = self.copied_by.get(&message).cloned().unwrap_or_default();
+        self.relink(rows, seq, &later);
+    }
+
     fn show_original(&self, rows: &mut IndexMap<i64, Row>, message: i64) {
         let original = self.originals.get(&message).copied().flatten();
         let older_file = original.and_then(|(_, of)| rows.get(&of)).and_then(|older| file_of(older).map(str::to_owned));
@@ -163,12 +179,13 @@ impl Links {
         for look in looks_of(row).iter().filter(|look| !plain(look)) {
             let Ok(bits) = u64::from_str_radix(look, 16) else { continue };
             for other in self.near(bits) {
-                if !found.contains_key(&other) && !self.different.contains(&pair(row.message, other)) && !other_versions(row, rows.get(&other)) {
+                if !found.contains_key(&other) && !self.different.contains(&pair(row.message, other)) && !other_versions(row, rows.get(&other)) && !other_lengths(row, rows.get(&other)) {
                     found.insert(other, false);
                 }
             }
         }
         found.remove(&row.message);
+        found.retain(|other, _| !self.gone.contains(other));
         found
     }
 
@@ -197,7 +214,7 @@ mod tests {
         Row {
             seq: 0, liked_on: None, chosen: None, message, date: None, apply: false, outcome: Outcome::NoMatch, kept: None,
             source: None, images: vec![], matches, closest: None, missed: 0, notes: vec![], tweets: None, error: None,
-            deleted: None, duplicate: None, extra,
+            deleted: None, duplicate: None, moving: None, extra,
         }
     }
 
@@ -268,6 +285,33 @@ mod tests {
         board.put(card(2, Some("photo:1"), &[], &[]));
         assert_eq!(board.duplicate(5), Some((2, true, None)));
         assert_eq!(board.duplicate(7), Some((2, true, None)));
+    }
+
+    #[test]
+    fn a_copy_of_a_message_deleted_outside_the_program_goes_to_another_original_or_none() {
+        let mut board = Board::new();
+        for message in [1, 2, 3] {
+            board.put(card(message, Some("photo:1"), &[], &[]));
+        }
+        let Board { rows, seq, links } = &mut board;
+        links.set_gone(rows, seq, 1);
+        assert_eq!(board.duplicate(2), None);
+        assert_eq!(board.duplicate(3), Some((2, true, None)));
+    }
+
+    #[test]
+    fn two_videos_alike_at_their_middle_but_of_other_lengths_are_two_videos() {
+        let mut board = Board::new();
+        let video = |message, seconds: i64| {
+            let mut row = card(message, None, &["f0f0f0f0f0f0f0f0"], &[]);
+            row.extra.insert("seconds".into(), seconds.into());
+            row
+        };
+        board.put(video(1, 8));
+        board.put(video(2, 30)); // the same opening, a longer cut
+        board.put(video(3, 9)); // Telegram's rounding
+        assert_eq!(board.duplicate(2), None);
+        assert_eq!(board.duplicate(3), Some((1, false, None)));
     }
 
     #[test]

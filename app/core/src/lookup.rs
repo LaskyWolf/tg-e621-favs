@@ -17,8 +17,13 @@ use crate::shared::{Limited, lock};
 use crate::socials::{Socials, TweetUnavailable};
 use crate::telegram::{Kind as MessageKind, Message};
 use crate::types::{Match, Tweet, Via};
+use crate::e621;
+use crate::versions::{self, Pick};
 
 pub const THUMB_SIDE: u32 = 240;
+/// More versions of a video than this, all as long and shaped as it, are left for you to tell apart: comparing
+/// frames reads a part of each version from e621.
+const MAX_VERSIONS_BY_FRAMES: usize = 6;
 
 /// Small JPEGs of the Telegram pictures checked, so the page can show one without downloading it again.
 pub type Thumbs = Arc<Mutex<Limited<i64, Vec<u8>>>>;
@@ -138,6 +143,10 @@ fn found_elsewhere(row: &searches::Row) -> Tweet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub source: &'static str,
+    /// A video or GIF: only a frame of it was searched.
+    pub moving: bool,
+    /// How many seconds a video or GIF lasts, when Telegram says.
+    pub seconds: Option<u32>,
     pub images: Vec<String>,
     pub matches: Vec<Match>,
     pub closest: Option<Match>,
@@ -287,8 +296,9 @@ impl<'a> Lookup<'a> {
         let telegram = &self.services.telegram;
         self.still = telegram.download_thumbnail(message).await?.filter(|picture| !picture.is_empty());
         if self.still.is_none() {
-            // no preview, as for a webm sent as a file: a frame stands in for it
-            self.still = telegram.video_frame(message).await?;
+            // no preview, as for a webm sent as a file: its middle frame stands in for it, the same at every check so
+            // its look finds its copies
+            self.still = telegram.video_frames(message, &[pictures::MIDDLE]).await?.into_iter().next().flatten();
             self.still_is_frame = self.still.is_some();
         }
         if let Some(still) = &self.still {
@@ -355,7 +365,14 @@ impl<'a> Lookup<'a> {
         let small = pictures::preview_later(image.to_vec(), PREVIEW_SIDE, Kind::Png).await?;
         let sauce = sauce.then_some(&self.services.sauce);
         let (found, near, elsewhere) = searches::find_post(&self.services.http, &self.services.fluffle, sauce, &small).await?;
-        if let Some(found) = found {
+        if let Some(mut found) = found {
+            if found.site.is_none() {
+                if self.item.message().is_some_and(Message::is_moving) {
+                    self.check_video(&mut found).await;
+                } else {
+                    self.check_version(image, &mut found).await;
+                }
+            }
             self.matches.push(found);
             return Ok(true);
         }
@@ -372,6 +389,104 @@ impl<'a> Lookup<'a> {
             self.miss(near, &elsewhere);
         }
         Ok(false)
+    }
+
+    /// Compares the picture with every version of the drawing e621 links to the post found, and takes the one it
+    /// is when that is clear; otherwise the match waits for you. Anything that fails leaves the match as found.
+    async fn check_version(&mut self, image: &[u8], found: &mut Match) {
+        let Ok(family) = self.services.e621.family(&found.post).await else { return };
+        let mut apart = vec![];
+        for version in family {
+            let Some(url) = version.preview else { continue };
+            let Some(preview) = self.download(&url).await else { continue };
+            if let Some(distance) = pictures::distance_later(image.to_vec(), preview).await {
+                apart.push((version.post, distance));
+            }
+        }
+        match versions::pick(&found.post, &apart) {
+            Pick::Keep => {}
+            Pick::Other(post) => {
+                self.notes.push(format!("e621 has other versions of this drawing: #{post} is the one like your picture, not #{}", found.post));
+                found.post = post;
+                found.thumb = None;
+            }
+            Pick::Unsure => {
+                self.notes.push("e621 has other versions of this drawing very like your picture: check this is the right one".into());
+                found.trusted = false;
+                found.close_versions = Some(true);
+            }
+        }
+    }
+
+    /// For a video or GIF: compares the post found, and the other versions e621 links to it, with the message by
+    /// length, shape and kind, then by frames when more than one fits. A post that can't be it isn't trusted, and one
+    /// clearly nearer takes its place. Anything that fails leaves the match as found.
+    async fn check_video(&mut self, found: &mut Match) {
+        let Some(message) = self.item.message() else { return };
+        let Some(file) = message.file.clone() else { return };
+        let fit_of = |motion: &e621::Motion| versions::fit(file.duration, file.width, file.height, motion);
+        let Ok(Some(post)) = self.services.e621.post(&found.post).await else { return };
+        let fit = fit_of(&e621::motion_of(&post));
+        let family = self.services.e621.family(&found.post).await.unwrap_or_default();
+        let fitting: Vec<&e621::Version> = family.iter().filter(|version| !fit_of(&version.motion).fails()).collect();
+        found.fit = Some(fit.clone());
+        let pick = match fitting.as_slice() {
+            // e621 links no other version: the post found stands, unless it can't be the video
+            _ if family.is_empty() => if fit.fails() { Pick::Unsure } else { Pick::Keep },
+            [] => Pick::Unsure,
+            [only] => if only.post == found.post { Pick::Keep } else { Pick::Other(only.post.clone()) },
+            several if several.len() <= MAX_VERSIONS_BY_FRAMES => self.nearest_by_frames(message, found, several).await,
+            _ => Pick::Unsure,
+        };
+        match pick {
+            Pick::Keep => {}
+            Pick::Other(other) => {
+                self.notes.push(format!("e621 has other versions of this video: #{other} is the one like yours, not #{}", found.post));
+                found.fit = family.iter().find(|version| version.post == other).map(|version| fit_of(&version.motion));
+                found.post = other;
+                found.thumb = None;
+            }
+            Pick::Unsure => {
+                self.notes.push(match fit.fails() {
+                    true if !fit.moving => "e621's post is a still picture, not a video: check it is the right one".into(),
+                    true => "e621's post lasts or is shaped otherwise than your video: check it is the right one".to_owned(),
+                    false => "e621 has other versions of this video very like yours: check this is the right one".to_owned(),
+                });
+                found.trusted = false;
+                found.close_versions = Some(true);
+            }
+        }
+    }
+
+    /// The version whose frames are nearest the message's, at the same points of each (see `pictures::FRAME_POINTS`).
+    /// The message's video is downloaded once; each version's frames are read from e621 without downloading it whole.
+    async fn nearest_by_frames(&self, message: &Message, found: &Match, versions: &[&e621::Version]) -> Pick {
+        let Ok(mine) = self.services.telegram.video_frames(message, &pictures::FRAME_POINTS).await else { return Pick::Unsure };
+        if mine.iter().all(Option::is_none) {
+            return Pick::Unsure;
+        }
+        let mut apart = vec![];
+        for version in versions {
+            let Some(url) = &version.motion.frames_from else { continue };
+            let theirs = pictures::frames_at(std::ffi::OsStr::new(url), version.motion.seconds, &pictures::FRAME_POINTS).await;
+            let mut distances = vec![];
+            for (one, other) in mine.iter().zip(theirs) {
+                if let (Some(one), Some(other)) = (one, other)
+                    && let Some(distance) = pictures::distance_later(one.clone(), other).await
+                {
+                    distances.push(distance);
+                }
+            }
+            if !distances.is_empty() {
+                apart.push((version.post.clone(), distances.iter().sum::<f64>() / distances.len() as f64));
+            }
+        }
+        versions::pick(&found.post, &apart)
+    }
+
+    async fn download(&self, url: &str) -> Option<Vec<u8>> {
+        let response = self.services.http.get(url).send().await.ok()?.error_for_status().ok()?;
+        Some(response.bytes().await.ok()?.to_vec())
     }
 
     fn miss(&mut self, near: Option<Match>, elsewhere: &[searches::Row]) {
@@ -420,6 +535,8 @@ impl<'a> Lookup<'a> {
         let file = if images.contains(&self.thumb) { self.item.message().and_then(|message| message.file_key.clone()) } else { None };
         Found {
             source: source_of(self.item, &self.posts, &self.tweets, &self.fa_posts),
+            moving: self.item.message().is_some_and(Message::is_moving),
+            seconds: self.item.message().filter(|message| message.is_moving()).and_then(|message| message.file.as_ref()).map(|file| file.duration).filter(|seconds| *seconds > 0),
             images,
             matches: matches.into_values().collect(),
             closest: self.closest,
